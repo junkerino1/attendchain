@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Course extends Model
+{
+    protected $table = 'courses';
+
+    protected $fillable = [
+        'code',
+        'name',
+    ];
+
+    public function academicLevelCourses(): HasMany
+    {
+        return $this->hasMany(AcademicLevelCourse::class, 'course_id');
+    }
+
+    public function courseOfferings(): HasMany
+    {
+        return $this->hasMany(CourseOffering::class, 'course_id');
+    }
+
+    public function academicLevels(): BelongsToMany
+    {
+        return $this->belongsToMany(AcademicLevel::class, 'academic_level_courses', 'course_id', 'academic_level_id')
+            ->withPivot(['id', 'requirement_type'])->withTimestamps();
+    }
+}
+
