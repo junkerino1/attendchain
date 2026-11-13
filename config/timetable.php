@@ -6,7 +6,7 @@ return [
     'end_minute' => 20 * 60,
     'interval_minutes' => 30,
     'search_limit' => 100000,
-    // Key by teacher ID. Periods are [start, end] minute pairs after midnight.
-    'teacher_preferences' => [],
+    // Key by tutor ID. Periods are [start, end] minute pairs after midnight.
+    'tutor_preferences' => [],
     'api_token' => env('TIMETABLE_API_TOKEN'),
 ];

@@ -31,6 +31,13 @@ class Student extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
+    /** Parent accounts with an approved link to this student. */
+    public function parents(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'parent_student', 'student_id', 'parent_user_id')
+            ->withTimestamps();
+    }
+
     public function cohort(): BelongsTo
     {
         return $this->belongsTo(Cohort::class, 'cohort_id');
@@ -47,4 +54,3 @@ class Student extends Model
             ->withPivot(['id', 'academic_term_id'])->withTimestamps();
     }
 }
-

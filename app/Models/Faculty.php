@@ -19,8 +19,8 @@ class Faculty extends Model
         return $this->hasMany(Programme::class, 'faculty_id');
     }
 
-    public function teachers(): HasMany
+    public function tutors(): HasMany
     {
-        return $this->hasMany(Teacher::class, 'faculty_id');
+        return $this->hasMany(Tutor::class, 'faculty_id');
     }
 }

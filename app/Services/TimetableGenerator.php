@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\AcademicLevel;
 use App\Models\AcademicTerm;
-use App\Models\TeacherPreference;
+use App\Models\TutorPreference;
 use App\Models\TeachingClass;
 use App\Models\Timetable;
 use App\Models\Venue;
@@ -55,7 +55,7 @@ class TimetableGenerator
         // prevent N+1 queries by eager loading related models
         $classes = TeachingClass::with([
             'academicGroups.students', 'academicGroups.academicLevel.programme',
-            'courseOffering.academicLevels', 'courseOffering.course.eligibleTeachers', 'teacher.teacherAvailabilities',
+            'courseOffering.academicLevels', 'courseOffering.course.eligibletutors', 'tutor.tutorAvailabilities',
         ])->whereHas('courseOffering', fn ($query) => $query->where('academic_term_id', $term->id))
             ->orderBy('id')->get()->keyBy('id');
         if ($classes->isEmpty()) {
@@ -75,17 +75,17 @@ class TimetableGenerator
             $offering = $offeringClasses->first()->courseOffering;
             
             // call readinessIssue to check if the offering is ready to be scheduled
-            // each offering (or class) must have a complete staffing plan and all classes must have eligible teachers assigned
+            // each offering (or class) must have a complete staffing plan and all classes must have eligible tutors assigned
             if (($issue = $this->staff->readinessIssue($offering, $offeringClasses)) !== null) {
                 throw new TimetableGenerationException('invalid_input', "{$offering->offering_code}: {$issue}", $offeringClasses->first()->id);
             }
         }
 
         $venues = Venue::orderBy('id')->get()->keyBy('id');
-        // get teacher's preferences on days and periods
-        $preferences = TeacherPreference::where('academic_term_id', $term->id)
-            ->whereIn('teacher_id', $selected->pluck('teacher_id')->unique()->values())
-            ->get()->groupBy('teacher_id');
+        // get tutor's preferences on days and periods
+        $preferences = TutorPreference::where('academic_term_id', $term->id)
+            ->whereIn('tutor_id', $selected->pluck('tutor_id')->unique()->values())
+            ->get()->groupBy('tutor_id');
         $drafts = Timetable::where('academic_term_id', $term->id);
 
         // clone the previous draft to preserve locked slots and shared lectures for the same term
@@ -159,10 +159,10 @@ class TimetableGenerator
                 }
             }
             if ($candidates === []) {
-                throw new TimetableGenerationException('unschedulable', "{$class->class_code}: no slot fits the venue, teacher availability, preserved slots and group teaching limits.", $class->id);
+                throw new TimetableGenerationException('unschedulable', "{$class->class_code}: no slot fits the venue, tutor availability, preserved slots and group teaching limits.", $class->id);
             }
-            // check if teacher has preferences for days or periods
-            $preference = $this->preferenceRules($class->teacher_id, $preferences->get($class->teacher_id));
+            // check if tutor has preferences for days or periods
+            $preference = $this->preferenceRules($class->tutor_id, $preferences->get($class->tutor_id));
             if ($preference !== []) {
 
             // sort candidates by score, higher score first
@@ -279,10 +279,10 @@ class TimetableGenerator
         return $checker->groupDayIssue($groupIntervals, $lectureCounts) === null;
     }
 
-    private function preferenceRules(int $teacherId, ?Collection $rows): array
+    private function preferenceRules(int $tutorId, ?Collection $rows): array
     {
         if ($rows === null) {
-            return config("timetable.teacher_preferences.{$teacherId}", []);
+            return config("timetable.tutor_preferences.{$tutorId}", []);
         }
 
         $rules = [];
@@ -317,7 +317,7 @@ class TimetableGenerator
     }
 
     /**
-     * Score system to determine how well a candidate slot matches the teacher's preferences.
+     * Score system to determine how well a candidate slot matches the tutor's preferences.
      * day + time preference = 2 points, 
      * day-only preference = 1 point,
      * time-only preference = 1 point.

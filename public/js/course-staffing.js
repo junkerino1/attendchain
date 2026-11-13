@@ -33,15 +33,15 @@ document.addEventListener('submit', async (event) => {
     const listEligibility = action === 'eligibility' && event.submitter?.hasAttribute('data-list-eligibility');
     let payload;
     if (listEligibility) {
-        endpoint.searchParams.set('teacher_id', fields.get('teacher_id'));
+        endpoint.searchParams.set('tutor_id', fields.get('tutor_id'));
     } else if (action === 'eligibility') {
         if (!courseId) {
             showStaffNotice(card, 'Select a course to assign.', true);
             return;
         }
-        payload = { teacher_id: Number(fields.get('teacher_id')), course_id: Number(courseId) };
+        payload = { tutor_id: Number(fields.get('tutor_id')), course_id: Number(courseId) };
     } else if (action === 'manual') {
-        payload = { class_id: Number(fields.get('class_id')), teacher_id: Number(fields.get('teacher_id')) };
+        payload = { class_id: Number(fields.get('class_id')), tutor_id: Number(fields.get('tutor_id')) };
     } else {
         const lecturer = fields.get('lecturer');
         payload = {
@@ -79,7 +79,7 @@ document.addEventListener('submit', async (event) => {
             return;
         }
 
-        const message = action === 'eligibility' ? 'Course assigned to this teacher.' : 'Assignment saved.';
+        const message = action === 'eligibility' ? 'Course assigned to this tutor.' : 'Assignment saved.';
         // Refresh only the affected cards so the current term and token stay on the page.
         try {
             const updated = await refreshStaffCards(card, courseId);

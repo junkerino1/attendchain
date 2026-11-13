@@ -63,15 +63,15 @@
         </div>
     @endif
 
-    @if ($teachers->isNotEmpty())
+    @if ($tutors->isNotEmpty())
         <section class="editor" data-eligibility-editor>
-            <h2>Assign a course to a teacher</h2>
-            <form method="post" action="{{ url('/api/teacher/eligibility') }}" data-staff-action="eligibility">
-                <label class="field">Teacher
-                    <select name="teacher_id" required>
-                        <option value="">Select a teacher</option>
-                        @foreach ($teachers as $teacher)
-                            <option value="{{ $teacher->id }}">{{ $teacher->name }} · {{ $teacher->staff_number }}</option>
+            <h2>Assign a course to a tutor</h2>
+            <form method="post" action="{{ url('/api/tutor/eligibility') }}" data-staff-action="eligibility">
+                <label class="field">tutor
+                    <select name="tutor_id" required>
+                        <option value="">Select a tutor</option>
+                        @foreach ($tutors as $tutor)
+                            <option value="{{ $tutor->id }}">{{ $tutor->name }} · {{ $tutor->staff_number }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -93,11 +93,11 @@
     @forelse ($offerings as $offering)
         @php
             $issue = $issues[$offering->id];
-            $eligible = $offering->course->eligibleTeachers->sortBy('name');
+            $eligible = $offering->course->eligibletutors->sortBy('name');
             $lectures = $offering->classes->where('class_type', 'lecture');
             $sections = $offering->classes->whereIn('class_type', ['tutorial', 'practical']);
             $confirmed = $offering->staff_assigned_at !== null;
-            $assignedLecturer = $confirmed ? $lectures->first()?->teacher_id : null;
+            $assignedLecturer = $confirmed ? $lectures->first()?->tutor_id : null;
         @endphp
         <details data-offering="{{ $offering->id }}" data-course="{{ $offering->course_id }}">
             <summary>
@@ -105,8 +105,8 @@
                 <span class="status {{ $issue === null ? 'ready' : '' }}">{{ $issue === null ? 'Ready' : 'Needs assignment' }}</span>
             </summary>
             <p class="meta">Course ID {{ $offering->course_id }} · Offering ID {{ $offering->id }}</p>
-            <p>Eligible teachers:
-                {{ $offering->course->eligibleTeachers->map(fn ($teacher) => $teacher->name.' (#'.$teacher->id.')')->implode(', ') ?: 'None registered' }}
+            <p>Eligible tutors:
+                {{ $offering->course->eligibletutors->map(fn ($tutor) => $tutor->name.' (#'.$tutor->id.')')->implode(', ') ?: 'None registered' }}
             </p>
             @if ($issue !== null)
                 <p>{{ $issue }}</p>
@@ -120,8 +120,8 @@
                             <label class="field">Lecturer
                                 <select name="lecturer" required>
                                     <option value="">Select a lecturer</option>
-                                    @foreach ($eligible as $teacher)
-                                        <option value="{{ $teacher->id }}" @selected($assignedLecturer === $teacher->id)>{{ $teacher->name }}</option>
+                                    @foreach ($eligible as $tutor)
+                                        <option value="{{ $tutor->id }}" @selected($assignedLecturer === $tutor->id)>{{ $tutor->name }}</option>
                                     @endforeach
                                 </select>
                             </label>
@@ -131,10 +131,10 @@
                             <fieldset data-auto-tutors>
                                 <legend>Eligible tutor pool (optional)</legend>
                                 <div class="choices">
-                                    @foreach ($eligible as $teacher)
+                                    @foreach ($eligible as $tutor)
                                         <label>
-                                            <input type="checkbox" name="tutors[]" value="{{ $teacher->id }}">
-                                            {{ $teacher->name }}
+                                            <input type="checkbox" name="tutors[]" value="{{ $tutor->id }}">
+                                            {{ $tutor->name }}
                                         </label>
                                     @endforeach
                                 </div>
@@ -151,15 +151,15 @@
                                 $class = $bundle->first();
                                 $group = $class->academicGroups->first();
                                 $level = $group->academicLevel;
-                                $currentTutor = $bundle->pluck('teacher_id')->unique()->count() === 1 ? $class->teacher_id : null;
+                                $currentTutor = $bundle->pluck('tutor_id')->unique()->count() === 1 ? $class->tutor_id : null;
                             @endphp
                             <form method="post" action="{{ url('/api/class/assign') }}" data-staff-action="manual">
                                 <input type="hidden" name="class_id" value="{{ $class->id }}">
                                 <label class="field">{{ $level->programme->code }}{{ $level->year_number }}S{{ $level->semester_number }}G{{ $group->group_number }} · {{ $group->cohort?->intake_code }}
-                                    <select name="teacher_id" required>
+                                    <select name="tutor_id" required>
                                         <option value="">Select a tutor</option>
-                                        @foreach ($eligible as $teacher)
-                                            <option value="{{ $teacher->id }}" @selected($currentTutor === $teacher->id)>{{ $teacher->name }}</option>
+                                        @foreach ($eligible as $tutor)
+                                            <option value="{{ $tutor->id }}" @selected($currentTutor === $tutor->id)>{{ $tutor->name }}</option>
                                         @endforeach
                                     </select>
                                 </label>
@@ -168,7 +168,7 @@
                         @endforeach
                     @endif
                 @elseif ($offering->classes->isNotEmpty())
-                    <p>Assign this course to a teacher above to start staffing the offering.</p>
+                    <p>Assign this course to a tutor above to start staffing the offering.</p>
                 @endif
                 <p class="notice" role="status" tabindex="-1"></p>
             </div>
@@ -182,7 +182,7 @@
                                 <td>{{ $class->class_code }}</td>
                                 <td>{{ ucfirst($class->class_type) }}</td>
                                 <td>{{ $class->academicGroups->map(fn ($group) => $group->academicLevel->programme->code.$group->academicLevel->year_number.'S'.$group->academicLevel->semester_number.'G'.$group->group_number)->implode(', ') }}</td>
-                                <td>{{ $offering->staff_assigned_at ? ($class->teacher?->name ?? 'Unassigned') : 'Unconfirmed' }}</td>
+                                <td>{{ $offering->staff_assigned_at ? ($class->tutor?->name ?? 'Unassigned') : 'Unconfirmed' }}</td>
                             </tr>
                         @endforeach
                         </tbody>

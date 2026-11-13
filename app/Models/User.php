@@ -2,7 +2,11 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -21,6 +25,7 @@ class User extends Authenticatable
         'name',
         'email',
         'password',
+        'profile_picture_url',
     ];
 
     /**
@@ -31,21 +36,33 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'google_sub',
+        'api_token_hash',
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
-    public function student(): \Illuminate\Database\Eloquent\Relations\HasOne
+    /** Student profile linked to this login. */
+    public function student(): HasOne
     {
         return $this->hasOne(Student::class);
     }
 
-    public function teacher(): \Illuminate\Database\Eloquent\Relations\HasOne
+    /** Teaching profile for a user with the Tutor role. */
+    public function tutor(): HasOne
     {
-        return $this->hasOne(Teacher::class);
+        return $this->hasOne(Tutor::class);
+    }
+
+    /** Students this parent account is authorized to access. */
+    public function children(): BelongsToMany
+    {
+        return $this->belongsToMany(Student::class, 'parent_student', 'parent_user_id', 'student_id')
+            ->withTimestamps();
+    }
+
+    /** Audit records attributed to this account. */
+    public function logs(): HasMany
+    {
+        return $this->hasMany(Log::class);
     }
 
     protected function casts(): array
@@ -53,6 +70,9 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'role' => UserRole::class,
+            'status' => UserStatus::class,
+            'last_login_at' => 'datetime',
         ];
     }
 }

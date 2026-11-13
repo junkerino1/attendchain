@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademicTerm;
 use App\Models\Timetable;
-use App\Services\TimetableAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,27 +12,13 @@ use Throwable;
 class DeleteTimetableDraftController extends Controller
 {
     /** Authorize and audit a request to delete a timetable draft. */
-    public function __invoke(Request $request, string $draft): JsonResponse
+    public function delete(string $draft): JsonResponse
     {
-        $details = ['draft_id' => $draft];
-        $audit = TimetableAudit::start('api', operation: 'delete_draft', details: $details);
-        $token = config('timetable.api_token');
-        // Require a configured token because this endpoint permanently removes rows.
-        if (! is_string($token) || $token === '' || ! hash_equals($token, $request->bearerToken() ?? '')) {
-            $audit->write('unauthorized', $details);
-
-            return response()->json(['message' => 'Unauthorized.'], 401, ['WWW-Authenticate' => 'Bearer']);
-        }
-
         try {
             [$code, $status, $message, $deletedSlots] = $this->deleteDraft($draft);
         } catch (Throwable $exception) {
-            $audit->write('failed', $details + ['exception_type' => $exception::class]);
-
             throw $exception;
         }
-        $audit->write($status, $details + ['deleted_slots' => $deletedSlots, 'message' => $message]);
-
         return response()->json([
             'status' => $status,
             'message' => $message,

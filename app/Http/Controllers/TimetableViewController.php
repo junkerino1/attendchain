@@ -6,13 +6,13 @@ use App\Models\AcademicGroup;
 use App\Models\AcademicLevel;
 use App\Models\AcademicTerm;
 use App\Models\Timetable;
-use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class TimetableViewController extends Controller
 {
     /** Apply the term, level, and group filters and build the weekly timetable grid. */
-    public function __invoke(Request $request): View
+    public function __invoke(Request $request): JsonResponse
     {
         $terms = AcademicTerm::orderByDesc('start_date')->orderBy('code')->get();
         $term = $terms->firstWhere('code', $request->query('term')) ?? $terms->first();
@@ -86,7 +86,7 @@ class TimetableViewController extends Controller
             $rows[$start] = $row;
         }
 
-        return view('timetable.index', compact('terms', 'term', 'levels', 'level', 'groups', 'group', 'draft', 'days', 'rows', 'cells'));
+        return response()->json(['message' => 'Timetable retrieved successfully.'] + compact('terms', 'term', 'levels', 'level', 'groups', 'group', 'draft', 'days', 'rows', 'cells'));
     }
 
     /** Convert a stored time to minutes after midnight for positioning grid cells. */

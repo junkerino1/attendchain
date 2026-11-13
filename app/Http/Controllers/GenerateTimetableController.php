@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\TeachingClass;
-use App\Services\TimetableAudit;
 use App\Services\TimetableGenerationException;
 use App\Services\TimetableGenerator;
 use Illuminate\Http\JsonResponse;
@@ -13,7 +12,7 @@ use Illuminate\Support\Facades\Validator;
 class GenerateTimetableController extends Controller
 {
     /** Validate the requested term and level, then return the generated draft or a diagnostic. */
-    public function __invoke(Request $request, TimetableGenerator $generator): JsonResponse
+    public function generate(Request $request, TimetableGenerator $generator): JsonResponse
     {
         // Keep generation behind a configured token until faculty-admin authorization exists.
         // $token = config('timetable.api_token');

@@ -12,7 +12,7 @@ use App\Models\CourseOffering;
 use App\Models\CourseOfferingLevel;
 use App\Models\Faculty;
 use App\Models\Programme;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Models\TeachingClass;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -79,9 +79,9 @@ class Session202701Seeder extends Seeder
                     'course_id' => $course->id,
                     'academic_term_id' => $term->id,
                 ]);
-                $teacher = Teacher::firstOrCreate(['staff_number' => "202701-{$code}"], [
+                $tutor = Tutor::firstOrCreate(['staff_number' => "202701-{$code}"], [
                     'faculty_id' => $faculty->id,
-                    'name' => "Sample Teacher for {$code}",
+                    'name' => "Sample tutor for {$code}",
                 ]);
 
                 $lectureGroups = [];
@@ -100,22 +100,22 @@ class Session202701Seeder extends Seeder
                         $lectureGroups[] = $groupId;
                         $section = "{$programmeCode}2S3G{$number}";
                         if ($tutorial > 0) {
-                            $this->addClass($offering, $teacher, "{$code}-T-{$section}", 'tutorial', $tutorial, 'classroom', [$groupId]);
+                            $this->addClass($offering, $tutor, "{$code}-T-{$section}", 'tutorial', $tutorial, 'classroom', [$groupId]);
                         }
                         if ($practical > 0) {
-                            $this->addClass($offering, $teacher, "{$code}-P-{$section}", 'practical', $practical, 'lab', [$groupId]);
+                            $this->addClass($offering, $tutor, "{$code}-P-{$section}", 'practical', $practical, 'lab', [$groupId]);
                         }
                     }
                 }
 
-                $this->addClass($offering, $teacher, "{$code}-L01", 'lecture', $lecture, 'hall', $lectureGroups);
+                $this->addClass($offering, $tutor, "{$code}-L01", 'lecture', $lecture, 'hall', $lectureGroups);
             }
         });
     }
 
     private function addClass(
         CourseOffering $offering,
-        Teacher $teacher,
+        Tutor $tutor,
         string $code,
         string $type,
         int $hours,
@@ -126,7 +126,7 @@ class Session202701Seeder extends Seeder
             'course_offering_id' => $offering->id,
             'class_code' => $code,
         ], [
-            'teacher_id' => $teacher->id,
+            'tutor_id' => $tutor->id,
             'class_type' => $type,
             'duration_minutes' => $hours * 60,
             'sessions_per_week' => 1,
