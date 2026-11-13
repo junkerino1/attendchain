@@ -42,5 +42,9 @@ class AcademicTerm extends Model
     {
         return $this->hasMany(Timetable::class, 'academic_term_id');
     }
-}
 
+    public function teacherPreferences(): HasMany
+    {
+        return $this->hasMany(TeacherPreference::class);
+    }
+}

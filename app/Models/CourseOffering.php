@@ -22,6 +22,7 @@ class CourseOffering extends Model
         return [
             'course_id' => 'integer',
             'academic_term_id' => 'integer',
+            'staff_assigned_at' => 'datetime',
         ];
     }
 
@@ -51,4 +52,3 @@ class CourseOffering extends Model
             ->withPivot(['id'])->withTimestamps();
     }
 }
-
