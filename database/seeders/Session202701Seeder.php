@@ -81,7 +81,6 @@ class Session202701Seeder extends Seeder
                 ]);
                 $tutor = Tutor::firstOrCreate(['staff_number' => "202701-{$code}"], [
                     'faculty_id' => $faculty->id,
-                    'name' => "Sample tutor for {$code}",
                 ]);
 
                 $lectureGroups = [];

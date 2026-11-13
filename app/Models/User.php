@@ -52,6 +52,12 @@ class User extends Authenticatable
         return $this->hasOne(Tutor::class);
     }
 
+    /** Staff details for an account with the Admin role. */
+    public function admin(): HasOne
+    {
+        return $this->hasOne(Admin::class);
+    }
+
     /** Students this parent account is authorized to access. */
     public function children(): BelongsToMany
     {

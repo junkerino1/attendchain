@@ -15,8 +15,15 @@ class Student extends Model
         'user_id',
         'cohort_id',
         'student_number',
-        'name',
     ];
+
+    protected $appends = ['name'];
+
+    /** Use the account name, with the institutional number for unlinked profiles. */
+    public function getNameAttribute(): string
+    {
+        return $this->user?->name ?? $this->student_number;
+    }
 
     protected function casts(): array
     {

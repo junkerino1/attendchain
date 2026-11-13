@@ -97,7 +97,7 @@ class CourseStaffController extends Controller
                 'class_code' => $class->class_code,
                 'type' => $class->class_type,
                 'tutor_id' => $class->tutor_id,
-                'tutor_name' => $class->tutor->name,
+                'tutor_name' => $class->tutor?->name,
                 'group_ids' => $class->academicGroups->modelKeys(),
             ])->values(),
         ];

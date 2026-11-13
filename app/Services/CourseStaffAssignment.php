@@ -72,7 +72,7 @@ class CourseStaffAssignment
             $this->applyAssignments($classes, $assignments);
             $offering->forceFill(['staff_assigned_at' => now()])->save();
 
-            return $offering->load(['classes.tutor', 'classes.academicGroups']);
+            return $offering->load(['classes.tutor.user:id,name', 'classes.academicGroups']);
         });
     }
 

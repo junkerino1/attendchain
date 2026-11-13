@@ -15,8 +15,15 @@ class Tutor extends Model
         'user_id',
         'faculty_id',
         'staff_number',
-        'name',
     ];
+
+    protected $appends = ['name'];
+
+    /** Use the account name, with the institutional number for unlinked profiles. */
+    public function getNameAttribute(): string
+    {
+        return $this->user?->name ?? $this->staff_number;
+    }
 
     protected function casts(): array
     {

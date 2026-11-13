@@ -14,6 +14,15 @@ return [
     |
     */
 
+    'google' => [
+        'client_id' => env('GOOGLE_CLIENT_ID'),
+        'staff_hosted_domain' => env('GOOGLE_STAFF_HOSTED_DOMAIN', 'tarc.edu.my'),
+        'student_hosted_domain' => env('GOOGLE_STUDENT_HOSTED_DOMAIN', 'student.tarc.edu.my'),
+    ],
+
+    'api_jwt_secret' => env('API_JWT_SECRET'),
+    'dev_login_key' => env('API_DEV_LOGIN_KEY'),
+
     'postmark' => [
         'token' => env('POSTMARK_TOKEN'),
     ],

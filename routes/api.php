@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\CourseStaffController;
+use App\Http\Controllers\GoogleLoginController;
+use App\Http\Controllers\DevLoginController;
 use App\Http\Controllers\CourseStaffViewController;
 use App\Http\Controllers\DeleteTimetableDraftController;
 use App\Http\Controllers\GenerateTimetableController;
@@ -10,6 +12,9 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Middleware\AuthenticateApiUser;
 use App\Http\Middleware\RequireApiAdmin;
 use Illuminate\Support\Facades\Route;
+
+Route::post('/auth/google', GoogleLoginController::class)->middleware('throttle:10,1');
+Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);
 
 Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function () {
     Route::get('/timetables', [TimetableApiController::class, 'index']);

@@ -18,15 +18,15 @@ class TimetableApiController extends Controller
     public function index(Request $request): JsonResponse
     {
         $input = $request->validate([
-            'term' => ['sometimes', 'required', 'string', 'max:30', 'exists:academic_terms,code'],
+            'term' => ['required_with:tutor', 'filled', 'string', 'max:30', 'exists:academic_terms,code'],
             'academic_group' => ['sometimes', 'required', 'string', 'max:60', 'prohibits:tutor'],
             'tutor' => ['sometimes', 'required', 'string', 'max:30'],
             'state' => ['sometimes', 'in:draft,active,archived'],
         ]);
         $user = $request->user();
         $admin = $user->role === UserRole::Admin;
-        abort_unless($admin || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403);
-        abort_if(! $admin && isset($input['state']) && $input['state'] !== 'active', 403);
+        abort_unless($admin || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403, 'You do not have permission to view this content.');
+        abort_if(! $admin && isset($input['state']) && $input['state'] !== 'active', 403, 'You do not have permission to view this content.');
         $query = Timetable::query()->with('academicTerm');
         $term = $input['term'] ?? null;
         if ($term !== null) {
@@ -41,10 +41,10 @@ class TimetableApiController extends Controller
         if ($user->role === UserRole::Tutor) {
             $tutor = $user->tutor;
             abort_unless($tutor && ! isset($input['academic_group'])
-                && (! isset($input['tutor']) || $input['tutor'] === $tutor->staff_number), 403);
+                && (! isset($input['tutor']) || $input['tutor'] === $tutor->staff_number), 403, 'You do not have permission to view this content.');
             $tutorId = $tutor->id;
         } elseif (isset($input['tutor'])) {
-            abort_unless($admin, 403);
+            abort_unless($admin, 403, 'You do not have permission to view this content.');
             $tutorId = Tutor::where('staff_number', $input['tutor'])->firstOrFail()->id;
         }
 
@@ -52,7 +52,7 @@ class TimetableApiController extends Controller
             $groups = AcademicGroup::with('academicLevel.programme');
             if (! $admin) {
                 $student = $user->student;
-                abort_unless($student, 403);
+                abort_unless($student, 403, 'Your account is not a student account.');
                 $groups->whereHas('students', fn ($students) => $students->whereKey($student->id));
             }
             if ($term !== null) {
@@ -85,17 +85,37 @@ class TimetableApiController extends Controller
         }
         $items = $query->with(['timetableSlots' => function ($slots) use ($scope): void {
             $scope($slots);
-            $slots->with(['class.courseOffering.course', 'class.tutor:id,name,staff_number', 'venue'])
+            $slots->with(['class.courseOffering.course', 'class.tutor:id,user_id,staff_number', 'class.tutor.user:id,name', 'venue'])
                 ->orderBy('day_of_week')->orderBy('start_time');
         }])->orderByDesc('academic_term_id')->orderByDesc('version')->get()->map(fn (Timetable $timetable) => [
-            'id' => $timetable->id,
+            ...($admin ? ['id' => $timetable->id] : []),
             'term' => $timetable->academicTerm->code,
             'version' => $timetable->version,
             'state' => $timetable->status === 'published' ? 'active' : $timetable->status,
-            'slots' => $timetable->timetableSlots,
+            'slots' => $timetable->timetableSlots->map(fn (TimetableSlot $slot) => $this->slotData($slot, $admin && $timetable->status === 'draft')),
         ]);
 
         return response()->json(['message' => 'Timetables retrieved successfully.', 'timetables' => $items]);
+    }
+
+    /** Return display fields, with lock controls only for admins viewing a draft. */
+    private function slotData(TimetableSlot $slot, bool $canLock): array
+    {
+        $class = $slot->class;
+        $course = $class->courseOffering->course;
+
+        return [
+            ...($canLock ? ['slot_id' => $slot->id, 'is_locked' => $slot->is_locked] : []),
+            'day_of_week' => $slot->day_of_week,
+            'start_time' => substr($slot->start_time, 0, 5),
+            'end_time' => substr($slot->end_time, 0, 5),
+            'class_code' => $class->class_code,
+            'class_type' => $class->class_type,
+            'course_code' => $course->code,
+            'course_name' => $course->name,
+            'tutor_name' => $class->tutor?->name,
+            'venue_code' => $slot->venue->code,
+        ];
     }
 
     public function lock(Request $request): JsonResponse

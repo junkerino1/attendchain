@@ -42,7 +42,6 @@ class Session202701StudentsSeeder extends Seeder
                         $label = "{$programme}2S3G{$groupNumber}-{$number}";
                         $student = Student::firstOrCreate(['student_number' => "{$label}"], [
                             'cohort_id' => $group->cohort_id,
-                            'name' => "Sample Student {$label}",
                         ]);
 
                         StudentGroup::firstOrCreate([

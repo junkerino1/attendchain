@@ -23,6 +23,11 @@ class ApiEnvelope
 
         $body = $response->getData(true);
         if (is_array($body) && isset($body['success'], $body['message'], $body['meta']) && array_key_exists('data', $body)) {
+            if ($response->getStatusCode() === 403 && is_string($body['message']) && trim($body['message']) === '') {
+                $body['message'] = 'Forbidden';
+                $response->setData($body);
+            }
+
             return $response;
         }
 
@@ -39,8 +44,9 @@ class ApiEnvelope
         }
 
         $response->setData([
+            'status' => $status,
             'success' => $success,
-            'message' => $message ?? ($success ? ($status === 201 ? 'Created successfully.' : 'Request completed successfully.') : (Response::$statusTexts[$status] ?? 'Request failed.')),
+            'message' => (is_string($message) && trim($message) !== '') ? $message : ($success ? ($status === 201 ? 'Created successfully.' : 'Request completed successfully.') : (Response::$statusTexts[$status] ?? 'Request failed.')),
             'data' => $body === [] ? null : $body,
             'meta' => ['timestamp' => now()->utc()->format('Y-m-d\TH:i:s\Z')],
         ]);
