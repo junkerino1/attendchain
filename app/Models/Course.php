@@ -30,5 +30,9 @@ class Course extends Model
         return $this->belongsToMany(AcademicLevel::class, 'academic_level_courses', 'course_id', 'academic_level_id')
             ->withPivot(['id', 'requirement_type'])->withTimestamps();
     }
-}
 
+    public function eligibleTeachers(): BelongsToMany
+    {
+        return $this->belongsToMany(Teacher::class, 'course_teacher')->withTimestamps();
+    }
+}
