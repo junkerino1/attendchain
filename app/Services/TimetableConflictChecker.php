@@ -101,7 +101,7 @@ class TimetableConflictChecker
         return null;
     }
 
-    public function timeIssue(TeachingClass $class, int $day, int $start, bool $assumeAvailable = false): ?string
+    public function timeIssue(TeachingClass $class, int $day, int $start): ?string
     {
         $end = $start + $class->duration_minutes;
         $opens = config('timetable.start_minute');
@@ -112,7 +112,7 @@ class TimetableConflictChecker
             return 'Class must fit the configured teaching days, hours and start interval.';
         }
         $windows = $class->teacher->teacherAvailabilities;
-        if ($assumeAvailable && $windows->isEmpty()) {
+        if ($windows->isEmpty()) {
             return null;
         }
         $available = $windows->contains(fn ($window) => $window->day_of_week === $day

@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 
 class TimetableViewController extends Controller
 {
+    /** Apply the term, level, and group filters and build the weekly timetable grid. */
     public function __invoke(Request $request): View
     {
         $terms = AcademicTerm::orderByDesc('start_date')->orderBy('code')->get();
@@ -88,6 +89,7 @@ class TimetableViewController extends Controller
         return view('timetable.index', compact('terms', 'term', 'levels', 'level', 'groups', 'group', 'draft', 'days', 'rows', 'cells'));
     }
 
+    /** Convert a stored time to minutes after midnight for positioning grid cells. */
     private function minute(string $time): int
     {
         [$hour, $minute] = explode(':', $time);

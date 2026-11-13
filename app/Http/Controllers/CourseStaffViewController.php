@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 
 class CourseStaffViewController extends Controller
 {
+    /** Load the selected term’s offerings, eligible teachers, and staffing status for the page. */
     public function __invoke(Request $request, CourseStaffAssignment $staff): View
     {
         $terms = AcademicTerm::orderByDesc('start_date')->orderBy('code')->get();
