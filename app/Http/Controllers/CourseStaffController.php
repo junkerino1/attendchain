@@ -17,6 +17,7 @@ use Throwable;
 
 class CourseStaffController extends Controller
 {
+    /** List the courses a teacher is eligible to teach across all terms. */
     public function listEligibility(Request $request): JsonResponse
     {
         return $this->run($request, 'list_teacher_eligibility', [], function () use ($request): array {
@@ -31,6 +32,7 @@ class CourseStaffController extends Controller
         });
     }
 
+    /** Grant a teacher eligibility to teach a course. */
     public function storeEligibility(Request $request): JsonResponse
     {
         return $this->run($request, 'grant_teacher_eligibility', [], function () use ($request): array {
@@ -43,6 +45,7 @@ class CourseStaffController extends Controller
         });
     }
 
+    /** Record the teacher and course pair once and return its IDs. */
     private function saveEligibility(array $details): array
     {
         // The unique course/teacher pair makes repeated requests safe across terms.
@@ -51,6 +54,7 @@ class CourseStaffController extends Controller
         return $details;
     }
 
+    /** Assign a lecturer and distribute tutor groups for the offering identified by its code. */
     public function assignByOfferingCode(Request $request, CourseStaffAssignment $staff): JsonResponse
     {
         return $this->run($request, 'assign_teaching_staff', [], function () use ($request, $staff): array {
@@ -67,6 +71,7 @@ class CourseStaffController extends Controller
         });
     }
 
+    /** Assign a tutor to one group’s tutorial and practical sections. */
     public function assignClass(Request $request, CourseStaffAssignment $staff): JsonResponse
     {
         return $this->run($request, 'assign_class_tutor', [], function () use ($request, $staff): array {
@@ -83,6 +88,7 @@ class CourseStaffController extends Controller
         });
     }
 
+    /** Format the offering and its class assignments for the API response. */
     private function assignmentResponse(CourseOffering $assigned): array
     {
         return [
@@ -99,6 +105,7 @@ class CourseStaffController extends Controller
         ];
     }
 
+    /** Authorize the request, audit its outcome, and format the JSON response. */
     private function run(Request $request, string $operation, array $details, callable $action): JsonResponse
     {
         $audit = TimetableAudit::start('api', operation: $operation, details: $details);

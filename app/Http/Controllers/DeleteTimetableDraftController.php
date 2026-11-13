@@ -12,6 +12,7 @@ use Throwable;
 
 class DeleteTimetableDraftController extends Controller
 {
+    /** Authorize and audit a request to delete a timetable draft. */
     public function __invoke(Request $request, string $draft): JsonResponse
     {
         $details = ['draft_id' => $draft];
@@ -41,6 +42,7 @@ class DeleteTimetableDraftController extends Controller
         ], $code);
     }
 
+    /** Delete an eligible draft and its weekly slots in one transaction. */
     private function deleteDraft(string $id): array
     {
         $termId = Timetable::whereKey($id)->value('academic_term_id');

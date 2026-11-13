@@ -11,6 +11,7 @@ use Throwable;
 
 class VenueController extends Controller
 {
+    /** Validate the venue details and create a venue with a unique code. */
     public function store(Request $request): JsonResponse
     {
         return $this->run($request, 'create_venue', function () use ($request): array {
@@ -20,6 +21,7 @@ class VenueController extends Controller
         }, 201);
     }
 
+    /** Find a venue by code and update its editable details. */
     public function update(Request $request): JsonResponse
     {
         return $this->run($request, 'update_venue', function () use ($request): array {
@@ -33,6 +35,7 @@ class VenueController extends Controller
         });
     }
 
+    /** Record a dated closure for the venue identified by its code. */
     public function storeUnavailability(Request $request): JsonResponse
     {
         return $this->run($request, 'create_venue_unavailability', function () use ($request): array {
@@ -60,6 +63,7 @@ class VenueController extends Controller
         }, 201);
     }
 
+    /** Validate venue attributes and apply the caller’s rule for the code. */
     private function venueData(Request $request, string $codeRule): array
     {
         return $request->validate([
@@ -70,6 +74,7 @@ class VenueController extends Controller
         ]);
     }
 
+    /** Authorize the request, audit its outcome, and return the venue API response. */
     private function run(Request $request, string $operation, callable $action, int $status = 200): JsonResponse
     {
         $audit = TimetableAudit::start('api', operation: $operation);
