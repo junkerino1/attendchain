@@ -46,5 +46,15 @@ class Student extends Model
         return $this->belongsToMany(AcademicGroup::class, 'student_group', 'student_id', 'academic_group_id')
             ->withPivot(['id', 'academic_term_id'])->withTimestamps();
     }
+
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class, 'student_id');
+    }
+
+    public function leaveQuotas(): HasMany
+    {
+        return $this->hasMany(LeaveQuota::class, 'student_id');
+    }
 }
 

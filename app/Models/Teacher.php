@@ -55,4 +55,9 @@ class Teacher extends Model
     {
         return $this->belongsToMany(Course::class, 'course_teacher')->withTimestamps();
     }
+
+    public function classReplacementRequests(): HasMany
+    {
+        return $this->hasMany(ClassReplacementRequest::class, 'teacher_id');
+    }
 }

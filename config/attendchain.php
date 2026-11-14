@@ -14,6 +14,12 @@ return [
         'default_alert_cooldown_days' => (int) env('ATTENDCHAIN_ALERT_COOLDOWN_DAYS', 7),
     ],
 
+    'leave' => [
+        'default_annual_limit' => (int) env('ATTENDCHAIN_LEAVE_ANNUAL_LIMIT', 10),
+        'default_medical_limit' => (int) env('ATTENDCHAIN_LEAVE_MEDICAL_LIMIT', 14),
+        'default_emergency_limit' => (int) env('ATTENDCHAIN_LEAVE_EMERGENCY_LIMIT', 5),
+    ],
+
     'mail' => [
         // Defaults to MAIL_MAILER from .env ('log' offline, 'ses' for live AWS SES).
         'mailer' => env('ATTENDCHAIN_MAIL_MAILER', env('MAIL_MAILER', 'log')),
@@ -46,6 +52,7 @@ return [
                 'base_url' => env('ATTENDCHAIN_MODULE2_URL', 'http://127.0.0.1:8002'),
                 'endpoints' => [
                     'summary' => '/api/v1/attendance/analytics-summary',
+                    'excuse_leave' => '/api/v1/attendance/excuse-from-leave',
                 ],
             ],
             'leave' => [

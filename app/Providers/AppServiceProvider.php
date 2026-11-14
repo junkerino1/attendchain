@@ -14,9 +14,15 @@ use App\Contracts\Integration\AttendanceDataGatewayInterface;
 use App\Contracts\Integration\LeaveDataGatewayInterface;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AnalyticsAlertPolicy;
+use App\Models\ClassReplacementRequest;
+use App\Models\LeaveQuota;
+use App\Models\LeaveRequest;
 use App\Models\NotificationRecord;
 use App\Models\Student;
 use App\Policies\AnalyticsPolicy;
+use App\Policies\ClassReplacementRequestPolicy;
+use App\Policies\LeaveQuotaPolicy;
+use App\Policies\LeaveRequestPolicy;
 use App\Policies\NotificationPolicy;
 use App\Policies\ParentStudentPolicy;
 use App\Services\Analytics\AnalyticsContext;
@@ -71,5 +77,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Student::class, ParentStudentPolicy::class);
         Gate::policy(NotificationRecord::class, NotificationPolicy::class);
         Gate::policy(AnalyticsAlertPolicy::class, AnalyticsPolicy::class);
+        Gate::policy(LeaveRequest::class, LeaveRequestPolicy::class);
+        Gate::policy(LeaveQuota::class, LeaveQuotaPolicy::class);
+        Gate::policy(ClassReplacementRequest::class, ClassReplacementRequestPolicy::class);
     }
 }

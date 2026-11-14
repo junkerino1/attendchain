@@ -104,6 +104,16 @@ class NotificationRecord extends Model
         return $this->hasMany(LowAttendanceAlertLog::class, 'notification_id');
     }
 
+    public function leaveRequest(): BelongsTo
+    {
+        return $this->belongsTo(LeaveRequest::class, 'leave_request_id');
+    }
+
+    public function classReplacementRequest(): BelongsTo
+    {
+        return $this->belongsTo(ClassReplacementRequest::class, 'class_replacement_request_id');
+    }
+
     public function scopeForRecipient(Builder $query, int $userId): Builder
     {
         return $query->where('recipient_user_id', $userId);
