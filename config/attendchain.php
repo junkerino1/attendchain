@@ -14,6 +14,12 @@ return [
         'default_alert_cooldown_days' => (int) env('ATTENDCHAIN_ALERT_COOLDOWN_DAYS', 7),
     ],
 
+    'leave' => [
+        'default_annual_limit' => (int) env('ATTENDCHAIN_LEAVE_ANNUAL_LIMIT', 10),
+        'default_medical_limit' => (int) env('ATTENDCHAIN_LEAVE_MEDICAL_LIMIT', 14),
+        'default_emergency_limit' => (int) env('ATTENDCHAIN_LEAVE_EMERGENCY_LIMIT', 5),
+    ],
+
     'mail' => [
         // Defaults to MAIL_MAILER from .env ('log' offline, 'ses' for live AWS SES).
         'mailer' => env('ATTENDCHAIN_MAIL_MAILER', env('MAIL_MAILER', 'log')),
@@ -46,6 +52,7 @@ return [
                 'base_url' => env('ATTENDCHAIN_MODULE2_URL', 'http://127.0.0.1:8002'),
                 'endpoints' => [
                     'summary' => '/api/v1/attendance/analytics-summary',
+                    'excuse_leave' => '/api/v1/attendance/excuse-from-leave',
                 ],
             ],
             'leave' => [
@@ -79,7 +86,10 @@ return [
             'parent.lim@tarumt.edu.my' => 'parent',
             'parent.tan@tarumt.edu.my' => 'parent',
             'tutor.ong@tarumt.edu.my' => 'tutor',
+            'tutor.lim@tarumt.edu.my' => 'tutor',
             'student.wei@tarumt.edu.my' => 'student',
+            'student.hui@tarumt.edu.my' => 'student',
+            'student.tan@tarumt.edu.my' => 'student',
         ],
 
         // Map parent email => list of linked student_number values (strict BOLA/IDOR boundary)
@@ -93,9 +103,12 @@ return [
         'api_tokens' => [
             'demo-admin-token' => 'admin@tarumt.edu.my',
             'demo-tutor-ong-token' => 'tutor.ong@tarumt.edu.my',
+            'demo-tutor-lim-token' => 'tutor.lim@tarumt.edu.my',
             'demo-parent-lim-token' => 'parent.lim@tarumt.edu.my',
             'demo-parent-tan-token' => 'parent.tan@tarumt.edu.my',
             'demo-student-wei-token' => 'student.wei@tarumt.edu.my',
+            'demo-student-hui-token' => 'student.hui@tarumt.edu.my',
+            'demo-student-tan-token' => 'student.tan@tarumt.edu.my',
         ],
     ],
 ];

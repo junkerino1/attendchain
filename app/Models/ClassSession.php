@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ClassSession extends Model
 {
@@ -30,6 +31,16 @@ class ClassSession extends Model
     public function timetableSlot(): BelongsTo
     {
         return $this->belongsTo(TimetableSlot::class, 'timetable_slot_id');
+    }
+
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class, 'class_session_id');
+    }
+
+    public function classReplacementRequests(): HasMany
+    {
+        return $this->hasMany(ClassReplacementRequest::class, 'class_session_id');
     }
 }
 
