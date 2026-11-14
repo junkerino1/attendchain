@@ -4,7 +4,7 @@
  * Author: Chaw Chun Jia (2509815), Ooi Jun Kang (2509855), Chen Zhi Yi (2509817)
  * Module: Module 1 (Course & Timetable), Module 3 (Leave & Quota Management),
  *         Module 4 (Academic Analytics), & Module 5 (Parent Portal & Notification Management)
- * Description: RESTful JSON API routes exposed under /api and /api/v1 with authentication and RBAC middleware.
+ * Description: RESTful JSON API routes exposed under /api with authentication and RBAC middleware.
  */
 use App\Http\Controllers\Api\AlertPolicyApiController;
 use App\Http\Controllers\Api\AnalyticsApiController;
@@ -19,7 +19,6 @@ use App\Http\Controllers\LeaveQuotaApiController;
 use App\Http\Controllers\LeaveRequestApiController;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1')->group(function (): void {
     // Module 3: Leave Application & Quota Management (Chen Zhi Yi - 2509817)
     Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,tutor,internal_service'])
         ->get('/leaves/analytics-trends', [LeaveRequestApiController::class, 'analyticsTrends']);
@@ -122,7 +121,6 @@ Route::prefix('v1')->group(function (): void {
 
     Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
         ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
-});
 
 // Module 1: Timetable generation, staffing, and venue management APIs
 // Module 1: Course & Timetable Management routes

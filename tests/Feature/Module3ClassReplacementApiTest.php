@@ -43,7 +43,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // Student and Parent cannot submit replacement requests (403)
         $this->withToken('demo-student-wei-token')
-            ->postJson('/api/v1/replacements', [
+            ->postJson('/api/replacements', [
                 'class_session_id' => $ongSession->id,
                 'proposed_date' => '2026-12-12',
                 'proposed_start_time' => '10:00',
@@ -54,7 +54,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // Tutor Lim (STF-1088) cannot submit a replacement request for Tutor Ong's class session (403 BOLA)
         $this->withToken('demo-tutor-lim-token')
-            ->postJson('/api/v1/replacements', [
+            ->postJson('/api/replacements', [
                 'class_session_id' => $ongSession->id,
                 'proposed_venue_id' => $venue->id,
                 'proposed_date' => '2026-12-12',
@@ -71,16 +71,16 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // Tutor Lim cannot view or cancel Tutor Ong's replacement request (403 BOLA)
         $this->withToken('demo-tutor-lim-token')
-            ->getJson("/api/v1/replacements/{$ongPendingRep->id}")
+            ->getJson("/api/replacements/{$ongPendingRep->id}")
             ->assertStatus(403);
 
         $this->withToken('demo-tutor-lim-token')
-            ->postJson("/api/v1/replacements/{$ongPendingRep->id}/cancel")
+            ->postJson("/api/replacements/{$ongPendingRep->id}/cancel")
             ->assertStatus(403);
 
         // Tutor Ong cannot approve his own replacement request (403 RBAC - Faculty Admin only)
         $this->withToken('demo-tutor-ong-token')
-            ->postJson("/api/v1/replacements/{$ongPendingRep->id}/approve")
+            ->postJson("/api/replacements/{$ongPendingRep->id}/approve")
             ->assertStatus(403);
     }
 
@@ -98,7 +98,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // 1. Tutor Ong submits a valid Saturday morning replacement request
         $storeResponse = $this->withToken('demo-tutor-ong-token')
-            ->postJson('/api/v1/replacements', [
+            ->postJson('/api/replacements', [
                 'class_session_id' => $targetSession->id,
                 'proposed_venue_id' => $venue->id,
                 'proposed_date' => '2026-12-12', // Saturday
@@ -117,7 +117,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // 2. Faculty Admin approves the replacement request
         $approveResponse = $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/replacements/{$replacementId}/approve", [
+            ->postJson("/api/replacements/{$replacementId}/approve", [
                 'review_remarks' => 'Approved Saturday 09:00-11:00 replacement session in DK-B204.',
             ]);
 
@@ -142,7 +142,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // 3. Re-approving or rejecting an already-approved replacement returns 409 Conflict
         $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/replacements/{$replacementId}/reject", [
+            ->postJson("/api/replacements/{$replacementId}/reject", [
                 'review_remarks' => 'Attempting to reject after approval',
             ])
             ->assertStatus(409);
@@ -151,7 +151,7 @@ class Module3ClassReplacementApiTest extends TestCase
     public function test_module3_analytics_trends_endpoint_and_module4_gateway_integration(): void
     {
         $response = $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/leaves/analytics-trends')
+            ->getJson('/api/leaves/analytics-trends')
             ->assertStatus(200)
             ->assertJsonPath('status', 'ok')
             ->assertJsonPath('source', 'eloquent_module3')
@@ -181,7 +181,7 @@ class Module3ClassReplacementApiTest extends TestCase
 
         // Verify Module 4 Analytics endpoint now automatically reflects live Module 3 Eloquent data
         $module4Response = $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/leave-replacement-trends')
+            ->getJson('/api/analytics/leave-replacement-trends')
             ->assertStatus(200)
             ->assertJsonPath('data.data_sources.leave_module', 'eloquent_module3');
 

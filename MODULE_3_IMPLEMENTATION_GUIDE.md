@@ -16,9 +16,9 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
 3. **Tutor Class-Replacement Requests & Conflict Detection:** Tutors submit replacement requests for assigned `ClassSession` records with proposed date, Monday–Saturday `08:00–20:00` time slots, and venue selection. Automated validation checks ownership, operating hours, venue unavailabilities, and tutor timetable clashes. Upon Faculty Admin approval, a replacement `ClassSession` is automatically provisioned and linked.
 4. **Seamless Cross-Module Integration:**
    - **Consumes Module 1 (Course & Timetable):** Validates student enrollment in `CourseOffering` / `TeachingClass`, tutor assignment to `ClassSession`, and venue/slot conflicts (`Venue`, `VenueUnavailability`, `TimetableSlot`, `ClassSession`).
-   - **Consumes Module 2 (Attendance Recording & Verification):** Calls `POST /api/v1/attendance/excuse-from-leave` via `AttendChainApiProxy` when a student leave is approved to mark affected attendance sessions as `excused`.
-   - **Exposes to Module 4 (Academic Analytics):** Exposes `GET /api/v1/leaves/analytics-trends` and wires `CompositeLeaveDataGateway` to read live Eloquent `LeaveRequest`, `LeaveQuota`, and `ClassReplacementRequest` data (`source = 'eloquent_module3'`).
-   - **Integrates with Module 5 (Parent Portal & Notification Management):** Exposes `GET /api/v1/leaves/student/{student}` for the Parent Portal and dispatches `leave_decision` and `replacement_decision` events through `NotificationDispatchService` (Observer Pattern -> in-app + AWS SES email).
+   - **Consumes Module 2 (Attendance Recording & Verification):** Calls `POST /api/attendance/excuse-from-leave` via `AttendChainApiProxy` when a student leave is approved to mark affected attendance sessions as `excused`.
+   - **Exposes to Module 4 (Academic Analytics):** Exposes `GET /api/leaves/analytics-trends` and wires `CompositeLeaveDataGateway` to read live Eloquent `LeaveRequest`, `LeaveQuota`, and `ClassReplacementRequest` data (`source = 'eloquent_module3'`).
+   - **Integrates with Module 5 (Parent Portal & Notification Management):** Exposes `GET /api/leaves/student/{student}` for the Parent Portal and dispatches `leave_decision` and `replacement_decision` events through `NotificationDispatchService` (Observer Pattern -> in-app + AWS SES email).
    - **Consumes Module 7 (User & Role Access):** Resolves roles (`faculty_admin`, `tutor`, `student`, `parent`, `internal_service`) and parent-student links via `UserAccessGatewayInterface`.
 
 ---
@@ -88,17 +88,17 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
 
 ### Leave Application Endpoints
 
-#### 1. `GET /api/v1/leaves`
+#### 1. `GET /api/leaves`
 - **Controller:** `LeaveRequestApiController@index`
 - **Middleware:** `attendchain.api` (automatically scoped by caller role: `student` -> own; `parent` -> linked children; `tutor` -> courses taught; `faculty_admin` -> all).
 - **Query Parameters:** `status`, `leave_type`, `student_id`, `course_offering_id`, `academic_term_id`, `date_from`, `date_to`, `per_page`.
 - **Example `curl`:**
   ```bash
   curl -H "Authorization: Bearer demo-student-wei-token" -H "Accept: application/json" \
-    "http://127.0.0.1:8000/api/v1/leaves"
+    "http://127.0.0.1:8000/api/leaves"
   ```
 
-#### 2. `POST /api/v1/leaves`
+#### 2. `POST /api/leaves`
 - **Controller:** `LeaveRequestApiController@store`
 - **Middleware:** `attendchain.api`, `attendchain.role:student,faculty_admin`
 - **Body Fields:** `leave_type` (`medical|compassionate|academic_event|personal|other`), `start_date`, `end_date`, `reason`, optional `course_offering_id`, `class_session_id`, `attachment_name`, `attachment_reference`.
@@ -106,33 +106,33 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
   ```bash
   curl -X POST -H "Authorization: Bearer demo-student-wei-token" -H "Content-Type: application/json" -H "Accept: application/json" \
     -d '{"course_offering_id":1,"leave_type":"medical","start_date":"2026-12-08","end_date":"2026-12-09","reason":"Fever and clinic consultation","attachment_name":"mc_dec08.pdf"}' \
-    "http://127.0.0.1:8000/api/v1/leaves"
+    "http://127.0.0.1:8000/api/leaves"
   ```
 
-#### 3. `GET /api/v1/leaves/{leaveRequest}`
+#### 3. `GET /api/leaves/{leaveRequest}`
 - **Controller:** `LeaveRequestApiController@show`
 - **Middleware:** `attendchain.api` (`Gate::authorize('view', $leaveRequest)` BOLA check).
 
-#### 4. `POST /api/v1/leaves/{leaveRequest}/approve`
+#### 4. `POST /api/leaves/{leaveRequest}/approve`
 - **Controller:** `LeaveRequestApiController@approve`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
-- **Execution:** Transitions `pending -> approved` via State Pattern, moves `pending_days` to `used_days` on `LeaveQuota`, calls Module 2 `/api/v1/attendance/excuse-from-leave`, and dispatches Module 5 `leave_decision` notifications to student and linked parents.
+- **Execution:** Transitions `pending -> approved` via State Pattern, moves `pending_days` to `used_days` on `LeaveQuota`, calls Module 2 `/api/attendance/excuse-from-leave`, and dispatches Module 5 `leave_decision` notifications to student and linked parents.
 
-#### 5. `POST /api/v1/leaves/{leaveRequest}/reject`
+#### 5. `POST /api/leaves/{leaveRequest}/reject`
 - **Controller:** `LeaveRequestApiController@reject`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
 - **Body Fields:** `review_remarks` (`required|string|min:3|max:1000`).
 
-#### 6. `POST /api/v1/leaves/{leaveRequest}/cancel`
+#### 6. `POST /api/leaves/{leaveRequest}/cancel`
 - **Controller:** `LeaveRequestApiController@cancel`
 - **Middleware:** `attendchain.api`, `attendchain.role:student,faculty_admin` (`Gate::authorize('cancel', $leaveRequest)`).
 
-#### 7. `GET /api/v1/leaves/analytics-trends`
+#### 7. `GET /api/leaves/analytics-trends`
 - **Controller:** `LeaveRequestApiController@analyticsTrends`
 - **Middleware:** `attendchain.api:allow_internal_service`, `attendchain.role:faculty_admin,tutor,internal_service`
 - **Purpose:** Consumed by Module 4 (`CompositeLeaveDataGateway::getLeaveAndReplacementTrends`).
 
-#### 8. `GET /api/v1/leaves/student/{student}`
+#### 8. `GET /api/leaves/student/{student}`
 - **Controller:** `LeaveRequestApiController@studentOverview`
 - **Middleware:** `attendchain.api:allow_internal_service` (`Gate::authorize('viewStudentQuota', [LeaveQuota::class, $student])`).
 - **Purpose:** Consumed by Module 5 Parent Portal (`CompositeLeaveDataGateway::getStudentLeaveOverview`).
@@ -141,15 +141,15 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
 
 ### Leave Quota Endpoints
 
-#### 9. `GET /api/v1/quotas`
+#### 9. `GET /api/quotas`
 - **Controller:** `LeaveQuotaApiController@index`
 - **Middleware:** `attendchain.api` (returns effective default policy + role-scoped `LeaveQuota` ledgers).
 
-#### 10. `GET /api/v1/quotas/students/{student}`
+#### 10. `GET /api/quotas/students/{student}`
 - **Controller:** `LeaveQuotaApiController@studentQuota`
 - **Middleware:** `attendchain.api` (`Gate::authorize('viewStudentQuota', [LeaveQuota::class, $student])` BOLA check).
 
-#### 11. `PUT /api/v1/quotas/policies`
+#### 11. `PUT /api/quotas/policies`
 - **Controller:** `LeaveQuotaApiController@upsertPolicy`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
 - **Body Fields:** `student_id` (nullable; `null` updates term default policy), `academic_term_id` (nullable), `annual_limit`, `medical_limit`, `emergency_limit`, `carry_forward_days`, `is_active`, `remarks`.
@@ -158,28 +158,28 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
 
 ### Tutor Class-Replacement Endpoints
 
-#### 12. `GET /api/v1/replacements`
+#### 12. `GET /api/replacements`
 - **Controller:** `ClassReplacementApiController@index`
 - **Middleware:** `attendchain.api` (scoped by role; supports filters `status`, `teacher_id`, `course_offering_id`, `proposed_venue_id`, `date_from`, `date_to`).
 
-#### 13. `POST /api/v1/replacements`
+#### 13. `POST /api/replacements`
 - **Controller:** `ClassReplacementApiController@store`
 - **Middleware:** `attendchain.api`, `attendchain.role:tutor,faculty_admin`
 - **Body Fields:** `class_session_id`, `proposed_venue_id`, `proposed_date` (Monday–Saturday), `proposed_start_time` (`08:00`–`20:00`), `proposed_end_time`, `reason`, optional `strict_conflict_check`.
 
-#### 14. `GET /api/v1/replacements/{replacementRequest}`
+#### 14. `GET /api/replacements/{replacementRequest}`
 - **Controller:** `ClassReplacementApiController@show`
 - **Middleware:** `attendchain.api` (`Gate::authorize('view', $replacementRequest)`).
 
-#### 15. `POST /api/v1/replacements/{replacementRequest}/approve`
+#### 15. `POST /api/replacements/{replacementRequest}/approve`
 - **Controller:** `ClassReplacementApiController@approve`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
 - **Execution:** Transitions `pending -> approved`, provisions/links `replacement_session_id` in `class_sessions`, and dispatches `replacement_decision` notification to the requesting tutor.
 
-#### 16. `POST /api/v1/replacements/{replacementRequest}/reject`
+#### 16. `POST /api/replacements/{replacementRequest}/reject`
 - **Controller:** `ClassReplacementApiController@reject`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
 
-#### 17. `POST /api/v1/replacements/{replacementRequest}/cancel`
+#### 17. `POST /api/replacements/{replacementRequest}/cancel`
 - **Controller:** `ClassReplacementApiController@cancel`
 - **Middleware:** `attendchain.api`, `attendchain.role:tutor,faculty_admin`

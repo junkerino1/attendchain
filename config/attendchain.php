@@ -44,32 +44,32 @@ return [
                 'enabled' => (bool) env('ATTENDCHAIN_MODULE1_HTTP_ENABLED', false),
                 'base_url' => env('ATTENDCHAIN_MODULE1_URL', 'http://127.0.0.1:8001'),
                 'endpoints' => [
-                    'overview' => '/api/v1/academic/overview',
+                    'overview' => '/api/academic/overview',
                 ],
             ],
             'attendance' => [
                 'enabled' => (bool) env('ATTENDCHAIN_MODULE2_HTTP_ENABLED', false),
                 'base_url' => env('ATTENDCHAIN_MODULE2_URL', 'http://127.0.0.1:8002'),
                 'endpoints' => [
-                    'summary' => '/api/v1/attendance/analytics-summary',
-                    'excuse_leave' => '/api/v1/attendance/excuse-from-leave',
+                    'summary' => '/api/attendance/analytics-summary',
+                    'excuse_leave' => '/api/attendance/excuse-from-leave',
                 ],
             ],
             'leave' => [
                 'enabled' => (bool) env('ATTENDCHAIN_MODULE3_HTTP_ENABLED', false),
                 'base_url' => env('ATTENDCHAIN_MODULE3_URL', 'http://127.0.0.1:8003'),
                 'endpoints' => [
-                    'trends' => '/api/v1/leaves/analytics-trends',
-                    'student_leaves' => '/api/v1/leaves/student',
+                    'trends' => '/api/leaves/analytics-trends',
+                    'student_leaves' => '/api/leaves/student',
                 ],
             ],
             'user' => [
                 'enabled' => (bool) env('ATTENDCHAIN_MODULE7_HTTP_ENABLED', false),
                 'base_url' => env('ATTENDCHAIN_MODULE7_URL', 'http://127.0.0.1:8007'),
                 'endpoints' => [
-                    'user_role' => '/api/v1/users/role',
-                    'parent_links' => '/api/v1/users/parent-links',
-                    'verify_parent_link' => '/api/v1/users/parent-links/verify',
+                    'user_role' => '/api/users/role',
+                    'parent_links' => '/api/users/parent-links',
+                    'verify_parent_link' => '/api/users/parent-links/verify',
                 ],
             ],
         ],

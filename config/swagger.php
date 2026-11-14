@@ -10,11 +10,11 @@
 return [
     'title' => 'AttendChain API Documentation',
 
-    'version' => 'v1',
+    'version' => '1.0.0',
 
     'route_prefix' => 'swagger',
 
-    'json_path' => '/swagger/v1/swagger.json',
+    'json_path' => '/swagger/swagger.json',
 
     'ui' => [
         'doc_expansion' => 'none',

@@ -7,7 +7,7 @@
  */
 
 return [
-    'paths' => ['api/*', 'sanctum/csrf-cookie', 'swagger/v1/swagger.json'],
+    'paths' => ['api/*', 'sanctum/csrf-cookie', 'swagger/swagger.json'],
 
     'allowed_methods' => ['*'],
 

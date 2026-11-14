@@ -38,16 +38,16 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
     {
         // Admin and Student cannot access Parent Portal routes
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/parent/students')
+            ->getJson('/api/parent/students')
             ->assertStatus(403);
 
         $this->withToken('demo-student-wei-token')
-            ->getJson('/api/v1/parent/students')
+            ->getJson('/api/parent/students')
             ->assertStatus(403);
 
         // Parent Lim sees ONLY her two linked students (25WMR09801, 25WMR09802)
         $studentsResponse = $this->withToken('demo-parent-lim-token')
-            ->getJson('/api/v1/parent/students')
+            ->getJson('/api/parent/students')
             ->assertStatus(200);
 
         $returnedNumbers = collect($studentsResponse->json('data'))->pluck('student_number')->all();
@@ -58,7 +58,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Linked student overview succeeds
         $this->withToken('demo-parent-lim-token')
-            ->getJson("/api/v1/parent/students/{$linkedStudent->id}/overview")
+            ->getJson("/api/parent/students/{$linkedStudent->id}/overview")
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
@@ -78,7 +78,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Unlinked student overview MUST be denied with 403 Forbidden (BOLA/IDOR check)
         $this->withToken('demo-parent-lim-token')
-            ->getJson("/api/v1/parent/students/{$unlinkedStudent->id}/overview")
+            ->getJson("/api/parent/students/{$unlinkedStudent->id}/overview")
             ->assertStatus(403);
     }
 
@@ -111,7 +111,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Non-admin passing scope=all is still restricted to own notifications
         $limIndex = $this->withToken('demo-parent-lim-token')
-            ->getJson('/api/v1/notifications?scope=all')
+            ->getJson('/api/notifications?scope=all')
             ->assertStatus(200);
 
         $recipientIds = collect($limIndex->json('data'))->pluck('recipient_user_id')->unique()->all();
@@ -119,12 +119,12 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Parent Tan cannot mark Parent Lim's notification as read (BOLA 403)
         $this->withToken('demo-parent-tan-token')
-            ->patchJson("/api/v1/notifications/{$limUnread->id}/read")
+            ->patchJson("/api/notifications/{$limUnread->id}/read")
             ->assertStatus(403);
 
         // Parent Lim can mark her own notification read
         $this->withToken('demo-parent-lim-token')
-            ->patchJson("/api/v1/notifications/{$limUnread->id}/read")
+            ->patchJson("/api/notifications/{$limUnread->id}/read")
             ->assertStatus(200)
             ->assertJsonPath('data.is_read', true);
 
@@ -144,7 +144,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $expectedUnread);
 
         $this->withToken('demo-parent-lim-token')
-            ->postJson('/api/v1/notifications/read-all')
+            ->postJson('/api/notifications/read-all')
             ->assertStatus(200)
             ->assertJsonPath('data.updated_count', $expectedUnread);
 
@@ -153,7 +153,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Faculty Admin with scope=all sees notifications across recipients
         $adminIndex = $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/notifications?scope=all')
+            ->getJson('/api/notifications?scope=all')
             ->assertStatus(200);
         $this->assertGreaterThan(1, count(collect($adminIndex->json('data'))->pluck('recipient_user_id')->unique()));
     }
@@ -167,7 +167,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         // Parents and students are blocked from calling dispatch endpoint
         $this->withToken('demo-parent-tan-token')
-            ->postJson('/api/v1/notifications/dispatch', [
+            ->postJson('/api/notifications/dispatch', [
                 'recipient_user_id' => $parentTan->id,
                 'event_type' => NotificationRecord::EVENT_LEAVE_DECISION,
                 'subject' => 'Test',
@@ -179,7 +179,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $internalToken = (string) config('attendchain.integration.internal_api_token');
 
         $dispatchResponse = $this->withToken($internalToken)
-            ->postJson('/api/v1/notifications/dispatch', [
+            ->postJson('/api/notifications/dispatch', [
                 'recipient_user_id' => $parentTan->id,
                 'student_id' => $studentTan->id,
                 'leave_request_id' => 42,
@@ -216,11 +216,11 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         ]);
 
         $this->withToken('demo-parent-tan-token')
-            ->postJson("/api/v1/notifications/{$failedRecord->id}/retry")
+            ->postJson("/api/notifications/{$failedRecord->id}/retry")
             ->assertStatus(403);
 
         $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/notifications/{$failedRecord->id}/retry")
+            ->postJson("/api/notifications/{$failedRecord->id}/retry")
             ->assertStatus(200)
             ->assertJsonPath('data.status', NotificationRecord::STATUS_SENT)
             ->assertJsonPath('data.error_message', null);
@@ -236,7 +236,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $user = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
 
         Http::fake([
-            '127.0.0.1:8002/api/v1/attendance/analytics-summary*' => Http::response([
+            '127.0.0.1:8002/api/attendance/analytics-summary*' => Http::response([
                 'records' => [
                     [
                         'student_id' => 1,
@@ -250,13 +250,13 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
                     ],
                 ],
             ], 200),
-            '127.0.0.1:8003/api/v1/leaves/analytics-trends*' => Http::response([
+            '127.0.0.1:8003/api/leaves/analytics-trends*' => Http::response([
                 'leave_summary' => ['total' => 5, 'approved' => 4, 'rejected' => 0, 'pending' => 1, 'approval_rate' => 80.0],
                 'replacement_summary' => ['total' => 2, 'approved' => 2, 'pending' => 0],
                 'monthly_trends' => [['month' => '2026-10', 'leave_requests' => 5, 'replacements' => 2]],
                 'by_course' => [],
             ], 200),
-            '127.0.0.1:8007/api/v1/users/role*' => Http::response([
+            '127.0.0.1:8007/api/users/role*' => Http::response([
                 'role' => 'faculty_admin',
             ], 200),
         ]);
@@ -289,7 +289,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
             'Origin' => 'http://localhost:3000',
             'Access-Control-Request-Method' => 'GET',
             'Access-Control-Request-Headers' => 'Authorization, Content-Type',
-        ])->options('/api/v1/analytics/overview');
+        ])->options('/api/analytics/overview');
 
         $response->assertStatus(204);
         $this->assertSame('http://localhost:3000', $response->headers->get('Access-Control-Allow-Origin'));
