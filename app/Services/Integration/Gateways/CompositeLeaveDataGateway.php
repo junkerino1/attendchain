@@ -10,12 +10,12 @@
 namespace App\Services\Integration\Gateways;
 
 use App\Contracts\Integration\LeaveDataGatewayInterface;
+use App\DTOs\AnalyticsFilter;
 use App\Models\ClassReplacementRequest;
 use App\Models\CourseOffering;
 use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Leave\LeaveManagementService;
 use Illuminate\Support\Facades\Schema;

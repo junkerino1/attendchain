@@ -12,8 +12,8 @@ namespace App\Services\Integration\Gateways;
 
 use App\Contracts\Integration\AcademicStructureGatewayInterface;
 use App\Contracts\Integration\AttendanceDataGatewayInterface;
+use App\DTOs\AnalyticsFilter;
 use App\Models\Student;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use Illuminate\Support\Collection;
 

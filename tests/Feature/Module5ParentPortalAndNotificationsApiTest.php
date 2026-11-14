@@ -17,7 +17,7 @@ use App\Mail\AttendChainAlertMail;
 use App\Models\NotificationRecord;
 use App\Models\Student;
 use App\Models\User;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use Database\Seeders\AttendChainModule4And5Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -84,8 +84,8 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
     public function test_notification_inbox_scoping_mark_read_bola_and_read_all(): void
     {
-        $parentLim = User::query()->where('email', 'parent.lim@tarumt.edu.my')->firstOrFail();
-        $admin = User::query()->where('email', 'admin@tarumt.edu.my')->firstOrFail();
+        $parentLim = User::query()->where('email', 'parent.lim@tarc.edu.my')->firstOrFail();
+        $admin = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
 
         $limUnread = NotificationRecord::query()->create([
             'recipient_user_id' => $parentLim->id,
@@ -162,7 +162,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
     {
         Mail::fake();
 
-        $parentTan = User::query()->where('email', 'parent.tan@tarumt.edu.my')->firstOrFail();
+        $parentTan = User::query()->where('email', 'parent.tan@tarc.edu.my')->firstOrFail();
         $studentTan = Student::query()->where('student_number', '25WMR09803')->firstOrFail();
 
         // Parents and students are blocked from calling dispatch endpoint
@@ -233,7 +233,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         config()->set('attendchain.integration.modules.leave.enabled', true);
         config()->set('attendchain.integration.modules.user.enabled', true);
 
-        $user = User::query()->where('email', 'admin@tarumt.edu.my')->firstOrFail();
+        $user = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
 
         Http::fake([
             '127.0.0.1:8002/api/v1/attendance/analytics-summary*' => Http::response([

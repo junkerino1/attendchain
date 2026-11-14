@@ -6,7 +6,14 @@
  *         Module 4 (Academic Analytics), & Module 5 (Parent Portal & Notification Management)
  * Description: RESTful JSON API routes exposed under /api and /api/v1 with authentication and RBAC middleware.
  */
-
+use App\Http\Controllers\Api\AlertPolicyApiController;
+use App\Http\Controllers\Api\AnalyticsApiController;
+use App\Http\Controllers\Api\CourseStaffController;
+use App\Http\Controllers\Api\DeleteTimetableDraftController;
+use App\Http\Controllers\Api\GenerateTimetableController;
+use App\Http\Controllers\Api\NotificationApiController;
+use App\Http\Controllers\Api\ParentPortalApiController;
+use App\Http\Controllers\Api\VenueController;
 use App\Http\Controllers\Api\V1\AlertPolicyApiController;
 use App\Http\Controllers\Api\V1\AnalyticsApiController;
 use App\Http\Controllers\Api\V1\NotificationApiController;
@@ -125,6 +132,7 @@ Route::prefix('v1')->group(function (): void {
         ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
 });
 
+// Module 1: Timetable generation, staffing, and venue management APIs
 // Module 1: Course & Timetable Management routes
 Route::post('/timetables/generate', GenerateTimetableController::class)
     ->middleware('throttle:6,1');

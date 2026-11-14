@@ -39,37 +39,37 @@ class AttendChainModule4And5Seeder extends Seeder
         $password = Hash::make('password');
 
         $adminUser = User::query()->updateOrCreate(
-            ['email' => 'admin@tarumt.edu.my'],
+            ['email' => 'admin@tarc.edu.my'],
             ['name' => 'Dr. Siti Faculty Admin', 'password' => $password]
         );
 
         $parentLim = User::query()->updateOrCreate(
-            ['email' => 'parent.lim@tarumt.edu.my'],
+            ['email' => 'parent.lim@tarc.edu.my'],
             ['name' => 'Mr. Lim Kok Seng (Parent)', 'password' => $password]
         );
 
         $parentTan = User::query()->updateOrCreate(
-            ['email' => 'parent.tan@tarumt.edu.my'],
+            ['email' => 'parent.tan@tarc.edu.my'],
             ['name' => 'Mdm. Tan Mei Ling (Parent)', 'password' => $password]
         );
 
         $tutorUser = User::query()->updateOrCreate(
-            ['email' => 'tutor.ong@tarumt.edu.my'],
+            ['email' => 'tutor.ong@tarc.edu.my'],
             ['name' => 'Mr. Ong Wei Ming (Tutor)', 'password' => $password]
         );
 
         $studentUser1 = User::query()->updateOrCreate(
-            ['email' => 'student.wei@tarumt.edu.my'],
+            ['email' => 'student.wei@tarc.edu.my'],
             ['name' => 'Lim Jia Wei', 'password' => $password]
         );
 
         $studentUser2 = User::query()->updateOrCreate(
-            ['email' => 'student.hui@tarumt.edu.my'],
+            ['email' => 'student.hui@tarc.edu.my'],
             ['name' => 'Lim Jia Hui', 'password' => $password]
         );
 
         $studentUser3 = User::query()->updateOrCreate(
-            ['email' => 'student.tan@tarumt.edu.my'],
+            ['email' => 'student.tan@tarc.edu.my'],
             ['name' => 'Tan Zhi Hao', 'password' => $password]
         );
 
@@ -138,12 +138,12 @@ class AttendChainModule4And5Seeder extends Seeder
 
         $venueLab = Venue::query()->firstOrCreate(
             ['code' => 'DK-B204'],
-            ['faculty_id' => $focs->id, 'venue_type' => 'lab', 'capacity' => 40, 'access_type' => 'faculty_only']
+            ['venue_type' => 'lab', 'capacity' => 40, 'access_type' => 'all']
         );
 
         $venueHall = Venue::query()->firstOrCreate(
             ['code' => 'H-A101'],
-            ['faculty_id' => $focs->id, 'venue_type' => 'hall', 'capacity' => 120, 'access_type' => 'all']
+            ['venue_type' => 'hall', 'capacity' => 120, 'access_type' => 'all']
         );
 
         $courseIp = Course::query()->firstOrCreate(
