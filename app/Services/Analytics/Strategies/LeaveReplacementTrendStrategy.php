@@ -56,6 +56,7 @@ class LeaveReplacementTrendStrategy implements AnalyticsReportStrategy
             chartData: $chartData,
             dataSources: [
                 'leave' => (string) ($trendData['source'] ?? 'stub_fixture'),
+                'leave_module' => (string) ($trendData['source'] ?? 'stub_fixture'),
             ],
             generatedAt: now()->toIso8601String(),
         );

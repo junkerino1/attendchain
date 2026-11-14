@@ -14,17 +14,9 @@ use App\Http\Controllers\Api\GenerateTimetableController;
 use App\Http\Controllers\Api\NotificationApiController;
 use App\Http\Controllers\Api\ParentPortalApiController;
 use App\Http\Controllers\Api\VenueController;
-use App\Http\Controllers\Api\V1\AlertPolicyApiController;
-use App\Http\Controllers\Api\V1\AnalyticsApiController;
-use App\Http\Controllers\Api\V1\NotificationApiController;
-use App\Http\Controllers\Api\V1\ParentPortalApiController;
 use App\Http\Controllers\ClassReplacementApiController;
-use App\Http\Controllers\CourseStaffController;
-use App\Http\Controllers\DeleteTimetableDraftController;
-use App\Http\Controllers\GenerateTimetableController;
 use App\Http\Controllers\LeaveQuotaApiController;
 use App\Http\Controllers\LeaveRequestApiController;
-use App\Http\Controllers\VenueController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {

@@ -22,7 +22,7 @@ use App\Models\User;
 use App\Patterns\Chain\Contexts\LeaveValidationContext;
 use App\Patterns\Chain\Pipelines\LeaveApplicationValidationPipeline;
 use App\Patterns\State\RequestStateContext;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Notifications\NotificationDispatchService;
 use Illuminate\Support\Facades\DB;
