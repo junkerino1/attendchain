@@ -1,0 +1,164 @@
+<?php
+
+/**
+ * Author: Chaw Chun Jia (2509815)
+ * Module: Module 4 - Academic Analytics
+ * Description: Concrete Strategy identifying low-attendance and late-arrival at-risk students
+ *              using configurable AnalyticsAlertPolicy thresholds and Eloquent cooldown tracking.
+ */
+
+namespace App\Patterns\Strategy\Strategies;
+
+use App\Contracts\Integration\AcademicStructureGatewayInterface;
+use App\Contracts\Integration\AttendanceDataGatewayInterface;
+use App\Models\AnalyticsAlertPolicy;
+use App\Models\LowAttendanceAlertLog;
+use App\Patterns\Strategy\Contracts\AnalyticsReportStrategy;
+use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\Patterns\Strategy\DTO\AnalyticsReportResult;
+use Illuminate\Support\Collection;
+
+class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
+{
+    public function __construct(
+        private readonly AcademicStructureGatewayInterface $structureGateway,
+        private readonly AttendanceDataGatewayInterface $attendanceGateway
+    ) {
+    }
+
+    public function identifier(): string
+    {
+        return 'low_attendance';
+    }
+
+    public function title(): string
+    {
+        return 'Low-Attendance & Late-Pattern Early Intervention';
+    }
+
+    public function calculate(AnalyticsFilter $filter): AnalyticsReportResult
+    {
+        $policy = AnalyticsAlertPolicy::resolveEffectivePolicy($filter->academicTermId);
+        $minAttendancePct = $filter->thresholdOverride ?? $policy['min_attendance_percentage'];
+        $lateThreshold = $policy['late_warning_threshold'];
+        $cooldownDays = $policy['alert_cooldown_days'];
+
+        $enrollmentRows = $this->structureGateway->getEnrollmentRows($filter);
+        $attendanceData = $this->attendanceGateway->getAttendanceSummaries($filter, $enrollmentRows);
+        $records = collect($attendanceData['records']);
+
+        $evaluated = $records
+            ->groupBy(fn (array $row) => $row['student_id'].':'.$row['course_offering_id'])
+            ->map(function (Collection $items) use ($minAttendancePct, $lateThreshold, $cooldownDays): array {
+                $first = $items->first();
+                $totalSessions = (int) $items->sum('total_sessions');
+                $present = (int) $items->sum('present_count');
+                $late = (int) $items->sum('late_count');
+                $absent = (int) $items->sum('absent_count');
+                $excused = (int) $items->sum('excused_count');
+
+                $attended = $present + $late + $excused;
+                $percentage = $totalSessions > 0 ? round(($attended / $totalSessions) * 100, 2) : 100.0;
+
+                $isLowAttendance = $percentage < $minAttendancePct;
+                $isLateConcern = $late >= $lateThreshold;
+                $isAtRisk = $isLowAttendance || $isLateConcern;
+
+                $riskLevel = 'compliant';
+                if ($percentage < 70.0) {
+                    $riskLevel = 'critical';
+                } elseif ($isLowAttendance) {
+                    $riskLevel = 'at_risk';
+                } elseif ($isLateConcern) {
+                    $riskLevel = 'late_warning';
+                }
+
+                $latestAlert = LowAttendanceAlertLog::query()
+                    ->withinCooldown(
+                        (int) $first['student_id'],
+                        (int) $first['course_offering_id'],
+                        (int) $first['academic_term_id'],
+                        $cooldownDays
+                    )
+                    ->orderByDesc('triggered_at')
+                    ->first();
+
+                return [
+                    'student_id' => $first['student_id'],
+                    'student_user_id' => $first['student_user_id'],
+                    'student_number' => $first['student_number'],
+                    'student_name' => $first['student_name'],
+                    'student_email' => $first['student_email'],
+                    'academic_term_id' => $first['academic_term_id'],
+                    'academic_term_code' => $first['academic_term_code'],
+                    'faculty_code' => $first['faculty_code'],
+                    'programme_code' => $first['programme_code'],
+                    'academic_group_label' => $first['academic_group_label'],
+                    'course_offering_id' => $first['course_offering_id'],
+                    'offering_code' => $first['offering_code'],
+                    'course_code' => $first['course_code'],
+                    'course_name' => $first['course_name'],
+                    'total_sessions' => $totalSessions,
+                    'present_count' => $present,
+                    'late_count' => $late,
+                    'absent_count' => $absent,
+                    'excused_count' => $excused,
+                    'attendance_percentage' => $percentage,
+                    'is_low_attendance' => $isLowAttendance,
+                    'is_late_concern' => $isLateConcern,
+                    'is_at_risk' => $isAtRisk,
+                    'risk_level' => $riskLevel,
+                    'cooldown_active' => $latestAlert !== null,
+                    'last_alerted_at' => $latestAlert?->triggered_at?->toIso8601String(),
+                ];
+            })
+            ->sortBy('attendance_percentage')
+            ->values();
+
+        $atRiskRows = $evaluated->where('is_at_risk', true)->take($filter->limit)->values();
+        $totalEvaluated = $evaluated->count();
+        $criticalLowCount = $evaluated->where('is_low_attendance', true)->count();
+        $lateWarningCount = $evaluated->where('is_late_concern', true)->count();
+        $atRiskCount = $evaluated->where('is_at_risk', true)->count();
+        $compliantCount = max(0, $totalEvaluated - $atRiskCount);
+
+        $buckets = [
+            'critical_under_70' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] < 70)->count(),
+            'at_risk_70_to_threshold' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= 70 && $r['attendance_percentage'] < $minAttendancePct)->count(),
+            'watchlist_threshold_to_90' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= $minAttendancePct && $r['attendance_percentage'] < 90)->count(),
+            'healthy_90_plus' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= 90)->count(),
+        ];
+
+        $summary = [
+            'threshold_percentage' => $minAttendancePct,
+            'late_warning_threshold' => $lateThreshold,
+            'cooldown_days' => $cooldownDays,
+            'total_evaluated' => $totalEvaluated,
+            'at_risk_count' => $atRiskCount,
+            'below_threshold_count' => $criticalLowCount,
+            'late_warning_count' => $lateWarningCount,
+            'compliant_count' => $compliantCount,
+            'compliance_rate' => $totalEvaluated > 0 ? round(($compliantCount / $totalEvaluated) * 100, 2) : 100.0,
+        ];
+
+        $chartData = [
+            'labels' => ['Critical (<70%)', 'At Risk (70%-Threshold)', 'Watchlist (Threshold-89%)', 'Healthy (>=90%)'],
+            'counts' => array_values($buckets),
+            'buckets' => $buckets,
+        ];
+
+        return new AnalyticsReportResult(
+            strategyKey: $this->identifier(),
+            title: $this->title(),
+            summary: $summary,
+            rows: $atRiskRows->all(),
+            chartData: $chartData,
+            dataSources: [
+                'structure' => $this->structureGateway->sourceName(),
+                'attendance' => $attendanceData['source'],
+                'policy' => 'eloquent_orm',
+            ],
+            generatedAt: now()->toIso8601String(),
+        );
+    }
+}

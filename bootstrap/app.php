@@ -1,5 +1,12 @@
 <?php
 
+/**
+ * Updated by: Chaw Chun Jia (2509815)
+ * Description: Registers API routing (`routes/api.php`) and AttendChain API/RBAC middleware aliases.
+ */
+
+use App\Http\Middleware\AuthenticateAttendChainApi;
+use App\Http\Middleware\EnsureAttendChainRole;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -12,7 +19,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        //
+        $middleware->alias([
+            'attendchain.api' => AuthenticateAttendChainApi::class,
+            'attendchain.role' => EnsureAttendChainRole::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //
