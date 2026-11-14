@@ -13,7 +13,7 @@ class TeachingClass extends Model
 
     protected $fillable = [
         'course_offering_id',
-        'teacher_id',
+        'tutor_id',
         'class_code',
         'class_type',
         'duration_minutes',
@@ -25,7 +25,7 @@ class TeachingClass extends Model
     {
         return [
             'course_offering_id' => 'integer',
-            'teacher_id' => 'integer',
+            'tutor_id' => 'integer',
             'duration_minutes' => 'integer',
             'sessions_per_week' => 'integer',
         ];
@@ -36,9 +36,9 @@ class TeachingClass extends Model
         return $this->belongsTo(CourseOffering::class, 'course_offering_id');
     }
 
-    public function teacher(): BelongsTo
+    public function tutor(): BelongsTo
     {
-        return $this->belongsTo(Teacher::class, 'teacher_id');
+        return $this->belongsTo(Tutor::class, 'tutor_id');
     }
 
     public function classGroups(): HasMany

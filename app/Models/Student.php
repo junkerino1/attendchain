@@ -15,8 +15,15 @@ class Student extends Model
         'user_id',
         'cohort_id',
         'student_number',
-        'name',
     ];
+
+    protected $appends = ['name'];
+
+    /** Use the account name, with the institutional number for unlinked profiles. */
+    public function getNameAttribute(): string
+    {
+        return $this->user?->name ?? $this->student_number;
+    }
 
     protected function casts(): array
     {
@@ -29,6 +36,13 @@ class Student extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /** Parent accounts with an approved link to this student. */
+    public function parents(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'parent_student', 'student_id', 'parent_user_id')
+            ->withTimestamps();
     }
 
     public function cohort(): BelongsTo
@@ -57,4 +71,3 @@ class Student extends Model
         return $this->hasMany(LeaveQuota::class, 'student_id');
     }
 }
-

@@ -111,7 +111,7 @@ class TimetableConflictChecker
             || ($start - $opens) % $interval !== 0) {
             return 'Class must fit the configured teaching days, hours and start interval.';
         }
-        $windows = $class->teacher->teacherAvailabilities;
+        $windows = $class->tutor->tutorAvailabilities;
         if ($windows->isEmpty()) {
             return null;
         }
@@ -119,7 +119,7 @@ class TimetableConflictChecker
             && $this->minutes($window->start_time) <= $start
             && $this->minutes($window->end_time) >= $end);
 
-        return $available ? null : 'Teacher is unavailable for the full class.';
+        return $available ? null : 'tutor is unavailable for the full class.';
     }
 
     public function overlapIssue(
@@ -131,8 +131,8 @@ class TimetableConflictChecker
             || $otherStart >= $start + $class->duration_minutes) {
             return null;
         }
-        if ($class->teacher_id === $other->teacher_id) {
-            return 'Teacher is already booked.';
+        if ($class->tutor_id === $other->tutor_id) {
+            return 'tutor is already booked.';
         }
         if ($venueId === $otherVenueId) {
             return 'Venue is already booked.';

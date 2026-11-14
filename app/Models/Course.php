@@ -31,8 +31,8 @@ class Course extends Model
             ->withPivot(['id', 'requirement_type'])->withTimestamps();
     }
 
-    public function eligibleTeachers(): BelongsToMany
+    public function eligibletutors(): BelongsToMany
     {
-        return $this->belongsToMany(Teacher::class, 'course_teacher')->withTimestamps();
+        return $this->belongsToMany(Tutor::class, 'course_tutor')->withTimestamps();
     }
 }

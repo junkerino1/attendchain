@@ -10,9 +10,7 @@ Route::get('/swagger/swagger.json', [SwaggerController::class, 'spec'])->name('s
 Route::redirect('/api/documentation', '/swagger')->name('swagger.docs.redirect');
 
 Route::get('/', function () {
-    return view('welcome');
+    return response()->json(['message' => 'AttendChain API is running.']);
 });
 
-Route::get('/timetable', TimetableViewController::class)->name('timetable.index');
-
-Route::get('/timetable/staffing', CourseStaffViewController::class)->name('timetable.staffing');
+Route::get('/up', fn () => response()->json(['message' => 'Application is healthy.']));

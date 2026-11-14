@@ -11,8 +11,8 @@ return new class extends Migration
         Schema::create('classes', function (Blueprint $table) {
             $table->id();
             $table->foreignId('course_offering_id')->constrained()->restrictOnDelete();
-            // Required: the teacher is assigned before timetable generation.
-            $table->foreignId('teacher_id')->constrained()->restrictOnDelete();
+            // Required: the tutor is assigned before timetable generation.
+            $table->foreignId('tutor_id')->constrained()->restrictOnDelete();
             $table->string('class_code', 50);
             $table->enum('class_type', ['lecture', 'tutorial', 'practical']);
             $table->unsignedSmallInteger('duration_minutes');

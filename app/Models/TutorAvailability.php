@@ -5,12 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class TeacherAvailability extends Model
+class TutorAvailability extends Model
 {
-    protected $table = 'teacher_availabilities';
+    protected $table = 'tutor_availabilities';
 
     protected $fillable = [
-        'teacher_id',
+        'tutor_id',
         'day_of_week',
         'start_time',
         'end_time',
@@ -19,14 +19,14 @@ class TeacherAvailability extends Model
     protected function casts(): array
     {
         return [
-            'teacher_id' => 'integer',
+            'tutor_id' => 'integer',
             'day_of_week' => 'integer',
         ];
     }
 
-    public function teacher(): BelongsTo
+    public function tutor(): BelongsTo
     {
-        return $this->belongsTo(Teacher::class, 'teacher_id');
+        return $this->belongsTo(Tutor::class, 'tutor_id');
     }
 }
 

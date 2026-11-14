@@ -1,0 +1,57 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
+use App\Models\User;
+use App\Services\ApiJwt;
+use App\Services\GoogleIdentity;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class GoogleLoginController extends Controller
+{
+    /** Exchange a Google Identity Services credential for an AttendChain bearer token. */
+    public function __invoke(Request $request, GoogleIdentity $google, ApiJwt $jwt): JsonResponse
+    {
+        // A separate frontend submits JSON and receives a token in the response body.
+        abort_unless($request->isJson(), 415, 'Send the Google credential as JSON.');
+        $input = $request->validate(['credential' => ['required', 'string', 'max:8192']]);
+        $claims = $google->verify($input['credential']);
+        $email = strtolower($claims->email);
+        $domain = substr(strrchr($email, '@'), 1);
+
+        [$user, $token] = DB::transaction(function () use ($claims, $email, $domain, $jwt): array {
+            // Stable Google identity wins; only pre-provisioned emails can link on first login.
+            $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
+                ?? User::where('email', $email)->lockForUpdate()->first();
+            abort_unless($user && $user->status === UserStatus::Active
+                && ($user->google_sub === null || $user->google_sub === $claims->sub),
+                403, 'This Google account is not provisioned for AttendChain.');
+
+            $hosted = $claims->hd ?? null;
+            $allowed = match ($user->role) {
+                UserRole::Student => $domain === 'student.tarc.edu.my' && $hosted === config('services.google.student_hosted_domain'),
+                UserRole::Tutor, UserRole::Admin => $domain === 'tarc.edu.my' && $hosted === config('services.google.staff_hosted_domain'),
+                // For other parent email providers, pre-link the verified Google subject.
+                UserRole::Parent => $user->google_sub !== null || $domain === 'gmail.com' || (is_string($hosted) && $hosted !== ''),
+                default => false,
+            };
+            abort_unless($allowed, 403, 'This Google account does not meet the sign-in requirements.');
+            $token = $jwt->issue($user);
+            $user->forceFill(['google_sub' => $claims->sub, 'last_login_at' => now()])->save();
+
+            return [$user, $token];
+        });
+
+        return response()->json([
+            'message' => 'Signed in successfully.',
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'expires_in' => ApiJwt::TTL_SECONDS,
+            'user' => $user->only(['id', 'name', 'email', 'role']),
+        ])->header('Cache-Control', 'no-store');
+    }
+}

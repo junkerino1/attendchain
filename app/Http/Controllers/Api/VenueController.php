@@ -4,18 +4,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Venue;
-use App\Services\TimetableAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use Throwable;
 
 class VenueController extends Controller
 {
     /** Validate the venue details and create a venue with a unique code. */
     public function store(Request $request): JsonResponse
     {
-        return $this->run($request, 'create_venue', function () use ($request): array {
+        return $this->run(function () use ($request): array {
             $data = $this->venueData($request, 'unique:venues,code');
 
             return ['venue' => Venue::create($data)];
@@ -25,7 +23,7 @@ class VenueController extends Controller
     /** Find a venue by code and update its editable details. */
     public function update(Request $request): JsonResponse
     {
-        return $this->run($request, 'update_venue', function () use ($request): array {
+        return $this->run(function () use ($request): array {
             $data = $this->venueData($request, 'exists:venues,code');
             // The code identifies the venue. Only its attributes are editable here.
             $venue = Venue::where('code', $data['code'])->firstOrFail();
@@ -39,7 +37,7 @@ class VenueController extends Controller
     /** Record a dated closure for the venue identified by its code. */
     public function storeUnavailability(Request $request): JsonResponse
     {
-        return $this->run($request, 'create_venue_unavailability', function () use ($request): array {
+        return $this->run(function () use ($request): array {
             $data = $request->validate([
                 'code' => ['required', 'string', 'max:30', 'exists:venues,code'],
                 'start_at' => ['required', 'date_format:Y-m-d H:i:s'],
@@ -75,30 +73,17 @@ class VenueController extends Controller
         ]);
     }
 
-    /** Authorize the request, audit its outcome, and return the venue API response. */
-    private function run(Request $request, string $operation, callable $action, int $status = 200): JsonResponse
+    /** Execute the action and format its JSON response. */
+    private function run(callable $action, int $status = 200): JsonResponse
     {
-        $audit = TimetableAudit::start('api', operation: $operation);
-        $token = config('timetable.api_token');
-        if (! is_string($token) || $token === '' || ! hash_equals($token, $request->bearerToken() ?? '')) {
-            $audit->write('unauthorized');
-
-            return response()->json(['message' => 'Unauthorized.'], 401, ['WWW-Authenticate' => 'Bearer']);
-        }
+        // The API route middleware authenticates the account and checks the admin role.
 
         try {
             $data = $action();
         } catch (ValidationException $exception) {
-            $audit->write('invalid_input', ['fields' => array_keys($exception->errors())]);
 
             return response()->json(['status' => 'invalid_input', 'errors' => $exception->errors()], 422);
-        } catch (Throwable $exception) {
-            $audit->write('failed', ['exception_type' => $exception::class]);
-
-            throw $exception;
         }
-
-        $audit->write('success', ['code' => $data['venue']->code ?? $data['unavailability']['code']]);
 
         return response()->json(['status' => 'success'] + $data, $status);
     }

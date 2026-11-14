@@ -6,6 +6,7 @@
  *         Module 4 (Academic Analytics), & Module 5 (Parent Portal & Notification Management)
  * Description: RESTful JSON API routes exposed under /api with authentication and RBAC middleware.
  */
+use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AlertPolicyApiController;
 use App\Http\Controllers\Api\AnalyticsApiController;
 use App\Http\Controllers\Api\CourseStaffController;
@@ -17,129 +18,170 @@ use App\Http\Controllers\Api\VenueController;
 use App\Http\Controllers\ClassReplacementApiController;
 use App\Http\Controllers\LeaveQuotaApiController;
 use App\Http\Controllers\LeaveRequestApiController;
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\GoogleLoginController;
+use App\Http\Controllers\DevLoginController;
+use App\Http\Controllers\CourseStaffViewController;
+use App\Http\Controllers\TimetableApiController;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\StudentGroupController;
+use App\Http\Controllers\ClassReplacementController;
+use App\Http\Middleware\RequireApiTeachingStaff;
+use App\Http\Middleware\AuthenticateApiUser;
+use App\Http\Middleware\RequireApiAdmin;
 
-    // Module 3: Leave Application & Quota Management (Chen Zhi Yi - 2509817)
-    Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,tutor,internal_service'])
-        ->get('/leaves/analytics-trends', [LeaveRequestApiController::class, 'analyticsTrends']);
+// Module 3: Leave Application & Quota Management (Chen Zhi Yi - 2509817)
+Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,tutor,internal_service'])
+    ->get('/leaves/analytics-trends', [LeaveRequestApiController::class, 'analyticsTrends']);
 
-    Route::middleware(['attendchain.api:allow_internal_service'])
-        ->get('/leaves/student/{student}', [LeaveRequestApiController::class, 'studentOverview'])
-        ->whereNumber('student');
+Route::middleware(['attendchain.api:allow_internal_service'])
+    ->get('/leaves/student/{student}', [LeaveRequestApiController::class, 'studentOverview'])
+    ->whereNumber('student');
 
-    Route::middleware(['attendchain.api'])
-        ->prefix('leaves')
-        ->group(function (): void {
-            Route::get('/', [LeaveRequestApiController::class, 'index']);
-            Route::get('/{leaveRequest}', [LeaveRequestApiController::class, 'show'])->whereNumber('leaveRequest');
-        });
+Route::middleware(['attendchain.api'])
+    ->prefix('leaves')
+    ->group(function (): void {
+        Route::get('/', [LeaveRequestApiController::class, 'index']);
+        Route::get('/{leaveRequest}', [LeaveRequestApiController::class, 'show'])->whereNumber('leaveRequest');
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:student,faculty_admin'])
-        ->prefix('leaves')
-        ->group(function (): void {
-            Route::post('/', [LeaveRequestApiController::class, 'store']);
-            Route::post('/{leaveRequest}/cancel', [LeaveRequestApiController::class, 'cancel'])->whereNumber('leaveRequest');
-        });
+Route::middleware(['attendchain.api', 'attendchain.role:student,faculty_admin'])
+    ->prefix('leaves')
+    ->group(function (): void {
+        Route::post('/', [LeaveRequestApiController::class, 'store']);
+        Route::post('/{leaveRequest}/cancel', [LeaveRequestApiController::class, 'cancel'])->whereNumber('leaveRequest');
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-        ->prefix('leaves')
-        ->group(function (): void {
-            Route::post('/{leaveRequest}/approve', [LeaveRequestApiController::class, 'approve'])->whereNumber('leaveRequest');
-            Route::post('/{leaveRequest}/reject', [LeaveRequestApiController::class, 'reject'])->whereNumber('leaveRequest');
-        });
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+    ->prefix('leaves')
+    ->group(function (): void {
+        Route::post('/{leaveRequest}/approve', [LeaveRequestApiController::class, 'approve'])->whereNumber('leaveRequest');
+        Route::post('/{leaveRequest}/reject', [LeaveRequestApiController::class, 'reject'])->whereNumber('leaveRequest');
+    });
 
-    Route::middleware(['attendchain.api'])
-        ->prefix('quotas')
-        ->group(function (): void {
-            Route::get('/', [LeaveQuotaApiController::class, 'index']);
-            Route::get('/students/{student}', [LeaveQuotaApiController::class, 'studentQuota'])->whereNumber('student');
-        });
+Route::middleware(['attendchain.api'])
+    ->prefix('quotas')
+    ->group(function (): void {
+        Route::get('/', [LeaveQuotaApiController::class, 'index']);
+        Route::get('/students/{student}', [LeaveQuotaApiController::class, 'studentQuota'])->whereNumber('student');
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-        ->put('/quotas/policies', [LeaveQuotaApiController::class, 'upsertPolicy']);
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+    ->put('/quotas/policies', [LeaveQuotaApiController::class, 'upsertPolicy']);
 
-    Route::middleware(['attendchain.api'])
-        ->prefix('replacements')
-        ->group(function (): void {
-            Route::get('/', [ClassReplacementApiController::class, 'index']);
-            Route::get('/{replacementRequest}', [ClassReplacementApiController::class, 'show'])->whereNumber('replacementRequest');
-        });
+Route::middleware(['attendchain.api'])
+    ->prefix('replacements')
+    ->group(function (): void {
+        Route::get('/', [ClassReplacementApiController::class, 'index']);
+        Route::get('/{replacementRequest}', [ClassReplacementApiController::class, 'show'])->whereNumber('replacementRequest');
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:tutor,faculty_admin'])
-        ->prefix('replacements')
-        ->group(function (): void {
-            Route::post('/', [ClassReplacementApiController::class, 'store']);
-            Route::post('/{replacementRequest}/cancel', [ClassReplacementApiController::class, 'cancel'])->whereNumber('replacementRequest');
-        });
+Route::middleware(['attendchain.api', 'attendchain.role:tutor,faculty_admin'])
+    ->prefix('replacements')
+    ->group(function (): void {
+        Route::post('/', [ClassReplacementApiController::class, 'store']);
+        Route::post('/{replacementRequest}/cancel', [ClassReplacementApiController::class, 'cancel'])->whereNumber('replacementRequest');
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-        ->prefix('replacements')
-        ->group(function (): void {
-            Route::post('/{replacementRequest}/approve', [ClassReplacementApiController::class, 'approve'])->whereNumber('replacementRequest');
-            Route::post('/{replacementRequest}/reject', [ClassReplacementApiController::class, 'reject'])->whereNumber('replacementRequest');
-        });
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+    ->prefix('replacements')
+    ->group(function (): void {
+        Route::post('/{replacementRequest}/approve', [ClassReplacementApiController::class, 'approve'])->whereNumber('replacementRequest');
+        Route::post('/{replacementRequest}/reject', [ClassReplacementApiController::class, 'reject'])->whereNumber('replacementRequest');
+    });
 
-    // Module 4: Academic Analytics (Faculty Admin + scoped Tutor read access)
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor'])
-        ->prefix('analytics')
-        ->group(function (): void {
-            Route::get('/overview', [AnalyticsApiController::class, 'overview']);
-            Route::get('/filters', [AnalyticsApiController::class, 'filters']);
-            Route::get('/turn-up-rates', [AnalyticsApiController::class, 'turnUpRates']);
-            Route::get('/low-attendance', [AnalyticsApiController::class, 'lowAttendance']);
-            Route::get('/leave-replacement-trends', [AnalyticsApiController::class, 'leaveReplacementTrends']);
-            Route::get('/export', [AnalyticsApiController::class, 'exportCsv']);
-            Route::get('/policies', [AlertPolicyApiController::class, 'index']);
-        });
+// Module 4: Academic Analytics (Faculty Admin + scoped Tutor read access)
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor'])
+    ->prefix('analytics')
+    ->group(function (): void {
+        Route::get('/overview', [AnalyticsApiController::class, 'overview']);
+        Route::get('/filters', [AnalyticsApiController::class, 'filters']);
+        Route::get('/turn-up-rates', [AnalyticsApiController::class, 'turnUpRates']);
+        Route::get('/low-attendance', [AnalyticsApiController::class, 'lowAttendance']);
+        Route::get('/leave-replacement-trends', [AnalyticsApiController::class, 'leaveReplacementTrends']);
+        Route::get('/export', [AnalyticsApiController::class, 'exportCsv']);
+        Route::get('/policies', [AlertPolicyApiController::class, 'index']);
+    });
 
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-        ->prefix('analytics')
-        ->group(function (): void {
-            Route::put('/policies', [AlertPolicyApiController::class, 'upsert']);
-            Route::post('/low-attendance/notify', [AnalyticsApiController::class, 'notifyLowAttendance']);
-        });
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+    ->prefix('analytics')
+    ->group(function (): void {
+        Route::put('/policies', [AlertPolicyApiController::class, 'upsert']);
+        Route::post('/low-attendance/notify', [AnalyticsApiController::class, 'notifyLowAttendance']);
+    });
 
-    // Module 5: Parent Portal (Strictly Linked Parents only)
-    Route::middleware(['attendchain.api', 'attendchain.role:parent'])
-        ->prefix('parent')
-        ->group(function (): void {
-            Route::get('/students', [ParentPortalApiController::class, 'students']);
-            Route::get('/students/{student}/overview', [ParentPortalApiController::class, 'studentOverview']);
-        });
+// Module 5: Parent Portal (Strictly Linked Parents only)
+Route::middleware(['attendchain.api', 'attendchain.role:parent'])
+    ->prefix('parent')
+    ->group(function (): void {
+        Route::get('/students', [ParentPortalApiController::class, 'students']);
+        Route::get('/students/{student}/overview', [ParentPortalApiController::class, 'studentOverview']);
+    });
 
-    // Module 5: Notifications (User inbox + Admin/Service dispatch & retry)
-    Route::middleware(['attendchain.api'])
-        ->prefix('notifications')
-        ->group(function (): void {
-            Route::get('/', [NotificationApiController::class, 'index']);
-            Route::post('/read-all', [NotificationApiController::class, 'markAllRead']);
-            Route::patch('/{notification}/read', [NotificationApiController::class, 'markRead']);
-        });
+// Module 5: Notifications (User inbox + Admin/Service dispatch & retry)
+Route::middleware(['attendchain.api'])
+    ->prefix('notifications')
+    ->group(function (): void {
+        Route::get('/', [NotificationApiController::class, 'index']);
+        Route::post('/read-all', [NotificationApiController::class, 'markAllRead']);
+        Route::patch('/{notification}/read', [NotificationApiController::class, 'markRead']);
+    });
 
-    Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service'])
-        ->post('/notifications/dispatch', [NotificationApiController::class, 'dispatch']);
+Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service'])
+    ->post('/notifications/dispatch', [NotificationApiController::class, 'dispatch']);
 
-    Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-        ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+    ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
 
-// Module 1: Timetable generation, staffing, and venue management APIs
-// Module 1: Course & Timetable Management routes
+/*
+
+DOWN HERE IS ALL JK'S ENDPOINT DONT TOUCH
+
+*/
+
 Route::post('/timetables/generate', GenerateTimetableController::class)
     ->middleware('throttle:6,1');
 
-Route::delete('/timetables/drafts/{draft}', DeleteTimetableDraftController::class)
-    ->whereNumber('draft')
-    ->middleware('throttle:6,1');
+Route::post('/auth/google', GoogleLoginController::class)->middleware('throttle:10,1');
+Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);
 
-Route::middleware('throttle:30,1')->group(function () {
-    Route::get('/teacher/eligibility', [CourseStaffController::class, 'listEligibility']);
-    Route::post('/teacher/eligibility', [CourseStaffController::class, 'storeEligibility']);
-    Route::post('/course/assign', [CourseStaffController::class, 'assignByOfferingCode']);
-    Route::post('/class/assign', [CourseStaffController::class, 'assignClass']);
-});
+Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function () {
+    Route::get('/timetables', [TimetableApiController::class, 'index']);
+    Route::post('/student/academic-group', StudentGroupController::class);
+    Route::get('/course', [CatalogController::class, 'courses']);
 
-Route::middleware('throttle:30,1')->group(function () {
-    Route::post('/venue', [VenueController::class, 'store']);
-    Route::put('/venue', [VenueController::class, 'update']);
-    Route::post('/venue/unavailabilities', [VenueController::class, 'storeUnavailability']);
+    Route::middleware(RequireApiTeachingStaff::class)->group(function () {
+        Route::get('/class/replacement', [ClassReplacementController::class, 'needed']);
+        Route::get('/class/replacement/{session}/candidates', [ClassReplacementController::class, 'candidates'])->whereNumber('session');
+        Route::get('/class/replacement/request', [ClassReplacementController::class, 'requests']);
+        Route::post('/class/replacement/request', [ClassReplacementController::class, 'replacement']);
+        Route::post('/class/cancellation', [ClassReplacementController::class, 'cancellation']);
+    });
+
+    Route::middleware(RequireApiAdmin::class)->group(function () {
+        Route::post('/holidays', [ClassReplacementController::class, 'holidays']);
+        Route::post('/class/replacement/decision', [ClassReplacementController::class, 'decision']);
+        Route::post('/tutor', [CatalogController::class, 'storeTutor']);
+        Route::post('/course', [CatalogController::class, 'storeCourse']);
+        Route::post('/timetable-slots/lock', [TimetableApiController::class, 'lock']);
+        Route::post('/timetables/status', [TimetableApiController::class, 'status']);
+        Route::get('/timetables/staffing', [CourseStaffViewController::class, 'view']);
+        Route::post('/timetables/generate', [GenerateTimetableController::class, 'generate'])
+            ->middleware('throttle:6,1');
+
+        Route::delete('/timetables/drafts/{draft}', [DeleteTimetableDraftController::class, 'delete']);
+        
+        Route::middleware('throttle:30,1')->group(function () {
+            Route::get('/tutor/eligibility', [CourseStaffController::class, 'listEligibility']);
+            Route::post('/tutor/eligibility', [CourseStaffController::class, 'storeEligibility']);
+            Route::post('/course/assign', [CourseStaffController::class, 'assignByOfferingCode']);
+            Route::post('/class/assign', [CourseStaffController::class, 'assignClass']);
+        });
+
+        Route::middleware('throttle:30,1')->group(function () {
+            Route::post('/venue', [VenueController::class, 'store']);
+            Route::put('/venue', [VenueController::class, 'update']);
+            Route::post('/venue/unavailabilities', [VenueController::class, 'storeUnavailability']);
+        });
+    });
+    Route::get('/tutor/{faculty_code?}', [CatalogController::class, 'tutors']);
 });

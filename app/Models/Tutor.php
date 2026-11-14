@@ -7,16 +7,23 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Teacher extends Model
+class Tutor extends Model
 {
-    protected $table = 'teachers';
+    protected $table = 'tutors';
 
     protected $fillable = [
         'user_id',
         'faculty_id',
         'staff_number',
-        'name',
     ];
+
+    protected $appends = ['name'];
+
+    /** Use the account name, with the institutional number for unlinked profiles. */
+    public function getNameAttribute(): string
+    {
+        return $this->user?->name ?? $this->staff_number;
+    }
 
     protected function casts(): array
     {
@@ -38,22 +45,22 @@ class Teacher extends Model
 
     public function classes(): HasMany
     {
-        return $this->hasMany(TeachingClass::class, 'teacher_id');
+        return $this->hasMany(TeachingClass::class, 'tutor_id');
     }
 
-    public function teacherAvailabilities(): HasMany
+    public function tutorAvailabilities(): HasMany
     {
-        return $this->hasMany(TeacherAvailability::class, 'teacher_id');
+        return $this->hasMany(TutorAvailability::class, 'tutor_id');
     }
 
-    public function teacherPreferences(): HasMany
+    public function tutorPreferences(): HasMany
     {
-        return $this->hasMany(TeacherPreference::class);
+        return $this->hasMany(TutorPreference::class);
     }
 
     public function eligibleCourses(): BelongsToMany
     {
-        return $this->belongsToMany(Course::class, 'course_teacher')->withTimestamps();
+        return $this->belongsToMany(Course::class, 'course_tutor')->withTimestamps();
     }
 
     public function classReplacementRequests(): HasMany
