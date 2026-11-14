@@ -3,7 +3,7 @@
 /**
  * Author: Chaw Chun Jia (2509815)
  * Module: API Documentation (OpenAPI / Swagger UI)
- * Description: Serves the interactive Swagger UI page (/swagger) and OpenAPI 3.0.3 JSON spec (/swagger/v1/swagger.json).
+ * Description: Serves the interactive Swagger UI page (/swagger) and OpenAPI 3.0.3 JSON spec (/swagger/swagger.json).
  */
 
 namespace App\Http\Controllers\Web;
@@ -26,7 +26,7 @@ class SwaggerController extends Controller
     {
         return view('swagger.index', [
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
-            'specUrl' => (string) config('swagger.json_path', '/swagger/v1/swagger.json'),
+            'specUrl' => (string) config('swagger.json_path', '/swagger/swagger.json'),
             'ui' => (array) config('swagger.ui', []),
             'demoTokens' => (array) config('attendchain.demo_auth.api_tokens', []),
         ]);

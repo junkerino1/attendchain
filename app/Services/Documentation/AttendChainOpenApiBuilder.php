@@ -61,7 +61,7 @@ class AttendChainOpenApiBuilder
 
         return [
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
-            'version' => (string) config('swagger.version', 'v1'),
+            'version' => (string) config('swagger.version', '1.0.0'),
             'description' => implode("\n\n", [
                 'RESTful APIs for AttendChain academic scheduling, leave & quota management, analytics, parent monitoring portal, and notification delivery (organized by business module).',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
@@ -246,7 +246,7 @@ class AttendChainOpenApiBuilder
         $filterParams = $this->analyticsFilterParameters(false);
 
         return [
-            '/api/v1/analytics/overview' => [
+            '/api/analytics/overview' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get combined academic analytics overview',
@@ -261,7 +261,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/filters' => [
+            '/api/analytics/filters' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get dropdown filter options for analytics',
@@ -274,7 +274,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/turn-up-rates' => [
+            '/api/analytics/turn-up-rates' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Compute class turn-up rates across courses',
@@ -289,7 +289,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/low-attendance' => [
+            '/api/analytics/low-attendance' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Identify students below attendance or late thresholds',
@@ -304,7 +304,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/leave-replacement-trends' => [
+            '/api/analytics/leave-replacement-trends' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Analyze student leave & class replacement trends',
@@ -319,7 +319,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/export' => [
+            '/api/analytics/export' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Download analytics report as CSV',
@@ -341,7 +341,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/analytics/low-attendance/notify' => [
+            '/api/analytics/low-attendance/notify' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Trigger low-attendance notifications to students & parents',
@@ -368,7 +368,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/analytics/policies' => [
+            '/api/analytics/policies' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List active/configured alert policies and defaults',
@@ -406,7 +406,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/parent/students' => [
+            '/api/parent/students' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List children linked to the authenticated parent',
@@ -419,7 +419,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/parent/students/{student}/overview' => [
+            '/api/parent/students/{student}/overview' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get attendance, schedule, leave & alerts for a linked child',
@@ -449,7 +449,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/notifications' => [
+            '/api/notifications' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List notification inbox or admin log',
@@ -469,7 +469,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/notifications/{notification}/read' => [
+            '/api/notifications/{notification}/read' => [
                 'patch' => [
                     'tags' => [$tag],
                     'summary' => 'Mark a notification as read',
@@ -486,7 +486,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/notifications/read-all' => [
+            '/api/notifications/read-all' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Mark all unread notifications as read',
@@ -498,7 +498,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/notifications/dispatch' => [
+            '/api/notifications/dispatch' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Dispatch an in-app and/or AWS SES email notification',
@@ -513,7 +513,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/notifications/{notification}/retry' => [
+            '/api/notifications/{notification}/retry' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Retry email delivery for a failed notification',
@@ -543,7 +543,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/leaves' => [
+            '/api/leaves' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List student leave applications',
@@ -580,7 +580,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/{leaveRequest}' => [
+            '/api/leaves/{leaveRequest}' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get details of a specific leave application',
@@ -597,11 +597,11 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/{leaveRequest}/approve' => [
+            '/api/leaves/{leaveRequest}/approve' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Approve a pending leave application',
-                    'description' => 'Transitions `pending -> approved` via State Pattern, moves `pending_days` to `used_days` on `LeaveQuota`, calls Module 2 `/api/v1/attendance/excuse-from-leave`, and dispatches Module 5 `leave_decision` notifications to student and linked parents. Restricted to `faculty_admin`.',
+                    'description' => 'Transitions `pending -> approved` via State Pattern, moves `pending_days` to `used_days` on `LeaveQuota`, calls Module 2 `/api/attendance/excuse-from-leave`, and dispatches Module 5 `leave_decision` notifications to student and linked parents. Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('leaveRequest', 'integer', 'Pending leave request ID', 2),
@@ -617,7 +617,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/{leaveRequest}/reject' => [
+            '/api/leaves/{leaveRequest}/reject' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Reject a pending leave application',
@@ -637,7 +637,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/{leaveRequest}/cancel' => [
+            '/api/leaves/{leaveRequest}/cancel' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Cancel a pending leave application',
@@ -657,7 +657,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/analytics-trends' => [
+            '/api/leaves/analytics-trends' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get live leave & replacement analytics trends (Module 4 integration)',
@@ -672,7 +672,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/leaves/student/{student}' => [
+            '/api/leaves/student/{student}' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get leave quota & history overview for a student (Module 5 integration)',
@@ -702,7 +702,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/quotas' => [
+            '/api/quotas' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List leave quota policies and role-scoped student quota ledgers',
@@ -718,7 +718,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/quotas/students/{student}' => [
+            '/api/quotas/students/{student}' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get detailed leave quota ledger and balance for a student',
@@ -736,7 +736,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/quotas/policies' => [
+            '/api/quotas/policies' => [
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Create or update term-default or student-specific leave quota policy',
@@ -763,7 +763,7 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/v1/replacements' => [
+            '/api/replacements' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List tutor class-replacement requests',
@@ -800,7 +800,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/replacements/{replacementRequest}' => [
+            '/api/replacements/{replacementRequest}' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get details of a specific class-replacement request',
@@ -817,7 +817,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/replacements/{replacementRequest}/approve' => [
+            '/api/replacements/{replacementRequest}/approve' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Approve a pending class-replacement request',
@@ -837,7 +837,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/replacements/{replacementRequest}/reject' => [
+            '/api/replacements/{replacementRequest}/reject' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Reject a pending class-replacement request',
@@ -857,7 +857,7 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
-            '/api/v1/replacements/{replacementRequest}/cancel' => [
+            '/api/replacements/{replacementRequest}/cancel' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Cancel a pending class-replacement request',

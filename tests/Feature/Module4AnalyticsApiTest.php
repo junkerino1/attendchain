@@ -29,37 +29,37 @@ class Module4AnalyticsApiTest extends TestCase
 
     public function test_unauthenticated_and_invalid_tokens_are_rejected(): void
     {
-        $this->getJson('/api/v1/analytics/overview')
+        $this->getJson('/api/analytics/overview')
             ->assertStatus(401);
 
         $this->withToken('invalid-token-999')
-            ->getJson('/api/v1/analytics/overview')
+            ->getJson('/api/analytics/overview')
             ->assertStatus(401);
     }
 
     public function test_rbac_blocks_parents_and_students_and_restricts_tutors_to_read_only(): void
     {
         $this->withToken('demo-parent-lim-token')
-            ->getJson('/api/v1/analytics/overview')
+            ->getJson('/api/analytics/overview')
             ->assertStatus(403);
 
         $this->withToken('demo-student-wei-token')
-            ->getJson('/api/v1/analytics/low-attendance')
+            ->getJson('/api/analytics/low-attendance')
             ->assertStatus(403);
 
         // Tutor has read access to analytics & policies
         $this->withToken('demo-tutor-ong-token')
-            ->getJson('/api/v1/analytics/overview')
+            ->getJson('/api/analytics/overview')
             ->assertStatus(200)
             ->assertJsonPath('status', 'ok');
 
         $this->withToken('demo-tutor-ong-token')
-            ->getJson('/api/v1/analytics/policies')
+            ->getJson('/api/analytics/policies')
             ->assertStatus(200);
 
         // Tutor cannot modify policy thresholds or trigger mass alerts
         $this->withToken('demo-tutor-ong-token')
-            ->putJson('/api/v1/analytics/policies', [
+            ->putJson('/api/analytics/policies', [
                 'min_attendance_percentage' => 85,
                 'late_warning_threshold' => 2,
                 'alert_cooldown_days' => 5,
@@ -67,14 +67,14 @@ class Module4AnalyticsApiTest extends TestCase
             ->assertStatus(403);
 
         $this->withToken('demo-tutor-ong-token')
-            ->postJson('/api/v1/analytics/low-attendance/notify', [])
+            ->postJson('/api/analytics/low-attendance/notify', [])
             ->assertStatus(403);
     }
 
     public function test_faculty_admin_can_query_all_analytics_endpoints_filters_and_csv_export(): void
     {
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/overview')
+            ->getJson('/api/analytics/overview')
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
@@ -87,7 +87,7 @@ class Module4AnalyticsApiTest extends TestCase
             ]);
 
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/filters')
+            ->getJson('/api/analytics/filters')
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
@@ -95,22 +95,22 @@ class Module4AnalyticsApiTest extends TestCase
             ]);
 
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/turn-up-rates')
+            ->getJson('/api/analytics/turn-up-rates')
             ->assertStatus(200)
             ->assertJsonPath('data.strategy', 'turn_up');
 
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/low-attendance')
+            ->getJson('/api/analytics/low-attendance')
             ->assertStatus(200)
             ->assertJsonPath('data.strategy', 'low_attendance');
 
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/leave-replacement-trends')
+            ->getJson('/api/analytics/leave-replacement-trends')
             ->assertStatus(200)
             ->assertJsonPath('data.strategy', 'leave_trends');
 
         $csvResponse = $this->withToken('demo-admin-token')
-            ->get('/api/v1/analytics/export?strategy=low_attendance');
+            ->get('/api/analytics/export?strategy=low_attendance');
 
         $csvResponse->assertStatus(200);
         $this->assertStringContainsString('text/csv', (string) $csvResponse->headers->get('Content-Type'));
@@ -122,12 +122,12 @@ class Module4AnalyticsApiTest extends TestCase
     public function test_analytics_filter_and_policy_validation_returns_422_on_invalid_input(): void
     {
         $this->withToken('demo-admin-token')
-            ->getJson('/api/v1/analytics/overview?strategy=invalid_strategy&threshold=150&date_from=2026-10-10&date_to=2026-10-01')
+            ->getJson('/api/analytics/overview?strategy=invalid_strategy&threshold=150&date_from=2026-10-10&date_to=2026-10-01')
             ->assertStatus(422)
             ->assertJsonValidationErrors(['strategy', 'threshold', 'date_to']);
 
         $this->withToken('demo-admin-token')
-            ->putJson('/api/v1/analytics/policies', [
+            ->putJson('/api/analytics/policies', [
                 'min_attendance_percentage' => 120,
                 'late_warning_threshold' => 0,
                 'alert_cooldown_days' => -1,
@@ -147,7 +147,7 @@ class Module4AnalyticsApiTest extends TestCase
         $term = AcademicTerm::query()->firstOrFail();
 
         $this->withToken('demo-admin-token')
-            ->putJson('/api/v1/analytics/policies', [
+            ->putJson('/api/analytics/policies', [
                 'academic_term_id' => $term->id,
                 'min_attendance_percentage' => 82.5,
                 'late_warning_threshold' => 2,
@@ -160,7 +160,7 @@ class Module4AnalyticsApiTest extends TestCase
 
         // First trigger sends mail via Observer pipeline and records cooldown logs
         $firstRun = $this->withToken('demo-admin-token')
-            ->postJson('/api/v1/analytics/low-attendance/notify', [
+            ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
             ]);
 
@@ -174,7 +174,7 @@ class Module4AnalyticsApiTest extends TestCase
 
         // Second immediate trigger without force skips notifications due to cooldown
         $secondRun = $this->withToken('demo-admin-token')
-            ->postJson('/api/v1/analytics/low-attendance/notify', [
+            ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
             ]);
 
@@ -184,7 +184,7 @@ class Module4AnalyticsApiTest extends TestCase
 
         // Forced trigger overrides cooldown
         $forcedRun = $this->withToken('demo-admin-token')
-            ->postJson('/api/v1/analytics/low-attendance/notify', [
+            ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
                 'force' => true,
             ]);

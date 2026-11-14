@@ -35,8 +35,8 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
     public function test_unauthenticated_requests_are_rejected_and_rbac_protects_admin_endpoints(): void
     {
-        $this->getJson('/api/v1/leaves')->assertStatus(401);
-        $this->getJson('/api/v1/quotas')->assertStatus(401);
+        $this->getJson('/api/leaves')->assertStatus(401);
+        $this->getJson('/api/quotas')->assertStatus(401);
 
         $pendingLeave = LeaveRequest::query()
             ->where('status', LeaveRequest::STATUS_PENDING)
@@ -45,17 +45,17 @@ class Module3LeaveAndQuotaApiTest extends TestCase
         // Student, Parent, and Tutor cannot approve or reject leave applications
         foreach (['demo-student-wei-token', 'demo-parent-lim-token', 'demo-tutor-ong-token'] as $token) {
             $this->withToken($token)
-                ->postJson("/api/v1/leaves/{$pendingLeave->id}/approve")
+                ->postJson("/api/leaves/{$pendingLeave->id}/approve")
                 ->assertStatus(403);
 
             $this->withToken($token)
-                ->postJson("/api/v1/leaves/{$pendingLeave->id}/reject", [
+                ->postJson("/api/leaves/{$pendingLeave->id}/reject", [
                     'review_remarks' => 'Unauthorized reject attempt',
                 ])
                 ->assertStatus(403);
 
             $this->withToken($token)
-                ->putJson('/api/v1/quotas/policies', [
+                ->putJson('/api/quotas/policies', [
                     'annual_limit' => 20,
                     'medical_limit' => 20,
                     'emergency_limit' => 10,
@@ -77,16 +77,16 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // Student Wei cannot view Student Tan's leave application or quota (403 BOLA)
         $this->withToken('demo-student-wei-token')
-            ->getJson("/api/v1/leaves/{$tanLeave->id}")
+            ->getJson("/api/leaves/{$tanLeave->id}")
             ->assertStatus(403);
 
         $this->withToken('demo-student-wei-token')
-            ->getJson("/api/v1/quotas/students/{$studentTan->id}")
+            ->getJson("/api/quotas/students/{$studentTan->id}")
             ->assertStatus(403);
 
         // Student Wei cannot submit leave on behalf of Student Tan (403 BOLA)
         $this->withToken('demo-student-wei-token')
-            ->postJson('/api/v1/leaves', [
+            ->postJson('/api/leaves', [
                 'student_id' => $studentTan->id,
                 'leave_type' => 'medical',
                 'start_date' => '2026-12-10',
@@ -97,21 +97,21 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // Student Tan cannot cancel Student Wei's pending leave request (403 BOLA)
         $this->withToken('demo-student-tan-token')
-            ->postJson("/api/v1/leaves/{$weiPendingLeave->id}/cancel")
+            ->postJson("/api/leaves/{$weiPendingLeave->id}/cancel")
             ->assertStatus(403);
 
         // Parent Lim can view linked child Wei's leave & quota, but gets 403 on unlinked child Tan
         $this->withToken('demo-parent-lim-token')
-            ->getJson("/api/v1/leaves/student/{$studentWei->id}")
+            ->getJson("/api/leaves/student/{$studentWei->id}")
             ->assertStatus(200)
             ->assertJsonPath('status', 'ok');
 
         $this->withToken('demo-parent-lim-token')
-            ->getJson("/api/v1/leaves/student/{$studentTan->id}")
+            ->getJson("/api/leaves/student/{$studentTan->id}")
             ->assertStatus(403);
 
         $this->withToken('demo-parent-lim-token')
-            ->getJson("/api/v1/quotas/students/{$studentTan->id}")
+            ->getJson("/api/quotas/students/{$studentTan->id}")
             ->assertStatus(403);
     }
 
@@ -123,7 +123,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
         config()->set('attendchain.integration.modules.attendance.enabled', true);
 
         Http::fake([
-            '127.0.0.1:8002/api/v1/attendance/excuse-from-leave*' => Http::response([
+            '127.0.0.1:8002/api/attendance/excuse-from-leave*' => Http::response([
                 'status' => 'ok',
                 'excused_sessions_updated' => 2,
             ], 200),
@@ -142,7 +142,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // 1. Student Wei submits a 2-day medical leave with dirty XSS/path-traversal strings
         $storeResponse = $this->withToken('demo-student-wei-token')
-            ->postJson('/api/v1/leaves', [
+            ->postJson('/api/leaves', [
                 'course_offering_id' => $offeringIp->id,
                 'leave_type' => 'medical',
                 'start_date' => '2026-12-08',
@@ -167,7 +167,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // 2. Faculty Admin approves the leave application
         $approveResponse = $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/leaves/{$leaveId}/approve", [
+            ->postJson("/api/leaves/{$leaveId}/approve", [
                 'review_remarks' => 'Medical certificate verified and approved.',
             ]);
 
@@ -181,7 +181,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // Verify Module 2 HTTP webhook was called
         Http::assertSent(function ($request) use ($leaveId): bool {
-            return str_contains($request->url(), '/api/v1/attendance/excuse-from-leave')
+            return str_contains($request->url(), '/api/attendance/excuse-from-leave')
                 && $request['leave_request_id'] === $leaveId
                 && $request['outcome'] === 'excused';
         });
@@ -197,11 +197,11 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // 3. Re-approving or cancelling an already-approved leave returns 409 Conflict (State Pattern)
         $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/leaves/{$leaveId}/approve")
+            ->postJson("/api/leaves/{$leaveId}/approve")
             ->assertStatus(409);
 
         $this->withToken('demo-student-wei-token')
-            ->postJson("/api/v1/leaves/{$leaveId}/cancel")
+            ->postJson("/api/leaves/{$leaveId}/cancel")
             ->assertStatus(409);
     }
 
@@ -225,7 +225,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // Reject releases pending_days back to 0
         $this->withToken('demo-admin-token')
-            ->postJson("/api/v1/leaves/{$pendingHuiLeave->id}/reject", [
+            ->postJson("/api/leaves/{$pendingHuiLeave->id}/reject", [
                 'review_remarks' => 'Please attach official endorsement letter from event advisor.',
             ])
             ->assertStatus(200)
@@ -235,7 +235,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         // Faculty Admin upserts quota policy for Student Hui
         $this->withToken('demo-admin-token')
-            ->putJson('/api/v1/quotas/policies', [
+            ->putJson('/api/quotas/policies', [
                 'student_id' => $studentHui->id,
                 'academic_term_id' => $term->id,
                 'annual_limit' => 12,
