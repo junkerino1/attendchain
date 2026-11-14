@@ -72,6 +72,9 @@ class SwaggerDocumentationTest extends TestCase
             '04. Alert Policies',
             '05. Parent Monitoring Portal',
             '06. Notification Management',
+            '07. Leave Applications',
+            '08. Leave Quotas & Policies',
+            '09. Class Replacements',
         ], $tagNames);
 
         // Ensure every JSON Schema $ref in paths/components resolves cleanly.
@@ -129,6 +132,6 @@ class SwaggerDocumentationTest extends TestCase
             }
         }
 
-        $this->assertSame(25, $registeredOperations);
+        $this->assertSame(42, $registeredOperations);
     }
 }

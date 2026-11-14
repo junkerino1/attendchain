@@ -88,6 +88,7 @@ return [
             'tutor.ong@tarc.edu.my' => 'tutor',
             'tutor.lim@tarc.edu.my' => 'tutor',
             'student.wei@tarc.edu.my' => 'student',
+            'student.hui@tarc.edu.my' => 'student',
             'student.tan@tarc.edu.my' => 'student',
         ],
 
@@ -106,6 +107,7 @@ return [
             'demo-parent-lim-token' => 'parent.lim@tarc.edu.my',
             'demo-parent-tan-token' => 'parent.tan@tarc.edu.my',
             'demo-student-wei-token' => 'student.wei@tarc.edu.my',
+            'demo-student-hui-token' => 'student.hui@tarc.edu.my',
             'demo-student-tan-token' => 'student.tan@tarc.edu.my',
         ],
     ],
