@@ -10,9 +10,9 @@
 namespace App\Services\Integration\Gateways;
 
 use App\Contracts\Integration\LeaveDataGatewayInterface;
+use App\DTOs\AnalyticsFilter;
 use App\Models\CourseOffering;
 use App\Models\Student;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 
 class CompositeLeaveDataGateway implements LeaveDataGatewayInterface

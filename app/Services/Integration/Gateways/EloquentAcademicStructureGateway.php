@@ -10,12 +10,12 @@
 namespace App\Services\Integration\Gateways;
 
 use App\Contracts\Integration\AcademicStructureGatewayInterface;
+use App\DTOs\AnalyticsFilter;
 use App\Models\AcademicTerm;
 use App\Models\CourseOffering;
 use App\Models\Faculty;
 use App\Models\Student;
 use App\Models\TeachingClass;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use Illuminate\Support\Collection;
 

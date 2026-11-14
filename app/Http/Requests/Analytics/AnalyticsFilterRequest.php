@@ -8,7 +8,7 @@
 
 namespace App\Http\Requests\Analytics;
 
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AnalyticsFilterRequest extends FormRequest

@@ -14,8 +14,7 @@ use App\Models\AnalyticsAlertPolicy;
 use App\Models\CourseOffering;
 use App\Models\NotificationRecord;
 use App\Models\Student;
-use App\Patterns\Strategy\AnalyticsContext;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use App\Services\Notifications\NotificationDispatchService;
 
 class AnalyticsReportService

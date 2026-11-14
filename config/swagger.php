@@ -1,0 +1,54 @@
+<?php
+
+/**
+ * Author: Chaw Chun Jia (2509815)
+ * Module: API Documentation (OpenAPI / Swagger UI)
+ * Description: Configures Swagger UI and OpenAPI 3.0 specification settings matching
+ *              numbered business module grouping, collapsed sections, and Bearer auth.
+ */
+
+return [
+    'title' => 'AttendChain API Documentation',
+
+    'version' => 'v1',
+
+    'route_prefix' => 'swagger',
+
+    'json_path' => '/swagger/v1/swagger.json',
+
+    'ui' => [
+        'doc_expansion' => 'none',
+        'display_request_duration' => true,
+        'tags_sorter' => 'alpha',
+        'operations_sorter' => 'method',
+        'persist_authorization' => true,
+        'filter' => true,
+    ],
+
+    'tags' => [
+        [
+            'name' => '01. Timetable & Scheduling',
+            'description' => 'Automated timetable draft generation and draft deletion.',
+        ],
+        [
+            'name' => '02. Course Staffing & Venues',
+            'description' => 'Teacher course eligibility, offering/class staff assignments, venue directory, and dated venue unavailabilities.',
+        ],
+        [
+            'name' => '03. Academic Analytics',
+            'description' => 'Strategy-driven academic attendance overview, filters, turn-up rates, low-attendance risks, leave trends, CSV export, and alert dispatch triggers.',
+        ],
+        [
+            'name' => '04. Alert Policies',
+            'description' => 'Configurable global and term-specific attendance warning thresholds and alert cooldown policies.',
+        ],
+        [
+            'name' => '05. Parent Monitoring Portal',
+            'description' => 'Strictly scoped parent-student links, attendance summaries, weekly timetables, leave statuses, and parent alerts.',
+        ],
+        [
+            'name' => '06. Notification Management',
+            'description' => 'User notification inbox, mark-read endpoints, inter-module dispatch, and failed AWS SES retry actions.',
+        ],
+    ],
+];

@@ -17,7 +17,7 @@ return [
     'mail' => [
         // Defaults to MAIL_MAILER from .env ('log' offline, 'ses' for live AWS SES).
         'mailer' => env('ATTENDCHAIN_MAIL_MAILER', env('MAIL_MAILER', 'log')),
-        'from_address' => env('MAIL_FROM_ADDRESS', 'noreply@attendchain.tarumt.edu.my'),
+        'from_address' => env('MAIL_FROM_ADDRESS', 'noreply@attendchain.tarc.edu.my'),
         'from_name' => env('MAIL_FROM_NAME', 'AttendChain TAR UMT'),
     ],
 
@@ -75,27 +75,27 @@ return [
     'demo_auth' => [
         // Map email => role ('faculty_admin', 'tutor', 'student', 'parent')
         'roles' => [
-            'admin@tarumt.edu.my' => 'faculty_admin',
-            'parent.lim@tarumt.edu.my' => 'parent',
-            'parent.tan@tarumt.edu.my' => 'parent',
-            'tutor.ong@tarumt.edu.my' => 'tutor',
-            'student.wei@tarumt.edu.my' => 'student',
+            'admin@tarc.edu.my' => 'faculty_admin',
+            'parent.lim@tarc.edu.my' => 'parent',
+            'parent.tan@tarc.edu.my' => 'parent',
+            'tutor.ong@tarc.edu.my' => 'tutor',
+            'student.wei@tarc.edu.my' => 'student',
         ],
 
         // Map parent email => list of linked student_number values (strict BOLA/IDOR boundary)
         'parent_links' => [
-            'parent.lim@tarumt.edu.my' => ['25WMR09801', '25WMR09802'],
-            'parent.tan@tarumt.edu.my' => ['25WMR09803'],
+            'parent.lim@tarc.edu.my' => ['25WMR09801', '25WMR09802'],
+            'parent.tan@tarc.edu.my' => ['25WMR09803'],
         ],
 
         // Optional static bearer tokens for API testing via curl/Postman/SPA before Sanctum/Google OAuth is wired.
         // Map raw bearer token => user email
         'api_tokens' => [
-            'demo-admin-token' => 'admin@tarumt.edu.my',
-            'demo-tutor-ong-token' => 'tutor.ong@tarumt.edu.my',
-            'demo-parent-lim-token' => 'parent.lim@tarumt.edu.my',
-            'demo-parent-tan-token' => 'parent.tan@tarumt.edu.my',
-            'demo-student-wei-token' => 'student.wei@tarumt.edu.my',
+            'demo-admin-token' => 'admin@tarc.edu.my',
+            'demo-tutor-ong-token' => 'tutor.ong@tarc.edu.my',
+            'demo-parent-lim-token' => 'parent.lim@tarc.edu.my',
+            'demo-parent-tan-token' => 'parent.tan@tarc.edu.my',
+            'demo-student-wei-token' => 'student.wei@tarc.edu.my',
         ],
     ],
 ];

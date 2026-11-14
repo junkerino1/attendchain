@@ -10,6 +10,7 @@
 namespace App\Services\Notifications;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
+use App\Events\AcademicEvent;
 use App\Mail\AttendChainAlertMail;
 use App\Models\AnalyticsAlertPolicy;
 use App\Models\CourseOffering;
@@ -17,11 +18,10 @@ use App\Models\LowAttendanceAlertLog;
 use App\Models\NotificationRecord;
 use App\Models\Student;
 use App\Models\User;
-use App\Patterns\Observer\AcademicEventSubject;
-use App\Patterns\Observer\Events\AcademicEvent;
-use App\Patterns\Observer\Observers\AwsSesEmailObserver;
-use App\Patterns\Observer\Observers\LowAttendanceCooldownObserver;
-use App\Patterns\Observer\Observers\NotificationPersistenceObserver;
+use App\Observers\AcademicEventSubject;
+use App\Observers\AwsSesEmailObserver;
+use App\Observers\LowAttendanceCooldownObserver;
+use App\Observers\NotificationPersistenceObserver;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;

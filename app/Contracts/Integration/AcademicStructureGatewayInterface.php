@@ -9,7 +9,7 @@
 
 namespace App\Contracts\Integration;
 
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use Illuminate\Support\Collection;
 
 interface AcademicStructureGatewayInterface

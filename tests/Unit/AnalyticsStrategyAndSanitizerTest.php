@@ -9,8 +9,8 @@
 
 namespace Tests\Unit;
 
-use App\Patterns\Strategy\AnalyticsContext;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
+use App\Services\Analytics\AnalyticsContext;
 use App\Services\Notifications\NotificationSanitizer;
 use Database\Seeders\AttendChainModule4And5Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;

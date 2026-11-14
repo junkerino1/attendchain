@@ -67,16 +67,16 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 
 ### 2.4 Design Patterns (BMIT3173 Rubric — 25%)
 1. **Strategy Pattern (Module 4 — Analytics Engine)**
-   - **Contract:** `App\Patterns\Strategy\Contracts\AnalyticsReportStrategy` (`identifier()`, `title()`, `calculate(AnalyticsFilter $filter): AnalyticsReportResult`).
-   - **DTOs:** `App\Patterns\Strategy\DTO\AnalyticsFilter` (`fromArray`, `toArray`, clamped `limit` 1..500) and `AnalyticsReportResult` (`strategy`, `title`, `summary`, `rows`, `chart_data`, `data_sources`, `generated_at`).
-   - **Context:** `App\Patterns\Strategy\AnalyticsContext` — stores keyed strategies, supports runtime switching via `useStrategy(string $identifier)` / `setStrategy(...)`, single execution (`execute`), batch execution (`executeAll`), and throws `InvalidArgumentException` for unknown strategy keys.
+   - **Contract:** `App\Contracts\Analytics\AnalyticsReportStrategy` (`identifier()`, `title()`, `calculate(AnalyticsFilter $filter): AnalyticsReportResult`).
+   - **DTOs:** `App\DTOs\AnalyticsFilter` (`fromArray`, `toArray`, clamped `limit` 1..500) and `App\DTOs\AnalyticsReportResult` (`strategy`, `title`, `summary`, `rows`, `chart_data`, `data_sources`, `generated_at`).
+   - **Context:** `App\Services\Analytics\AnalyticsContext` (`app/Services/Analytics/Strategies/*` for concrete strategies) — stores keyed strategies, supports runtime switching via `useStrategy(string $identifier)` / `setStrategy(...)`, single execution (`execute`), batch execution (`executeAll`), and throws `InvalidArgumentException` for unknown strategy keys.
    - **Concrete Strategies:**
      - `TurnUpRateStrategy` (`identifier: 'turn_up'`): groups enrollment + attendance summaries by `class_id`, computes `turn_up_rate = ((present + late + excused) / total) * 100` and `punctuality_rate = (present / total) * 100`, sorts ascending by turn-up rate, builds summary totals & Chart.js-ready dataset.
      - `LowAttendanceRiskStrategy` (`identifier: 'low_attendance'`): resolves effective policy (or `$filter->thresholdOverride`), groups by `student_id:course_offering_id`, classifies risk levels (`critical` `< 70%`, `at_risk` `< threshold`, `late_warning` `late >= lateThreshold`, else `compliant`), attaches active cooldown state from `LowAttendanceAlertLog`, returns only at-risk rows sorted lowest attendance first + 4-bucket distribution chart data.
      - `LeaveReplacementTrendStrategy` (`identifier: 'leave_trends'`): consumes `LeaveDataGatewayInterface::getLeaveAndReplacementTrends($filter)` returning overall leave/replacement summaries, monthly series (`labels`, `leave_requests`, `replacements`), and per-course breakdown rows.
 
 2. **Observer Pattern (Module 5 — Event-Driven Notification Pipeline)**
-   - **Contracts & Subject:** `AcademicEventSubjectInterface`, `AcademicEventObserverInterface`, `AcademicEvent` (carries `eventType`, `recipientUserId`, `recipientEmail`, `recipientName`, `subject`, `message`, `channel`, optional foreign IDs + `metadata`, mutable `$notificationRecord` reference), and `AcademicEventSubject` (`attach`, `detach`, `notify` using `SplObjectStorage`).
+   - **Contracts, Event & Subject:** `App\Contracts\Notifications\AcademicEventSubjectInterface`, `AcademicEventObserverInterface`, `App\Events\AcademicEvent` (carries `eventType`, `recipientUserId`, `recipientEmail`, `recipientName`, `subject`, `message`, `channel`, optional foreign IDs + `metadata`, mutable `$notificationRecord` reference), and `App\Observers\AcademicEventSubject` (`attach`, `detach`, `notify`).
    - **Attached Observers (executed sequentially in `NotificationDispatchService::dispatchToUser`):**
      1. `NotificationPersistenceObserver`: sanitizes email/subject/body/metadata via `NotificationSanitizer`, inserts `NotificationRecord` (`status = 'sent'` immediately if `channel === 'in_app'`, else `'pending'`), and attaches `$event->notificationRecord`.
      2. `AwsSesEmailObserver`: skips when `channel === 'in_app'`; sends `AttendChainAlertMail` via `Mail::mailer(config('attendchain.mail.mailer'))`; records `status = 'sent'`, `ses_message_id`, and `sent_at` on success, or catches `Throwable`, logs error, and persists `status = 'failed'` + truncated `error_message` on failure.
@@ -105,7 +105,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 
 ### 2.7 Seeder & Verified Automated Test Coverage
 - **Idempotent Seeder (`database/seeders/AttendChainModule4And5Seeder.php`):** verified by running twice consecutively after `migrate:fresh`. Seeds:
-  - Demo Users (password `'password'`): `admin@tarumt.edu.my`, `parent.lim@tarumt.edu.my`, `parent.tan@tarumt.edu.my`, `tutor.ong@tarumt.edu.my`, `student.wei@tarumt.edu.my`, `student.hui@tarumt.edu.my`, `student.tan@tarumt.edu.my`.
+  - Demo Users (password `'password'`): `admin@tarc.edu.my`, `parent.lim@tarc.edu.my`, `parent.tan@tarc.edu.my`, `tutor.ong@tarc.edu.my`, `student.wei@tarc.edu.my`, `student.hui@tarc.edu.my`, `student.tan@tarc.edu.my`.
   - Academic Structure: Faculty `FOCS`, Programme `RSD`, Cohort `202506`, Level Y2S1, Term `2026-10`, Academic Group `202506-G1`, Students `25WMR09801` (Lim Jia Wei), `25WMR09802` (Lim Jia Hui), `25WMR09803` (Tan Zhi Hao), `25WMR09804` (Wong Kar Yan), Courses `BMIT3173` & `BMCS2013`, Teacher `Mr. Ong Wei Ming`, Venues `CYBERLAB-1` & `DK1`, Classes `P1` & `L1`, Timetable v1, 20 `ClassSession` records (8 completed + 2 scheduled per slot).
   - Default Policy (`2026-10`: `80.00%`, late `3`, cooldown `7` days) + 3 initial `NotificationRecord` rows.
   - Static demo bearer tokens in `config/attendchain.php`: `demo-admin-token`, `demo-tutor-ong-token`, `demo-parent-lim-token`, `demo-parent-tan-token`, `demo-student-wei-token`.
@@ -130,7 +130,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ### Module 4 — Academic Analytics & Policy Endpoints
 
 #### 1. `GET /api/v1/analytics/overview`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@overview`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@overview`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)` (allows `faculty_admin`, `tutor`).
 - **Query Validation (`AnalyticsFilterRequest`):**
@@ -158,7 +158,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 2. `GET /api/v1/analytics/filters`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@filters`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@filters`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Validation:** None (no query parameters required).
@@ -178,7 +178,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 3. `GET /api/v1/analytics/turn-up-rates`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@turnUpRates`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@turnUpRates`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Query Validation:** `AnalyticsFilterRequest` rules (same filter fields as `/overview`).
@@ -197,7 +197,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 4. `GET /api/v1/analytics/low-attendance`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@lowAttendance`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@lowAttendance`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Query Validation:** `AnalyticsFilterRequest` (`threshold` overrides saved policy percentage for "what-if" simulation).
@@ -218,7 +218,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 5. `GET /api/v1/analytics/leave-replacement-trends`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@leaveReplacementTrends`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@leaveReplacementTrends`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Query Validation:** `AnalyticsFilterRequest` rules.
@@ -238,7 +238,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 6. `GET /api/v1/analytics/export`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@exportCsv`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@exportCsv`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Query Validation:** `AnalyticsFilterRequest` (`strategy` defaults to `'low_attendance'`; `'all'` coerces to `'low_attendance'` inside `prepareCsvExport`).
@@ -255,7 +255,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 7. `GET /api/v1/analytics/policies`
-- **Controller:** `App\Http\Controllers\Api\V1\AlertPolicyApiController@index`
+- **Controller:** `App\Http\Controllers\Api\AlertPolicyApiController@index`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin,tutor`
 - **Authorization:** `Gate::authorize('viewOverview', AnalyticsAlertPolicy::class)`
 - **Validation:** None.
@@ -273,7 +273,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 8. `PUT /api/v1/analytics/policies`
-- **Controller:** `App\Http\Controllers\Api\V1\AlertPolicyApiController@upsert`
+- **Controller:** `App\Http\Controllers\Api\AlertPolicyApiController@upsert`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin` (Tutors/Students/Parents blocked with `403`).
 - **Authorization:** `Gate::authorize('managePolicies', AnalyticsAlertPolicy::class)`
 - **Body Validation (`UpdateAlertPolicyRequest`):**
@@ -296,7 +296,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 9. `POST /api/v1/analytics/low-attendance/notify`
-- **Controller:** `App\Http\Controllers\Api\V1\AnalyticsApiController@notifyLowAttendance`
+- **Controller:** `App\Http\Controllers\Api\AnalyticsApiController@notifyLowAttendance`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin` (Faculty Admin only).
 - **Authorization:** `Gate::authorize('triggerAlerts', AnalyticsAlertPolicy::class)`
 - **Body Validation (`TriggerLowAttendanceAlertRequest`):**
@@ -323,7 +323,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ### Module 5 — Parent Portal Endpoints
 
 #### 10. `GET /api/v1/parent/students`
-- **Controller:** `App\Http\Controllers\Api\V1\ParentPortalApiController@students`
+- **Controller:** `App\Http\Controllers\Api\ParentPortalApiController@students`
 - **Middleware:** `attendchain.api`, `attendchain.role:parent` (Admins, Tutors, Students get `403`).
 - **Authorization:** `Gate::authorize('viewPortal', Student::class)` (`ParentStudentPolicy@viewPortal`).
 - **Validation:** None.
@@ -340,7 +340,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 11. `GET /api/v1/parent/students/{student}/overview`
-- **Controller:** `App\Http\Controllers\Api\V1\ParentPortalApiController@studentOverview`
+- **Controller:** `App\Http\Controllers\Api\ParentPortalApiController@studentOverview`
 - **Middleware:** `attendchain.api`, `attendchain.role:parent`
 - **Authorization (Strict BOLA/IDOR Boundary):** `Gate::authorize('viewChild', $student)` (`ParentStudentPolicy@viewChild` verifies both `role === 'parent'` AND `isParentLinkedToStudent($user, $student->id)` -> returns `403` for any unlinked child ID!).
 - **Path / Query Parameters:**
@@ -364,7 +364,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ### Module 5 — Notification Management & Inter-Module Webhook Endpoints
 
 #### 12. `GET /api/v1/notifications`
-- **Controller:** `App\Http\Controllers\Api\V1\NotificationApiController@index`
+- **Controller:** `App\Http\Controllers\Api\NotificationApiController@index`
 - **Middleware:** `attendchain.api` (any authenticated role: `faculty_admin`, `tutor`, `parent`, `student`).
 - **Query Validation (`NotificationIndexRequest`):**
   - `event_type`: `nullable|string|in:enrollment,low_attendance,leave_decision,replacement_decision,login_alert`
@@ -386,7 +386,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 13. `PATCH /api/v1/notifications/{notification}/read`
-- **Controller:** `App\Http\Controllers\Api\V1\NotificationApiController@markRead`
+- **Controller:** `App\Http\Controllers\Api\NotificationApiController@markRead`
 - **Middleware:** `attendchain.api`
 - **Authorization (Strict BOLA/IDOR):** `Gate::authorize('markRead', $notification)` (`NotificationPolicy@markRead` strictly requires `(int) $notification->recipient_user_id === (int) $user->id`, returning `403` otherwise).
 - **Detailed Execution Logic:**
@@ -401,7 +401,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 14. `POST /api/v1/notifications/read-all`
-- **Controller:** `App\Http\Controllers\Api\V1\NotificationApiController@markAllRead`
+- **Controller:** `App\Http\Controllers\Api\NotificationApiController@markAllRead`
 - **Middleware:** `attendchain.api`
 - **Validation:** None.
 - **Detailed Execution Logic:**
@@ -416,7 +416,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 15. `POST /api/v1/notifications/dispatch`
-- **Controller:** `App\Http\Controllers\Api\V1\NotificationApiController@dispatch`
+- **Controller:** `App\Http\Controllers\Api\NotificationApiController@dispatch`
 - **Middleware:** `attendchain.api:allow_internal_service`, `attendchain.role:faculty_admin,internal_service` (Intended as the central webhook for Modules 1, 2, 3, and 7 + Faculty Admin alerts; blocks parents/students/tutors with `403`).
 - **Body Validation (`DispatchNotificationRequest`):**
   - `recipient_user_id`: `required|integer|exists:users,id`
@@ -447,7 +447,7 @@ All 27 migrations (24 base/Module 1 + 3 Module 4/5) ran cleanly via `php artisan
 ---
 
 #### 16. `POST /api/v1/notifications/{notification}/retry`
-- **Controller:** `App\Http\Controllers\Api\V1\NotificationApiController@retry`
+- **Controller:** `App\Http\Controllers\Api\NotificationApiController@retry`
 - **Middleware:** `attendchain.api`, `attendchain.role:faculty_admin`
 - **Authorization:** `Gate::authorize('retry', $notification)` (`NotificationPolicy@retry`, Faculty Admin only).
 - **Detailed Execution Logic:**
@@ -483,17 +483,17 @@ Because teammate modules are not built yet on `attendchain-v1`, the following re
    - `CompositeUserAccessGateway` already auto-detects `Schema::hasColumn('users', 'role')` and supports Module 7 HTTP endpoints (`/api/v1/users/role`, `/api/v1/users/parent-links`, `/api/v1/users/parent-links/verify`).
    - Once Module 7 lands: fire `NotificationDispatchService::dispatchLoginAlert($user, $ip, $ua)` on authenticated login events, remove static `demo_auth` token fallbacks in production, and verify Sanctum/Google bearer tokens inside `AuthenticateAttendChainApi` (or `auth:sanctum`).
 
-### 4.2 Integration Gap Between `IP-frontend` (React SPA) and `attendchain-v1`
-Inspection of `IP-frontend/src/services/api.ts`, `src/context/AuthContext.tsx`, and `src/types/index.ts` shows:
-1. **`IP-frontend` currently calls flat unauthenticated endpoints** (`/api/analytics`, `/api/notifications?filter=...`, `/api/notifications/read-all`, `/api/students`) without sending an `Authorization: Bearer <token>` header because Google OAuth (`VITE_GOOGLE_CLIENT_ID` -> `POST /api/auth/google`) is not yet implemented by Module 7.
-   - **Why `attendchain-v1` did NOT expose unauthenticated `/api/analytics`:** BMIT3173 Secure Coding (20%) prohibits unauthenticated admin/analytics/PII endpoints. When wiring `IP-frontend` to `attendchain-v1`:
-     - Store/attach `Authorization: Bearer <token>` on fetch requests in `IP-frontend/src/services/api.ts` (including during demo login using the seeded `demo-*-token` values or real Sanctum token after Module 7 login).
-     - Point `IP-frontend` analytics calls to `/api/v1/analytics/overview`, `/api/v1/analytics/filters`, `/api/v1/analytics/export`, `/api/v1/analytics/policies` (`GET`/`PUT`), `/api/v1/analytics/low-attendance/notify` (`POST`), parent calls to `/api/v1/parent/students` & `/api/v1/parent/students/{id}/overview`, and notification calls to `/api/v1/notifications`, `/api/v1/notifications/read-all`, `/api/v1/notifications/{id}/read`, `/api/v1/notifications/{id}/retry`.
-2. **Additional UI views not yet wired to backend actions in `IP-frontend`:**
-   - Alert threshold policy configuration modal/page (`GET`/`PUT /api/v1/analytics/policies`).
-   - Live CSV download from `GET /api/v1/analytics/export` (`AnalyticsPage.tsx` "Export report" currently only shows a toast).
-   - Manual low-attendance notice trigger calling `POST /api/v1/analytics/low-attendance/notify` (`AdminRiskPage.tsx` "Send notice" currently only shows a toast).
-   - Parent invite pairing backend (`StudentParentInvitePage.tsx` uses static code `TARUMT-8F9B2C44`; belongs jointly with Module 7 parent linking).
+### 4.2 Integration Status Between `IP-frontend` (React SPA) and `attendchain-v1`
+`IP-frontend` has now been linked to all completed Module 4 & Module 5 backend endpoints in `attendchain-v1` (`IP-frontend/.env` sets `VITE_API_BASE_URL=http://localhost:8000/api`):
+1. **Completed & Wired in `IP-frontend` (`src/services/api.ts`, `src/context/AuthContext.tsx`, `src/types/index.ts`):**
+   - Demo role login (`admin`, `tutor`, `student`, `parent`) maps to the seeded backend accounts and stores the corresponding static bearer token in `localStorage` (`tarumt_token`), attached automatically via `Authorization: Bearer <token>` on all `/api/v1/*` calls.
+   - **Analytics & Policy Control:** `getAnalytics()` calls `GET /api/v1/analytics/overview` (guarded to `admin` and `tutor` roles to prevent 403s on student/parent sidebar mount); `AdminRiskPage.tsx` connects global threshold policy settings (`GET`/`PUT /api/v1/analytics/policies`), per-student alert dispatch (`POST /api/v1/analytics/low-attendance/notify` with cooldown awareness + `force` override), and batch trigger (`Notify all at-risk`); `AnalyticsPage.tsx` connects `"Export report"` to `GET /api/v1/analytics/export?strategy=low_attendance`.
+   - **Parent Monitoring Portal:** `ParentDashboard.tsx`, `ParentAttendancePage.tsx`, and `ParentAlertsPage.tsx` consume `GET /api/v1/parent/students` and `GET /api/v1/parent/students/{student}/overview` (`Lim Jia Wei` & `Lim Jia Hui`), displaying live course attendance breakdowns, recent dated class sessions, remaining leave quota, and parent threshold alerts.
+   - **Notifications Inbox & Retry:** `NotificationsPage.tsx` and `NotificationDrawer.tsx` consume `GET /api/v1/notifications`, `PATCH /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`, and (`admin` scope `'all'`) `POST /api/v1/notifications/{id}/retry` for failed deliveries.
+2. **Remaining Unlinked Items (Waiting on Teammate Modules):**
+   - **Google OAuth Token Exchange (`Module 7`):** `POST /api/auth/google` is not yet implemented; demo bearer tokens in `config/attendchain.php` power local role switching.
+   - **Teammate Read/Workflow Endpoints (`Modules 1, 2, 3, 6`):** Teammate GET/action routes (`/api/courses`, `/api/timetable`, `/api/students`, `/api/tutors`, `/api/venues`, `/api/attendance/*`, `/api/leaves`, `/api/replacements`, `/api/audit`) do not exist yet (Module 1 currently provides timetable generation/staffing/venue write APIs), so those `api.ts` methods intentionally stay on local `StorageStore` mock data without throwing 404/JSON parse errors.
+   - **Parent Invite Pairing Backend (`Module 7`):** `StudentParentInvitePage.tsx` uses static UI invite code `TARUMT-8F9B2C44`.
 
 ### 4.3 Infrastructure, Live Mail & Submission Deliverables Pending
 1. **MySQL Server Import & `.sql` Database Export (Assignment Requirement):**
@@ -506,3 +506,15 @@ Inspection of `IP-frontend/src/services/api.ts`, `src/context/AuthContext.tsx`, 
    - Automated daily/hourly console command (`artisan attendchain:check-low-attendance`) wired to Laravel Scheduler (`routes/console.php`) or `ShouldQueue` async email dispatch can be added if background cron alerts are desired beyond the `POST /api/v1/analytics/low-attendance/notify` API trigger.
 4. **Final Written Deliverables:**
    - BMIT3173 Project Report sections (Module 4 & 5 architecture diagrams, Strategy + Observer sequence/class diagrams, Threat/Mitigation evaluation, REST API specs) and signed Yellow AI Disclosure Form.
+
+
+---
+
+## Swagger / OpenAPI Interactive Documentation
+
+- **Swagger UI:** `GET /swagger` (alias redirect `GET /api/documentation` -> `/swagger`)
+- **OpenAPI 3.0.3 JSON:** `GET /swagger/v1/swagger.json`
+- **Implementation files:**
+  - `config/swagger.php` — title, route prefix (`swagger`), `doc_expansion: 'none'`, `tags_sorter: 'alpha'`, `display_request_duration: true`, numbered module tags (`01.`–`06.`).
+  - `app/Services/Documentation/AttendChainOpenApiBuilder.php` — dynamically constructs the OpenAPI `3.0.3` specification covering all 25 `/api/*` and `/api/v1/*` routes and `BearerAuth` security scheme.
+  - `app/Http/Controllers/Web/SwaggerController.php` & `resources/views/swagger/index.blade.php` — renders Swagger UI using local static assets under `public/vendor/swagger-ui/` with one-click demo Bearer token copy buttons.

@@ -8,7 +8,7 @@ use App\Models\Teacher;
 use App\Models\TeachingClass;
 use App\Models\Timetable;
 use App\Models\Venue;
-use App\Services\CourseStaffAssignment;
+use App\Services\Timetable\CourseStaffAssignment;
 use Database\Seeders\Session202701Seeder;
 use Database\Seeders\Session202701StudentsSeeder;
 use Database\Seeders\Session202701VenuesSeeder;
@@ -107,7 +107,7 @@ class TimetableGenerationTest extends TestCase
             }
         }
         $this->assertLessThanOrEqual(360, max($dailyMinutes));
-        $checker = app(\App\Services\TimetableConflictChecker::class);
+        $checker = app(\App\Services\Timetable\TimetableConflictChecker::class);
         foreach ($dailyIntervals as $key => $intervals) {
             $this->assertNull($checker->groupDayIssue([1 => $intervals], [1 => $dailyLectures[$key]]));
         }
