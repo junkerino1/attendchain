@@ -1,8 +1,6 @@
 <?php
 
-use App\Http\Controllers\Web\CourseStaffViewController;
-use App\Http\Controllers\Web\SwaggerController;
-use App\Http\Controllers\Web\TimetableViewController;
+use App\Http\Controllers\SwaggerController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/swagger', [SwaggerController::class, 'ui'])->name('swagger.ui');

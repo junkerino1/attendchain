@@ -6,7 +6,7 @@
  * Description: Serves the interactive Swagger UI page (/swagger) and OpenAPI 3.0.3 JSON spec (/swagger/swagger.json).
  */
 
-namespace App\Http\Controllers\Web;
+namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Services\Documentation\AttendChainOpenApiBuilder;

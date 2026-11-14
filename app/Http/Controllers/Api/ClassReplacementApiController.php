@@ -7,7 +7,9 @@
  *              conflict inspection, Faculty Admin approval/rejection, and tutor cancellation.
  */
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Http\Requests\Replacement\ClassReplacementIndexRequest;

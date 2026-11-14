@@ -9,13 +9,13 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AlertPolicyApiController;
 use App\Http\Controllers\Api\AnalyticsApiController;
-use App\Http\Controllers\Api\CourseStaffController;
-use App\Http\Controllers\Api\DeleteTimetableDraftController;
-use App\Http\Controllers\Api\GenerateTimetableController;
+use App\Http\Controllers\CourseStaffController;
+use App\Http\Controllers\DeleteTimetableDraftController;
+use App\Http\Controllers\GenerateTimetableController;
 use App\Http\Controllers\Api\NotificationApiController;
 use App\Http\Controllers\Api\ParentPortalApiController;
-use App\Http\Controllers\Api\VenueController;
-use App\Http\Controllers\ClassReplacementApiController;
+use App\Http\Controllers\VenueController;
+use App\Http\Controllers\Api\ClassReplacementApiController;
 use App\Http\Controllers\LeaveQuotaApiController;
 use App\Http\Controllers\LeaveRequestApiController;
 use App\Http\Controllers\GoogleLoginController;
@@ -134,12 +134,10 @@ Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
 
 /*
 
+Author: Ooi Jun Kang (2509855)
 DOWN HERE IS ALL JK'S ENDPOINT DONT TOUCH
 
 */
-
-Route::post('/timetables/generate', GenerateTimetableController::class)
-    ->middleware('throttle:6,1');
 
 Route::post('/auth/google', GoogleLoginController::class)->middleware('throttle:10,1');
 Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);

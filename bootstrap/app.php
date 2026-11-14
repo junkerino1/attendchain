@@ -7,7 +7,7 @@
 
 use App\Http\Middleware\AuthenticateAttendChainApi;
 use App\Http\Middleware\EnsureAttendChainRole;
-use App\Http\Middleware\EnsureAttendApiEnvelope;
+use App\Http\Middleware\ApiEnvelope;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -20,6 +20,10 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->prepend(ApiEnvelope::class);
+        $middleware->alias([
+            'attendchain.api' => AuthenticateAttendChainApi::class,
+            'attendchain.role' => EnsureAttendChainRole::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->shouldRenderJsonWhen(fn () => true);
