@@ -10,10 +10,15 @@
 namespace App\Services\Integration\Gateways;
 
 use App\Contracts\Integration\LeaveDataGatewayInterface;
+use App\Models\ClassReplacementRequest;
 use App\Models\CourseOffering;
+use App\Models\LeaveQuota;
+use App\Models\LeaveRequest;
 use App\Models\Student;
 use App\Patterns\Strategy\DTO\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
+use App\Services\Leave\LeaveManagementService;
+use Illuminate\Support\Facades\Schema;
 
 class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
 {
@@ -29,6 +34,13 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             if (is_array($remote) && isset($remote['leave_summary'])) {
                 return array_merge(['source' => 'module3_api'], $remote);
             }
+        }
+
+        if ($this->hasLiveModule3Records()) {
+            /** @var LeaveManagementService $leaveService */
+            $leaveService = app(LeaveManagementService::class);
+
+            return $leaveService->buildAnalyticsTrends($filter);
         }
 
         $offeringsQuery = CourseOffering::query()
@@ -128,6 +140,13 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             }
         }
 
+        if ($this->hasLiveModule3Records()) {
+            /** @var LeaveManagementService $leaveService */
+            $leaveService = app(LeaveManagementService::class);
+
+            return $leaveService->getStudentLeaveOverview($student, $academicTermId);
+        }
+
         return [
             'source' => 'stub_fixture',
             'quota' => [
@@ -152,5 +171,16 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
                 ],
             ],
         ];
+    }
+
+    private function hasLiveModule3Records(): bool
+    {
+        if (! Schema::hasTable('leave_requests') || ! Schema::hasTable('leave_quotas')) {
+            return false;
+        }
+
+        return LeaveRequest::query()->exists()
+            || LeaveQuota::query()->exists()
+            || (Schema::hasTable('class_replacement_requests') && ClassReplacementRequest::query()->exists());
     }
 }
