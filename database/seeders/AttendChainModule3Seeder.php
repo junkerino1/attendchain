@@ -34,11 +34,11 @@ class AttendChainModule3Seeder extends Seeder
 
         $password = Hash::make('password');
 
-        $adminUser = User::query()->where('email', 'admin@tarumt.edu.my')->firstOrFail();
-        $tutorOngUser = User::query()->where('email', 'tutor.ong@tarumt.edu.my')->firstOrFail();
+        $adminUser = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+        $tutorOngUser = User::query()->where('email', 'tutor.ong@tarc.edu.my')->firstOrFail();
 
         $tutorLimUser = User::query()->updateOrCreate(
-            ['email' => 'tutor.lim@tarumt.edu.my'],
+            ['email' => 'tutor.lim@tarc.edu.my'],
             ['name' => 'Ms. Lim Siew Mei (Tutor)', 'password' => $password]
         );
 

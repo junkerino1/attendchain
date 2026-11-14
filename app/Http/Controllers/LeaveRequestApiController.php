@@ -19,7 +19,7 @@ use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
 use App\Models\Teacher;
-use App\Patterns\Strategy\DTO\AnalyticsFilter;
+use App\DTOs\AnalyticsFilter;
 use App\Services\Leave\LeaveManagementService;
 use DomainException;
 use Illuminate\Http\JsonResponse;

@@ -1,14 +1,16 @@
 <?php
 
 /**
- * Author: Chaw Chun Jia (2509815)
+ * Author: Chaw Chun Jia (2509815), Chen Zhi Yi (2509817)
  * Module: API Documentation (OpenAPI / Swagger Builder)
- * Description: Dynamically constructs an OpenAPI 3.0.3 specification covering all Modules 1, 4 & 5
+ * Description: Dynamically constructs an OpenAPI 3.0.3 specification covering all Modules 1, 3, 4 & 5
  *              REST endpoints, organized into numbered business modules with Bearer authentication.
  */
 
 namespace App\Services\Documentation;
 
+use App\Models\ClassReplacementRequest;
+use App\Models\LeaveRequest;
 use App\Models\NotificationRecord;
 
 class AttendChainOpenApiBuilder
@@ -37,6 +39,9 @@ class AttendChainOpenApiBuilder
                 $this->buildAlertPolicyPaths(),
                 $this->buildParentPortalPaths(),
                 $this->buildNotificationPaths(),
+                $this->buildLeaveApplicationPaths(),
+                $this->buildLeaveQuotaPaths(),
+                $this->buildClassReplacementPaths(),
             ),
             'components' => [
                 'securitySchemes' => $this->buildSecuritySchemes(),
@@ -58,9 +63,9 @@ class AttendChainOpenApiBuilder
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
             'version' => (string) config('swagger.version', 'v1'),
             'description' => implode("\n\n", [
-                'RESTful APIs for AttendChain academic scheduling, analytics, parent monitoring portal, and notification delivery (organized by business module).',
+                'RESTful APIs for AttendChain academic scheduling, leave & quota management, analytics, parent monitoring portal, and notification delivery (organized by business module).',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
-                '- **Module 4 & 5 Demo Tokens**: `' . implode('`, `', $demoTokens) . '`',
+                '- **Module 3, 4 & 5 Demo Tokens**: `' . implode('`, `', $demoTokens) . '`',
                 '- **Internal Microservice Dispatch Token**: `' . $internalToken . '`',
                 '- **Module 1 Staffing/Venue/Draft Token**: Configured via `TIMETABLE_API_TOKEN` in `.env`',
             ]),
@@ -530,6 +535,352 @@ class AttendChainOpenApiBuilder
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    private function buildLeaveApplicationPaths(): array
+    {
+        $tag = '07. Leave Applications';
+        $sec = $this->bearerSecurity();
+
+        return [
+            '/api/v1/leaves' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List student leave applications',
+                    'description' => 'Returns paginated leave applications automatically scoped by caller role (`student` -> own; `parent` -> linked children; `tutor` -> courses taught; `faculty_admin` -> all).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('status', 'string', 'Filter by application status', false, null, LeaveRequest::allowedStatuses()),
+                        $this->queryParam('leave_type', 'string', 'Filter by leave category', false, null, LeaveRequest::allowedLeaveTypes()),
+                        $this->queryParam('student_id', 'integer', 'Filter by student ID', false),
+                        $this->queryParam('course_offering_id', 'integer', 'Filter by course offering ID', false),
+                        $this->queryParam('academic_term_id', 'integer', 'Filter by academic term ID', false),
+                        $this->queryParam('date_from', 'string', 'Start date filter (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('date_to', 'string', 'End date filter (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 20),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Paginated leave applications', 'LeaveRequestIndexResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Submit a student leave application',
+                    'description' => 'Validates enrollment, date window, overlapping leaves, and quota balance via Chain of Responsibility (`LeaveApplicationValidationPipeline`), sanitizes inputs, and reserves `pending_days` on `LeaveQuota`. Allowed roles: `student`, `faculty_admin`.',
+                    'security' => $sec,
+                    'requestBody' => $this->jsonRequestBody('StoreLeaveRequestPayload', true),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Leave application submitted', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/{leaveRequest}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get details of a specific leave application',
+                    'description' => 'Returns full details and State Pattern `available_transitions` for a single leave application (`LeaveRequestPolicy` enforces BOLA boundary).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('leaveRequest', 'integer', 'Leave request ID', 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave application details', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/{leaveRequest}/approve' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Approve a pending leave application',
+                    'description' => 'Transitions `pending -> approved` via State Pattern, moves `pending_days` to `used_days` on `LeaveQuota`, calls Module 2 `/api/v1/attendance/excuse-from-leave`, and dispatches Module 5 `leave_decision` notifications to student and linked parents. Restricted to `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('leaveRequest', 'integer', 'Pending leave request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('ApproveOrCancelRemarksRequest', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave application approved', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/{leaveRequest}/reject' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Reject a pending leave application',
+                    'description' => 'Transitions `pending -> rejected` via State Pattern, releases reserved `pending_days` on `LeaveQuota`, and dispatches `leave_decision` notifications. Restricted to `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('leaveRequest', 'integer', 'Pending leave request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('RejectRemarksRequest', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave application rejected', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/{leaveRequest}/cancel' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Cancel a pending leave application',
+                    'description' => 'Transitions `pending -> cancelled` via State Pattern and releases reserved `pending_days` on `LeaveQuota`. Allowed roles: `student` (own request only) and `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('leaveRequest', 'integer', 'Pending leave request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('ApproveOrCancelRemarksRequest', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave application cancelled', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/analytics-trends' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get live leave & replacement analytics trends (Module 4 integration)',
+                    'description' => 'Aggregates Eloquent `LeaveRequest`, `LeaveQuota`, and `ClassReplacementRequest` metrics (`source: eloquent_module3`) consumed by Module 4 `CompositeLeaveDataGateway`. Allowed roles: `faculty_admin`, `tutor`, `internal_service`.',
+                    'security' => $sec,
+                    'parameters' => $this->analyticsFilterParameters(false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave and replacement analytics trends', 'LeaveAnalyticsTrendsResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/leaves/student/{student}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get leave quota & history overview for a student (Module 5 integration)',
+                    'description' => 'Returns a student\'s leave quota summary and leave request list (`source: eloquent_module3`), consumed by Module 5 Parent Portal `CompositeLeaveDataGateway`. Enforces BOLA check via `LeaveQuotaPolicy`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('student', 'integer', 'Student ID', 1),
+                        $this->queryParam('academic_term_id', 'integer', 'Optional academic term ID filter', false, 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Student leave quota and request overview', 'StudentLeaveOverviewResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildLeaveQuotaPaths(): array
+    {
+        $tag = '08. Leave Quotas & Policies';
+        $sec = $this->bearerSecurity();
+
+        return [
+            '/api/v1/quotas' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List leave quota policies and role-scoped student quota ledgers',
+                    'description' => 'Returns the effective default quota policy limits and `LeaveQuota` ledgers scoped by caller role (`student` -> own; `parent` -> linked children; `tutor` / `faculty_admin` -> all).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('academic_term_id', 'integer', 'Optional academic term ID filter', false, 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Effective default policy and quota ledgers', 'LeaveQuotaIndexResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                    ],
+                ],
+            ],
+            '/api/v1/quotas/students/{student}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get detailed leave quota ledger and balance for a student',
+                    'description' => 'Resolves or creates the student\'s `LeaveQuota` ledger for the term and returns quota utilization and recent requests (`LeaveQuotaPolicy` enforces BOLA check).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('student', 'integer', 'Student ID', 1),
+                        $this->queryParam('academic_term_id', 'integer', 'Optional academic term ID filter', false, 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Student quota ledger and leave summary', 'StudentQuotaDetailResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                    ],
+                ],
+            ],
+            '/api/v1/quotas/policies' => [
+                'put' => [
+                    'tags' => [$tag],
+                    'summary' => 'Create or update term-default or student-specific leave quota policy',
+                    'description' => 'Upserts `annual_limit`, `medical_limit`, `emergency_limit`, and `carry_forward_days` for a term default (`student_id: null`) or a specific student. Restricted to `faculty_admin`.',
+                    'security' => $sec,
+                    'requestBody' => $this->jsonRequestBody('UpsertLeaveQuotaRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave quota policy saved', 'LeaveQuotaSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildClassReplacementPaths(): array
+    {
+        $tag = '09. Class Replacements';
+        $sec = $this->bearerSecurity();
+
+        return [
+            '/api/v1/replacements' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List tutor class-replacement requests',
+                    'description' => 'Returns paginated class-replacement requests scoped by caller role (`tutor` -> own requests; `student` -> enrolled courses; `parent` -> linked children\'s courses; `faculty_admin` -> all).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('status', 'string', 'Filter by request status', false, null, ClassReplacementRequest::allowedStatuses()),
+                        $this->queryParam('teacher_id', 'integer', 'Filter by teacher ID', false),
+                        $this->queryParam('course_offering_id', 'integer', 'Filter by course offering ID', false),
+                        $this->queryParam('proposed_venue_id', 'integer', 'Filter by proposed venue ID', false),
+                        $this->queryParam('date_from', 'string', 'Proposed date from (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('date_to', 'string', 'Proposed date to (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 20),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Paginated class-replacement requests', 'ClassReplacementIndexResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Submit a tutor class-replacement request',
+                    'description' => 'Validates tutor ownership of `ClassSession`, Monday–Saturday `08:00–20:00` operating hours, venue availability, and tutor timetable clashes via Chain of Responsibility (`ReplacementRequestValidationPipeline`). Allowed roles: `tutor`, `faculty_admin`.',
+                    'security' => $sec,
+                    'requestBody' => $this->jsonRequestBody('StoreClassReplacementRequestPayload', true),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Class-replacement request submitted', 'ClassReplacementSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/replacements/{replacementRequest}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get details of a specific class-replacement request',
+                    'description' => 'Returns full details, conflict flags, and State Pattern `available_transitions` for a class-replacement request (`ClassReplacementRequestPolicy` enforces BOLA check).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('replacementRequest', 'integer', 'Class replacement request ID', 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Class-replacement request details', 'ClassReplacementSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                    ],
+                ],
+            ],
+            '/api/v1/replacements/{replacementRequest}/approve' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Approve a pending class-replacement request',
+                    'description' => 'Transitions `pending -> approved` via State Pattern, provisions or links the replacement `ClassSession`, and dispatches a `replacement_decision` notification to the requesting tutor. Restricted to `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('replacementRequest', 'integer', 'Pending class replacement request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('ApproveOrCancelRemarksRequest', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Class-replacement request approved and session provisioned', 'ClassReplacementSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/replacements/{replacementRequest}/reject' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Reject a pending class-replacement request',
+                    'description' => 'Transitions `pending -> rejected` via State Pattern and notifies the requesting tutor. Restricted to `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('replacementRequest', 'integer', 'Pending class replacement request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('RejectRemarksRequest', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Class-replacement request rejected', 'ClassReplacementSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/v1/replacements/{replacementRequest}/cancel' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Cancel a pending class-replacement request',
+                    'description' => 'Transitions `pending -> cancelled` via State Pattern. Allowed roles: `tutor` (own request only) and `faculty_admin`.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('replacementRequest', 'integer', 'Pending class replacement request ID', 2),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('ApproveOrCancelRemarksRequest', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Class-replacement request cancelled', 'ClassReplacementSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Illegal state transition (request is no longer pending)', 'StateConflictErrorResponse'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * @param  array<int, string>|null  $strategyEnum
      * @return array<int, array<string, mixed>>
      */
@@ -718,6 +1069,7 @@ class AttendChainOpenApiBuilder
             $this->buildTimetableAndVenueSchemas(),
             $this->buildAnalyticsAndPolicySchemas($defaultMinPct, $defaultLate, $defaultCooldown),
             $this->buildParentAndNotificationSchemas(),
+            $this->buildLeaveAndReplacementSchemas(),
         );
     }
 
@@ -1096,6 +1448,302 @@ class AttendChainOpenApiBuilder
                 'type' => 'object',
                 'properties' => [
                     'updated' => ['type' => 'integer'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildLeaveAndReplacementSchemas(): array
+    {
+        return [
+            'StateConflictErrorResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'error'],
+                    'message' => ['type' => 'string', 'example' => "Cannot transition request from 'approved' to another state."],
+                ],
+            ],
+            'ApproveOrCancelRemarksRequest' => [
+                'type' => 'object',
+                'properties' => [
+                    'review_remarks' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'minLength' => 3,
+                        'maxLength' => 1000,
+                        'example' => 'Verified supporting documentation and approved.',
+                    ],
+                ],
+            ],
+            'RejectRemarksRequest' => [
+                'type' => 'object',
+                'required' => ['review_remarks'],
+                'properties' => [
+                    'review_remarks' => [
+                        'type' => 'string',
+                        'minLength' => 3,
+                        'maxLength' => 1000,
+                        'example' => 'Please attach official endorsement letter or clinic certificate.',
+                    ],
+                ],
+            ],
+            'StoreLeaveRequestPayload' => [
+                'type' => 'object',
+                'required' => ['leave_type', 'start_date', 'end_date', 'reason'],
+                'properties' => [
+                    'student_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'course_offering_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'class_session_id' => ['type' => 'integer', 'nullable' => true],
+                    'leave_type' => [
+                        'type' => 'string',
+                        'enum' => LeaveRequest::allowedLeaveTypes(),
+                        'example' => LeaveRequest::TYPE_MEDICAL,
+                    ],
+                    'start_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-12-08'],
+                    'end_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-12-09'],
+                    'reason' => [
+                        'type' => 'string',
+                        'minLength' => 5,
+                        'maxLength' => 2000,
+                        'example' => 'Fever and clinic consultation with MC attached.',
+                    ],
+                    'attachment_name' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'mc_dec08.pdf'],
+                    'attachment_reference' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'leaves/202612/mc_dec08.pdf'],
+                ],
+            ],
+            'LeaveRequestItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'reference_code' => ['type' => 'string', 'example' => 'LV-202610-0001'],
+                    'student_id' => ['type' => 'integer', 'example' => 1],
+                    'student' => ['type' => 'object', 'nullable' => true],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'academic_term_code' => ['type' => 'string', 'nullable' => true, 'example' => '2026-10'],
+                    'course_offering_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'course' => ['type' => 'object', 'nullable' => true],
+                    'class_session_id' => ['type' => 'integer', 'nullable' => true],
+                    'class_session' => ['type' => 'object', 'nullable' => true],
+                    'leave_type' => ['type' => 'string', 'enum' => LeaveRequest::allowedLeaveTypes()],
+                    'leave_type_label' => ['type' => 'string', 'example' => 'Medical Leave'],
+                    'start_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-10-13'],
+                    'end_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-10-14'],
+                    'total_days' => ['type' => 'integer', 'example' => 2],
+                    'reason' => ['type' => 'string'],
+                    'attachment_name' => ['type' => 'string', 'nullable' => true],
+                    'attachment_reference' => ['type' => 'string', 'nullable' => true],
+                    'status' => ['type' => 'string', 'enum' => LeaveRequest::allowedStatuses()],
+                    'available_transitions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'reviewed_by_user_id' => ['type' => 'integer', 'nullable' => true],
+                    'reviewer_name' => ['type' => 'string', 'nullable' => true],
+                    'review_remarks' => ['type' => 'string', 'nullable' => true],
+                    'reviewed_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'cancelled_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'attendance_synced_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'metadata' => ['type' => 'object'],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'LeaveRequestSingleResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/LeaveRequestItem'],
+                ],
+            ],
+            'LeaveRequestIndexResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/LeaveRequestItem'],
+                    ],
+                    'links' => ['type' => 'object'],
+                    'meta' => ['type' => 'object'],
+                ],
+            ],
+            'LeaveAnalyticsTrendsResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'source' => ['type' => 'string', 'example' => 'eloquent_module3'],
+                    'leave_summary' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'total' => ['type' => 'integer'],
+                            'approved' => ['type' => 'integer'],
+                            'rejected' => ['type' => 'integer'],
+                            'pending' => ['type' => 'integer'],
+                            'approval_rate' => ['type' => 'number', 'format' => 'float'],
+                            'avg_quota_utilization_pct' => ['type' => 'number', 'format' => 'float'],
+                        ],
+                    ],
+                    'replacement_summary' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'total' => ['type' => 'integer'],
+                            'approved' => ['type' => 'integer'],
+                            'pending' => ['type' => 'integer'],
+                            'approval_rate' => ['type' => 'number', 'format' => 'float'],
+                        ],
+                    ],
+                    'monthly_trends' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'by_course' => ['type' => 'array', 'items' => ['type' => 'object']],
+                ],
+            ],
+            'StudentLeaveOverviewResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'source' => ['type' => 'string', 'example' => 'eloquent_module3'],
+                    'quota' => ['type' => 'object'],
+                    'requests' => ['type' => 'array', 'items' => ['type' => 'object']],
+                ],
+            ],
+            'LeaveQuotaItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'scope' => ['type' => 'string', 'enum' => ['term_policy', 'student_ledger'], 'example' => 'student_ledger'],
+                    'student_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'student' => ['type' => 'object', 'nullable' => true],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'academic_term_code' => ['type' => 'string', 'example' => '2026-10'],
+                    'annual_limit' => ['type' => 'integer', 'example' => 10],
+                    'medical_limit' => ['type' => 'integer', 'example' => 14],
+                    'emergency_limit' => ['type' => 'integer', 'example' => 5],
+                    'carry_forward_days' => ['type' => 'integer', 'example' => 0],
+                    'effective_total_limit' => ['type' => 'integer', 'example' => 10],
+                    'used_days' => ['type' => 'integer', 'example' => 2],
+                    'pending_days' => ['type' => 'integer', 'example' => 1],
+                    'remaining_days' => ['type' => 'integer', 'example' => 7],
+                    'utilization_percentage' => ['type' => 'number', 'format' => 'float', 'example' => 30.0],
+                    'is_active' => ['type' => 'boolean', 'example' => true],
+                    'remarks' => ['type' => 'string', 'nullable' => true],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'LeaveQuotaIndexResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'effective_default_policy' => ['type' => 'object'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/LeaveQuotaItem'],
+                    ],
+                ],
+            ],
+            'LeaveQuotaSingleResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/LeaveQuotaItem'],
+                ],
+            ],
+            'StudentQuotaDetailResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'quota_ledger' => ['$ref' => '#/components/schemas/LeaveQuotaItem'],
+                            'summary' => ['type' => 'object'],
+                            'recent_requests' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        ],
+                    ],
+                ],
+            ],
+            'UpsertLeaveQuotaRequestPayload' => [
+                'type' => 'object',
+                'required' => ['annual_limit', 'medical_limit', 'emergency_limit'],
+                'properties' => [
+                    'student_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'annual_limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60, 'example' => 12],
+                    'medical_limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 90, 'example' => 16],
+                    'emergency_limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 30, 'example' => 6],
+                    'carry_forward_days' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 30, 'default' => 0, 'example' => 2],
+                    'is_active' => ['type' => 'boolean', 'default' => true],
+                    'remarks' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'Extended allowance for university athlete'],
+                ],
+            ],
+            'StoreClassReplacementRequestPayload' => [
+                'type' => 'object',
+                'required' => ['class_session_id', 'proposed_date', 'proposed_start_time', 'proposed_end_time', 'reason'],
+                'properties' => [
+                    'class_session_id' => ['type' => 'integer', 'example' => 1],
+                    'teacher_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'proposed_venue_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'proposed_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-12-12'],
+                    'proposed_start_time' => ['type' => 'string', 'example' => '09:00'],
+                    'proposed_end_time' => ['type' => 'string', 'example' => '11:00'],
+                    'reason' => [
+                        'type' => 'string',
+                        'minLength' => 5,
+                        'maxLength' => 2000,
+                        'example' => 'Rescheduling practical due to external accreditation panel meeting.',
+                    ],
+                    'strict_conflict_check' => ['type' => 'boolean', 'default' => false],
+                ],
+            ],
+            'ClassReplacementItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'reference_code' => ['type' => 'string', 'example' => 'CR-202610-0001'],
+                    'class_session_id' => ['type' => 'integer', 'example' => 1],
+                    'original_session' => ['type' => 'object', 'nullable' => true],
+                    'replacement_session_id' => ['type' => 'integer', 'nullable' => true],
+                    'replacement_session' => ['type' => 'object', 'nullable' => true],
+                    'teacher_id' => ['type' => 'integer', 'example' => 1],
+                    'teacher' => ['type' => 'object', 'nullable' => true],
+                    'course_offering_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'course' => ['type' => 'object', 'nullable' => true],
+                    'proposed_venue_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'proposed_venue' => ['type' => 'object', 'nullable' => true],
+                    'proposed_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-10-31'],
+                    'proposed_start_time' => ['type' => 'string', 'example' => '10:00:00'],
+                    'proposed_end_time' => ['type' => 'string', 'example' => '12:00:00'],
+                    'reason' => ['type' => 'string'],
+                    'status' => ['type' => 'string', 'enum' => ClassReplacementRequest::allowedStatuses()],
+                    'available_transitions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'has_venue_conflict' => ['type' => 'boolean'],
+                    'has_tutor_conflict' => ['type' => 'boolean'],
+                    'reviewed_by_user_id' => ['type' => 'integer', 'nullable' => true],
+                    'reviewer_name' => ['type' => 'string', 'nullable' => true],
+                    'review_remarks' => ['type' => 'string', 'nullable' => true],
+                    'reviewed_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'cancelled_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'metadata' => ['type' => 'object'],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'ClassReplacementSingleResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/ClassReplacementItem'],
+                ],
+            ],
+            'ClassReplacementIndexResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/ClassReplacementItem'],
+                    ],
+                    'links' => ['type' => 'object'],
+                    'meta' => ['type' => 'object'],
                 ],
             ],
         ];

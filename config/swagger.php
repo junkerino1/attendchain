@@ -50,5 +50,17 @@ return [
             'name' => '06. Notification Management',
             'description' => 'User notification inbox, mark-read endpoints, inter-module dispatch, and failed AWS SES retry actions.',
         ],
+        [
+            'name' => '07. Leave Applications',
+            'description' => 'Student leave applications, role-scoped listings, Faculty Admin approval/rejection, student cancellation, and Module 4/5 integration endpoints.',
+        ],
+        [
+            'name' => '08. Leave Quotas & Policies',
+            'description' => 'Term-default leave quota policies, per-student quota ledgers, and student quota & leave balance summaries.',
+        ],
+        [
+            'name' => '09. Class Replacements',
+            'description' => 'Tutor class-replacement requests, conflict detection, Faculty Admin approval & replacement session provisioning, rejection, and tutor cancellation.',
+        ],
     ],
 ];
