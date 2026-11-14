@@ -86,7 +86,9 @@ return [
             'parent.lim@tarc.edu.my' => 'parent',
             'parent.tan@tarc.edu.my' => 'parent',
             'tutor.ong@tarc.edu.my' => 'tutor',
+            'tutor.lim@tarc.edu.my' => 'tutor',
             'student.wei@tarc.edu.my' => 'student',
+            'student.tan@tarc.edu.my' => 'student',
         ],
 
         // Map parent email => list of linked student_number values (strict BOLA/IDOR boundary)
@@ -100,9 +102,11 @@ return [
         'api_tokens' => [
             'demo-admin-token' => 'admin@tarc.edu.my',
             'demo-tutor-ong-token' => 'tutor.ong@tarc.edu.my',
+            'demo-tutor-lim-token' => 'tutor.lim@tarc.edu.my',
             'demo-parent-lim-token' => 'parent.lim@tarc.edu.my',
             'demo-parent-tan-token' => 'parent.tan@tarc.edu.my',
             'demo-student-wei-token' => 'student.wei@tarc.edu.my',
+            'demo-student-tan-token' => 'student.tan@tarc.edu.my',
         ],
     ],
 ];
