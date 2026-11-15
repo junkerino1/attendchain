@@ -74,7 +74,7 @@ class Session202701Seeder extends Seeder
             ];
 
             foreach ($courses as $code => [$name, $participants, [$lecture, $tutorial, $practical]]) {
-                $course = Course::firstOrCreate(['code' => $code], ['name' => $name]);
+                $course = Course::firstOrCreate(['code' => $code], ['name' => $name, 'faculty_id' => $faculty->id]);
                 $offering = CourseOffering::firstOrCreate(['offering_code' => "202701-{$code}"], [
                     'course_id' => $course->id,
                     'academic_term_id' => $term->id,

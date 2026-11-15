@@ -16,41 +16,138 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class CourseStaffController extends Controller
 {
-    /** List the courses a tutor is eligible to teach across all terms. */
-    public function listEligibility(Request $request): JsonResponse
+    /** Show actual class assignments for a course and term, independently of eligibility. */
+    public function courseTutors(Request $request): JsonResponse
     {
         return $this->run(function () use ($request): array {
-            $input = $request->validate(['tutor_id' => ['required', 'integer', 'exists:tutors,id']]);
-            $tutor = Tutor::findOrFail($input['tutor_id']);
+            $input = $request->validate([
+                'code' => ['required', 'string', 'max:30', 'exists:courses,code'],
+                'term' => ['required', 'string', 'max:30', 'exists:academic_terms,code'],
+            ]);
+            $course = Course::where('code', $input['code'])->firstOrFail();
+            $offerings = $course->courseOfferings()
+                ->whereHas('academicTerm', fn ($term) => $term->where('code', $input['term']))
+                ->with(['classes' => fn ($classes) => $classes->orderBy('class_code'),
+                    'classes.tutor.user:id,name', 'classes.academicGroups.academicLevel.programme'])
+                ->orderBy('offering_code')->get();
 
             return [
-                'tutor_id' => $tutor->id,
-                'courses' => $tutor->eligibleCourses()->orderBy('code')->get(['courses.id', 'courses.code', 'courses.name'])
-                    ->map(fn (Course $course) => ['course_id' => $course->id, 'code' => $course->code, 'name' => $course->name]),
+                'message' => 'Course tutor assignments retrieved successfully.',
+                'course' => ['code' => $course->code, 'name' => $course->name],
+                'term' => $input['term'],
+                // Keep offerings separate: a course can have multiple offerings in the same term.
+                'offerings' => $offerings->map(function (CourseOffering $offering): array {
+                    $staff = fn ($classes) => $classes->pluck('tutor')->filter()->unique('id')
+                        ->sortBy('staff_number')->map(fn (Tutor $tutor) => [
+                            'tutor_number' => $tutor->staff_number, 'name' => $tutor->name,
+                        ])->values();
+
+                    return [
+                        'offering_code' => $offering->offering_code,
+                        'lecturers' => $staff($offering->classes->where('class_type', 'lecture')),
+                        'tutors' => $staff($offering->classes->whereIn('class_type', ['tutorial', 'practical'])),
+                        // Include every class, even when its tutor has not been assigned yet.
+                        'classes' => $offering->classes->map(fn (TeachingClass $class) => [
+                            'class_id' => $class->id,
+                            'class_code' => $class->class_code,
+                            'class_type' => $class->class_type,
+                            'tutor_number' => $class->tutor?->staff_number,
+                            'tutor_name' => $class->tutor?->name,
+                            'academic_groups' => $class->academicGroups->map(function ($group): string {
+                                $level = $group->academicLevel;
+                                return $level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number;
+                            })->unique()->sort()->values(),
+                        ])->values(),
+                    ];
+                })->values(),
             ];
         });
     }
 
-    /** Grant a tutor eligibility to teach a course. */
+    /** Reverse lookup of term-independent eligibility, optionally limited to a course code. */
+    public function listCourseEligibility(Request $request): JsonResponse
+    {
+        return $this->run(function () use ($request): array {
+            $input = $request->validate([
+                'course' => ['sometimes', 'required', 'string', 'max:30', 'exists:courses,code'],
+            ]);
+
+            // Load names with tutors in batches to avoid one account query per tutor.
+            $query = Course::with(['eligibletutors' => fn ($tutors) => $tutors
+                ->orderBy('staff_number')->with('user:id,name')])->orderBy('code');
+            if (isset($input['course'])) {
+                $query->where('code', $input['course']);
+            }
+
+            return [
+                'message' => 'Course eligibility retrieved successfully.',
+                'courses' => $query->get()->map(fn (Course $course) => [
+                    'code' => $course->code,
+                    'name' => $course->name,
+                    // Courses without eligibility remain visible with an empty tutor list.
+                    'eligible_tutors' => $course->eligibletutors->map(fn (Tutor $tutor) => [
+                        'tutor_number' => $tutor->staff_number,
+                        'name' => $tutor->name,
+                    ])->values(),
+                ]),
+            ];
+        });
+    }
+
+    /** List the courses a tutor is eligible to teach across all terms. */
+    public function listEligibility(Request $request): JsonResponse
+    {
+        return $this->run(function () use ($request): array {
+            $input = $request->validate([
+                'tutor' => ['sometimes', 'required', 'string', 'max:30', 'exists:tutors,staff_number'],
+            ]);
+            $query = Tutor::with(['user:id,name', 'eligibleCourses' => fn ($courses) => $courses->orderBy('courses.code')])
+                ->orderBy('staff_number');
+            if (isset($input['tutor'])) {
+                $query->where('staff_number', $input['tutor']);
+            }
+
+            return [
+                'message' => 'Tutor eligibility retrieved successfully.',
+                'tutors' => $query->get()->map(fn (Tutor $tutor) => $this->eligibilityResponse($tutor)),
+            ];
+        });
+    }
+
+    /** Append course codes to a tutor's eligibility, without removing existing courses. */
     public function storeEligibility(Request $request): JsonResponse
     {
         return $this->run(function () use ($request): array {
             $input = $request->validate([
-                'tutor_id' => ['required', 'integer', 'exists:tutors,id'],
-                'course_id' => ['required', 'integer', 'exists:courses,id'],
+                'tutor_number' => ['required', 'string', 'max:30', 'exists:tutors,staff_number'],
+                'eligible_courses' => ['required', 'array', 'list', 'min:1'],
+                'eligible_courses.*' => ['required', 'string', 'max:30', 'exists:courses,code'],
             ]);
 
-            return $this->saveEligibility(array_map('intval', $input));
+            return DB::transaction(function () use ($input): array {
+                // Serialize updates to this tutor and preserve existing term-independent links.
+                $tutor = Tutor::where('staff_number', $input['tutor_number'])->lockForUpdate()->firstOrFail();
+                $courseIds = Course::whereIn('code', $input['eligible_courses'])->pluck('id')->all();
+                $tutor->eligibleCourses()->syncWithoutDetaching($courseIds);
+
+                return ['message' => 'Tutor eligibility updated successfully.',
+                    'tutor' => $this->eligibilityResponse($tutor->load(['user:id,name',
+                        'eligibleCourses' => fn ($courses) => $courses->orderBy('courses.code')]))];
+            });
         });
     }
 
-    /** Record the tutor and course pair once and return its IDs. */
-    private function saveEligibility(array $details): array
+    /** Keep eligibility responses consistent and exclude pivot and account metadata. */
+    private function eligibilityResponse(Tutor $tutor): array
     {
-        // The unique course/tutor pair makes repeated requests safe across terms.
-        DB::table('course_tutor')->insertOrIgnore($details + ['created_at' => now(), 'updated_at' => now()]);
-
-        return $details;
+        return [
+            'tutor_number' => $tutor->staff_number,
+            'name' => $tutor->name,
+            'eligible_courses' => $tutor->eligibleCourses->map(fn (Course $course) => [
+                'code' => $course->code,
+                'name' => $course->name,
+            ])->values(),
+        ];
     }
 
     /** Assign a lecturer and distribute tutor groups for the offering identified by its code. */

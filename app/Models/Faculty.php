@@ -23,4 +23,9 @@ class Faculty extends Model
     {
         return $this->hasMany(Tutor::class, 'faculty_id');
     }
+
+    public function courses(): HasMany
+    {
+        return $this->hasMany(Course::class);
+    }
 }

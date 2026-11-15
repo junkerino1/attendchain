@@ -71,7 +71,7 @@
                     <select name="tutor_id" required>
                         <option value="">Select a tutor</option>
                         @foreach ($tutors as $tutor)
-                            <option value="{{ $tutor->id }}">{{ $tutor->name }} · {{ $tutor->staff_number }}</option>
+                            <option value="{{ $tutor->id }}" data-tutor-number="{{ $tutor->staff_number }}">{{ $tutor->name }} · {{ $tutor->staff_number }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -79,7 +79,7 @@
                     <select name="course_id">
                         <option value="">Select a course</option>
                         @foreach ($offerings->unique('course_id') as $offering)
-                            <option value="{{ $offering->course_id }}">{{ $offering->course->code }} · {{ $offering->course->name }}</option>
+                            <option value="{{ $offering->course_id }}" data-course-code="{{ $offering->course->code }}">{{ $offering->course->code }} · {{ $offering->course->name }}</option>
                         @endforeach
                     </select>
                 </label>
