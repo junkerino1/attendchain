@@ -148,12 +148,12 @@ class AttendChainModule4And5Seeder extends Seeder
 
         $courseIp = Course::query()->firstOrCreate(
             ['code' => 'BMIT3173'],
-            ['name' => 'Integrative Programming']
+            ['name' => 'Integrative Programming', 'faculty_id' => $focs->id]
         );
 
         $courseDb = Course::query()->firstOrCreate(
             ['code' => 'BMCS2013'],
-            ['name' => 'Database Systems']
+            ['name' => 'Database Systems', 'faculty_id' => $focs->id]
         );
 
         $offeringIp = CourseOffering::query()->firstOrCreate(

@@ -10,7 +10,7 @@ use UnexpectedValueException;
 
 class ApiJwt
 {
-    public const TTL_SECONDS = 3600;
+    public const TTL_SECONDS = 3600000;
 
     public function issue(User $user): string
     {

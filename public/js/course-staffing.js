@@ -33,13 +33,16 @@ document.addEventListener('submit', async (event) => {
     const listEligibility = action === 'eligibility' && event.submitter?.hasAttribute('data-list-eligibility');
     let payload;
     if (listEligibility) {
-        endpoint.searchParams.set('tutor_id', fields.get('tutor_id'));
+        endpoint.searchParams.set('tutor', form.querySelector('[name="tutor_id"]').selectedOptions[0].dataset.tutorNumber);
     } else if (action === 'eligibility') {
         if (!courseId) {
             showStaffNotice(card, 'Select a course to assign.', true);
             return;
         }
-        payload = { tutor_id: Number(fields.get('tutor_id')), course_id: Number(courseId) };
+        payload = {
+            tutor_number: form.querySelector('[name="tutor_id"]').selectedOptions[0].dataset.tutorNumber,
+            eligible_courses: [form.querySelector('[name="course_id"]').selectedOptions[0].dataset.courseCode],
+        };
     } else if (action === 'manual') {
         payload = { class_id: Number(fields.get('class_id')), tutor_id: Number(fields.get('tutor_id')) };
     } else {
@@ -68,13 +71,13 @@ document.addEventListener('submit', async (event) => {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
-            const validation = Object.values(result.errors ?? {}).flat().join(' ');
+            const validation = Object.values(result.data?.errors ?? result.errors ?? {}).flat().join(' ');
             showStaffNotice(card, validation || result.message || 'The request could not be saved.', true);
             return;
         }
 
         if (listEligibility) {
-            const courses = result.courses ?? [];
+            const courses = result.data?.tutors?.[0]?.eligible_courses ?? [];
             showStaffNotice(card, courses.length ? courses.map((course) => course.code + ' · ' + course.name).join('; ') : 'No eligible courses.');
             return;
         }

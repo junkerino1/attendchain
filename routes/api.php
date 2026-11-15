@@ -23,6 +23,7 @@ use App\Http\Controllers\DevLoginController;
 use App\Http\Controllers\CourseStaffViewController;
 use App\Http\Controllers\TimetableApiController;
 use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\AcademicSetupController;
 use App\Http\Controllers\StudentGroupController;
 use App\Http\Controllers\ClassReplacementController;
 use App\Http\Middleware\RequireApiTeachingStaff;
@@ -146,6 +147,8 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
     Route::get('/timetables', [TimetableApiController::class, 'index']);
     Route::post('/student/academic-group', StudentGroupController::class);
     Route::get('/course', [CatalogController::class, 'courses']);
+    Route::get('/faculty', [CatalogController::class, 'faculties']);
+    Route::get('/programme', [AcademicSetupController::class, 'index']);
 
     Route::middleware(RequireApiTeachingStaff::class)->group(function () {
         Route::get('/class/replacement', [ClassReplacementController::class, 'needed']);
@@ -156,10 +159,15 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
     });
 
     Route::middleware(RequireApiAdmin::class)->group(function () {
+        Route::get('/academic-groups', [CatalogController::class, 'academicGroups']);
         Route::post('/holidays', [ClassReplacementController::class, 'holidays']);
         Route::post('/class/replacement/decision', [ClassReplacementController::class, 'decision']);
         Route::post('/tutor', [CatalogController::class, 'storeTutor']);
         Route::post('/course', [CatalogController::class, 'storeCourse']);
+        Route::post('/programme', [AcademicSetupController::class, 'programme']);
+        Route::post('/programme/{programmeCode}/academic-level', [AcademicSetupController::class, 'academicLevel']);
+        Route::post('/programme/students', [AcademicSetupController::class, 'students']);
+        Route::post('/course/offering', [AcademicSetupController::class, 'offering']);
         Route::post('/timetable-slots/lock', [TimetableApiController::class, 'lock']);
         Route::post('/timetables/status', [TimetableApiController::class, 'status']);
         Route::get('/timetables/staffing', [CourseStaffViewController::class, 'view']);
@@ -170,6 +178,8 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         
         Route::middleware('throttle:30,1')->group(function () {
             Route::get('/tutor/eligibility', [CourseStaffController::class, 'listEligibility']);
+            Route::get('/course/eligibility', [CourseStaffController::class, 'listCourseEligibility']);
+            Route::get('/course/tutor', [CourseStaffController::class, 'courseTutors']);
             Route::post('/tutor/eligibility', [CourseStaffController::class, 'storeEligibility']);
             Route::post('/course/assign', [CourseStaffController::class, 'assignByOfferingCode']);
             Route::post('/class/assign', [CourseStaffController::class, 'assignClass']);
