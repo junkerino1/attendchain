@@ -1,3 +1,4 @@
+{{-- Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable --}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -155,7 +156,7 @@
                             @endphp
                             <form method="post" action="{{ url('/api/class/assign') }}" data-staff-action="manual">
                                 <input type="hidden" name="class_id" value="{{ $class->id }}">
-                                <label class="field">{{ $level->programme->code }}{{ $level->year_number }}S{{ $level->semester_number }}G{{ $group->group_number }} · {{ $group->cohort?->intake_code }}
+                                <label class="field">{{ \App\Support\AcademicCode::groupForLevel($level, $group->group_number) }} · {{ $group->cohort?->intake_code }}
                                     <select name="tutor_id" required>
                                         <option value="">Select a tutor</option>
                                         @foreach ($eligible as $tutor)
@@ -181,7 +182,7 @@
                             <tr>
                                 <td>{{ $class->class_code }}</td>
                                 <td>{{ ucfirst($class->class_type) }}</td>
-                                <td>{{ $class->academicGroups->map(fn ($group) => $group->academicLevel->programme->code.$group->academicLevel->year_number.'S'.$group->academicLevel->semester_number.'G'.$group->group_number)->implode(', ') }}</td>
+                                <td>{{ $class->academicGroups->map(fn ($group) => \App\Support\AcademicCode::forGroup($group))->implode(', ') }}</td>
                                 <td>{{ $offering->staff_assigned_at ? ($class->tutor?->name ?? 'Unassigned') : 'Unconfirmed' }}</td>
                             </tr>
                         @endforeach

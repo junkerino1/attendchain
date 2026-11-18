@@ -1,5 +1,7 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace Tests\Feature;
 
 use App\Models\ClassSession;
@@ -107,18 +109,23 @@ class TimetableGenerationTest extends TestCase
             }
         }
         $this->assertLessThanOrEqual(360, max($dailyMinutes));
-        $checker = app(\App\Services\Timetable\TimetableConflictChecker::class);
+        $lectureValidation = new \App\Services\Timetable\Constraints\LectureLimitValidation();
+        $breakValidation = new \App\Services\Timetable\Constraints\MandatoryBreakValidation();
+        $hoursValidation = new \App\Services\Timetable\Constraints\DailyHoursValidation();
         foreach ($dailyIntervals as $key => $intervals) {
-            $this->assertNull($checker->groupDayIssue([1 => $intervals], [1 => $dailyLectures[$key]]));
+            $this->assertNull($lectureValidation->validateCounts([1 => $dailyLectures[$key]]));
+            $this->assertNull($breakValidation->validateIntervals([1 => $intervals]));
+            $this->assertNull($hoursValidation->validateMinutes([1 => $dailyMinutes[$key]]));
         }
         $threeShortClasses = [1 => [[480, 540], [540, 600], [600, 660]]];
-        $this->assertNull($checker->groupDayIssue($threeShortClasses, [1 => 2]));
-        $this->assertStringContainsString('two lectures', $checker->groupDayIssue($threeShortClasses, [1 => 3]));
-        $this->assertNull($checker->groupDayIssue([1 => [[480, 600], [600, 720], [780, 900]]]));
-        $this->assertNotNull($checker->groupDayIssue([1 => [[480, 600], [600, 720], [750, 870]]]));
-        $this->assertNotNull($checker->groupDayIssue([1 => [[480, 600], [660, 780], [840, 960], [1020, 1080]]]));
-        $this->assertNull($checker->groupDailyLimitIssue([1 => 360, 2 => 120]));
-        $this->assertNotNull($checker->groupDailyLimitIssue([1 => 120, 2 => 361]));
+        $this->assertNull($lectureValidation->validateCounts([1 => 2]));
+        $this->assertNull($breakValidation->validateIntervals($threeShortClasses));
+        $this->assertStringContainsString('two lectures', $lectureValidation->validateCounts([1 => 3]));
+        $this->assertNull($breakValidation->validateIntervals([1 => [[480, 600], [600, 720], [780, 900]]]));
+        $this->assertNotNull($breakValidation->validateIntervals([1 => [[480, 600], [600, 720], [750, 870]]]));
+        $this->assertNotNull($hoursValidation->validateMinutes([1 => 420]));
+        $this->assertNull($hoursValidation->validateMinutes([1 => 360, 2 => 120]));
+        $this->assertNotNull($hoursValidation->validateMinutes([1 => 120, 2 => 361]));
         $this->assertSame(0, ClassSession::count());
         $audit = file_get_contents($this->auditPath);
         $this->assertStringContainsString('timetable.generate.search_limit_reached', $audit);

@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
+
+use App\Support\AcademicCode;
 
 use App\Enums\UserRole;
 use App\Models\AcademicTerm;
@@ -41,7 +45,7 @@ class StudentGroupController extends Controller
 
         return response()->json([
             'message' => 'Academic group retrieved successfully.',
-            'academic_group' => $level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number,
+            'academic_group' => AcademicCode::groupForLevel($level, $group->group_number),
         ]);
     }
 }

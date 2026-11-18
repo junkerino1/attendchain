@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Services\Timetable;
+
+use App\Support\AcademicCode;
 
 use App\Exceptions\TimetableGenerationException;
 use App\Models\AcademicLevel;
@@ -9,6 +13,10 @@ use App\Models\TutorPreference;
 use App\Models\TeachingClass;
 use App\Models\Timetable;
 use App\Models\Venue;
+use App\Patterns\Chain\Pipelines\GenerateTimetablePipeline;
+use App\Services\Timetable\Constraints\ClassValidation;
+use App\Services\Timetable\Constraints\TutorValidation;
+use App\Services\Timetable\Constraints\VenueValidation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -16,8 +24,11 @@ use Throwable;
 class TimetableGenerator
 {
     public function __construct(
-        private readonly TimetableConflictChecker $checker,
         private readonly CourseStaffAssignment $staff,
+        private readonly GenerateTimetablePipeline $pipeline,
+        private readonly ClassValidation $classValidation,
+        private readonly TutorValidation $tutorValidation,
+        private readonly VenueValidation $venueValidation,
     ) {}
 
     /*
@@ -46,7 +57,6 @@ class TimetableGenerator
 
     private function buildDraft(string $termCode, ?string $academicLevel): Timetable
     {
-        $checker = $this->checker;
         // lock the term to prevent concurrent timetable generation for the same term
         $term = AcademicTerm::where('code', $termCode)->lockForUpdate()->first();
         if ($term === null) {
@@ -119,9 +129,7 @@ class TimetableGenerator
             // check if the locked slot is still valid with the current rules, otherwise throw an exception
             if ($class === null || $venue === null || $slot->start_time !== $this->clock($start)
                 || $slot->end_time !== $this->clock($start + $class->duration_minutes)
-                || $checker->classIssue($class, $term->id) || $checker->venueIssue($class, $venue)
-                || $checker->timeIssue($class, $slot->day_of_week, $start)
-                || ! $this->fits($checker, $placed, $class, $venue->id, $slot->day_of_week, $start)) {
+                || ! $this->fits($placed, $class, $venue, $slot->day_of_week, $start)) {
                 throw new TimetableGenerationException('invalid_input', "Preserved slot {$class->class_code} on {$slot->day_of_week} {$slot->start_time} conflicts with the current scheduling rules.");
             }
             $placed[] = [$class, $venue->id, $slot->day_of_week, $start, $slot->is_locked];
@@ -134,7 +142,7 @@ class TimetableGenerator
         // fill in the remaining classes with available slots
         $meetings = [];
         foreach ($selected as $class) {
-            $issue = $checker->classIssue($class, $term->id);
+            $issue = $this->classValidation->validateClass($class, $term->id);
             if ($issue !== null) {
                 throw new TimetableGenerationException('invalid_input', "{$class->class_code}: {$issue}");
             }
@@ -145,15 +153,15 @@ class TimetableGenerator
             }
             // filter rooms and times before testing combinations against existing reservations
             // only consider rooms that match the class's required venue type and have enough capacity for the students in the class
-            $roomIds = $venues->filter(fn ($venue) => $checker->venueIssue($class, $venue) === null)->keys();
+            $roomIds = $venues->filter(fn ($venue) => $this->venueValidation->validateVenue($class, $venue) === null)->keys();
             $candidates = [];
             foreach (config('timetable.days') as $day) {
                 foreach (range(config('timetable.start_minute'), config('timetable.end_minute') - 1, config('timetable.interval_minutes')) as $start) {
-                    if ($checker->timeIssue($class, $day, $start) !== null) {
+                    if ($this->tutorValidation->validateTime($class, $day, $start) !== null) {
                         continue;
                     }
                     foreach ($roomIds as $roomId) {
-                        if ($this->fits($checker, $placed, $class, $roomId, $day, $start)) {
+                        if ($this->fits($placed, $class, $venues->get($roomId), $day, $start)) {
                             $candidates[] = [$roomId, $day, $start];
                         }
                     }
@@ -187,7 +195,7 @@ class TimetableGenerator
         $attempts = 0;
         $limit = max(1, (int) config('timetable.search_limit'));
         $blockedClass = null;
-        if (! $this->place($checker, $meetings, 0, $placed, $attempts, $limit, $blockedClass)) {
+        if (! $this->place($venues, $meetings, 0, $placed, $attempts, $limit, $blockedClass)) {
             $classCode = $blockedClass?->class_code ?? 'the remaining classes';
             $status = $attempts >= $limit ? 'search_limit_reached' : 'unschedulable';
             $reason = $attempts >= $limit ? 'Search limit reached' : 'No conflict-free placement exists';
@@ -218,7 +226,7 @@ class TimetableGenerator
     {
         // academic level code = programme code + year number + S + semester number, e.g., RSD2S3
         $levels = AcademicLevel::with('programme')->get()->filter(fn ($level) =>
-            strtoupper($level->programme->code.$level->year_number.'S'.$level->semester_number) === strtoupper($code));
+            strtoupper(AcademicCode::forLevel($level)) === strtoupper($code));
         if ($levels->count() !== 1) {
             throw new TimetableGenerationException('invalid_input', "Academic level {$code} was not found or is ambiguous. Use a code such as RSD2S3.");
         }
@@ -227,7 +235,7 @@ class TimetableGenerator
         return $level->id;
     }
 
-    private function place(TimetableConflictChecker $checker, array $meetings, int $index, array &$placed, int &$attempts, int $limit, ?TeachingClass &$blockedClass): bool
+    private function place(Collection $venues, array $meetings, int $index, array &$placed, int &$attempts, int $limit, ?TeachingClass &$blockedClass): bool
     {
         if ($index === count($meetings)) {
             return true;
@@ -238,13 +246,13 @@ class TimetableGenerator
                 return false;
             }
             $attempts++;
-            if (! $this->fits($checker, $placed, $class, $venueId, $day, $start)) {
+            if (! $this->fits($placed, $class, $venues->get($venueId), $day, $start)) {
                 $blockedClass = $class;
                 continue;
             }
             // Try this slot in memory. If a later meeting cannot fit, release it and retry.
             $placed[] = [$class, $venueId, $day, $start, false];
-            if ($this->place($checker, $meetings, $index + 1, $placed, $attempts, $limit, $blockedClass)) {
+            if ($this->place($venues, $meetings, $index + 1, $placed, $attempts, $limit, $blockedClass)) {
                 return true;
             }
             array_pop($placed);
@@ -253,31 +261,13 @@ class TimetableGenerator
         return false;
     }
 
-    private function fits(TimetableConflictChecker $checker, array $placed, TeachingClass $class, int $venueId, int $day, int $start): bool
+    /** Validate the candidate before accepting it provisionally in the backtracking search. */
+    private function fits(array $placed, TeachingClass $class, Venue $venue, int $day, int $start): bool
     {
-        // select groups that are attending this class (shared lectures have multiple groups)
-        $groupIntervals = array_fill_keys($class->academicGroups->modelKeys(), [[$start, $start + $class->duration_minutes]]);
+        $context = new TimetableContext($class, $venue,
+            $class->courseOffering->academic_term_id, $day, $start, $placed);
 
-        // count the number of lectures for each group on the same day to ensure no group exceeds two lectures per day
-        $lectureCounts = array_fill_keys(array_keys($groupIntervals), (int) ($class->class_type === 'lecture'));
-
-        foreach ($placed as [$other, $otherVenue, $otherDay, $otherStart]) {
-            if ($day !== $otherDay) {
-                continue;
-            }
-            if ($checker->overlapIssue($class, $venueId, $day, $start, $other, $otherVenue, $otherDay, $otherStart) !== null) { 
-                return false;
-            }
-            // Collect each group's full day, including shared lectures and preserved slots.
-            foreach ($other->academicGroups->modelKeys() as $groupId) {
-                if (isset($groupIntervals[$groupId])) {
-                    $groupIntervals[$groupId][] = [$otherStart, $otherStart + $other->duration_minutes];
-                    $lectureCounts[$groupId] += (int) ($other->class_type === 'lecture');
-                }
-            }
-        }
-
-        return $checker->groupDayIssue($groupIntervals, $lectureCounts) === null;
+        return $this->pipeline->validate($context) === null;
     }
 
     private function preferenceRules(int $tutorId, ?Collection $rows): array

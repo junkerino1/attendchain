@@ -1,5 +1,7 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
@@ -27,7 +29,8 @@ class GoogleLoginController extends Controller
             // Stable Google identity wins; only pre-provisioned emails can link on first login.
             $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
                 ?? User::where('email', $email)->lockForUpdate()->first();
-            abort_unless($user && $user->status === UserStatus::Active
+            abort_unless($user && $user->getRawOriginal('status') === UserStatus::Active->value
+                && UserRole::tryFrom((string) $user->getRawOriginal('role')) !== null
                 && ($user->google_sub === null || $user->google_sub === $claims->sub),
                 403, 'This Google account is not provisioned for AttendChain.');
 

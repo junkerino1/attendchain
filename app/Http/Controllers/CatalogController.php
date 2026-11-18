@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
+
+use App\Support\AcademicCode;
 
 use App\Models\Course;
 use App\Models\AcademicGroup;
@@ -41,7 +45,7 @@ class CatalogController extends Controller
         $groups = $query->get()->map(function (AcademicGroup $group): array {
             $level = $group->academicLevel;
             return [
-                'academic_group' => $level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number,
+                'academic_group' => AcademicCode::groupForLevel($level, $group->group_number),
                 'term' => $group->academicTerm->code,
                 'faculty' => $level->programme->faculty->code,
             ];

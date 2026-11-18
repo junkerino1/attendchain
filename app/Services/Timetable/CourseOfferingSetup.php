@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Services\Timetable;
+
+use App\Support\AcademicCode;
 
 use App\Models\AcademicGroup;
 use App\Models\AcademicLevel;
@@ -50,7 +54,7 @@ class CourseOfferingSetup
             $term = AcademicTerm::where('code', $input['term'])->lockForUpdate()->firstOrFail();
             // Match complete display codes rather than splitting programme codes that may contain digits.
             $levelsByCode = AcademicLevel::with('programme')->get()->keyBy(fn ($level) =>
-                $level->programme->code.$level->year_number.'S'.$level->semester_number);
+                AcademicCode::forLevel($level));
             $levelIds = [];
             foreach ($input['academic_level'] as $index => $code) {
                 $level = $levelsByCode->get($code);
@@ -149,7 +153,7 @@ class CourseOfferingSetup
             'term' => $offering->academicTerm->code,
             'academic_level' => $offering->courseOfferingLevels->map(function ($link): string {
                 $level = $link->academicLevel;
-                return $level->programme->code.$level->year_number.'S'.$level->semester_number;
+                return AcademicCode::forLevel($level);
             })->sort()->values(),
             'staff_assigned' => $offering->staff_assigned_at !== null,
             'classes' => $offering->classes->map(fn (TeachingClass $class) => [

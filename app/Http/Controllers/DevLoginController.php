@@ -1,5 +1,7 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
@@ -16,7 +18,8 @@ class DevLoginController extends Controller
     {
         $input = $request->validate(['email' => ['required', 'string', 'email', 'max:255']]);
         $user = User::where('email', $input['email'])->first();
-        abort_unless($user && $user->status === UserStatus::Active && $user->role !== null,
+        abort_unless($user && $user->getRawOriginal('status') === UserStatus::Active->value
+            && UserRole::tryFrom((string) $user->getRawOriginal('role')) !== null,
             403, 'No active account with a role is available for this email.');
 
         // Institutional identifiers belong to the role-specific profile.
