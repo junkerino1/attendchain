@@ -1,3 +1,4 @@
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
 'use strict';
 
 let savingStaff = false;

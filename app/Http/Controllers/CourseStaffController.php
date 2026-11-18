@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
+
+use App\Support\AcademicCode;
 
 use App\Http\Controllers\Controller;
 use App\Models\Course;
@@ -55,7 +59,7 @@ class CourseStaffController extends Controller
                             'tutor_name' => $class->tutor?->name,
                             'academic_groups' => $class->academicGroups->map(function ($group): string {
                                 $level = $group->academicLevel;
-                                return $level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number;
+                                return AcademicCode::groupForLevel($level, $group->group_number);
                             })->unique()->sort()->values(),
                         ])->values(),
                     ];

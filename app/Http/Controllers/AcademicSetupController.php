@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
+
+use App\Support\AcademicCode;
 
 use App\Models\AcademicGroup;
 use App\Models\AcademicLevel;
@@ -54,14 +58,14 @@ class AcademicSetupController extends Controller
             ])->values(),
             'academic_levels' => $programme->academicLevels->map(fn (AcademicLevel $level) => [
                 'id' => $level->id,
-                'academic_level' => $programme->code.$level->year_number.'S'.$level->semester_number,
+                'academic_level' => AcademicCode::level($programme->code, $level->year_number, $level->semester_number),
                 'year' => $level->year_number, 'semester' => $level->semester_number,
                 'courses' => $level->courses->map(fn (Course $course) => [
                     'code' => $course->code, 'name' => $course->name, 'requirement_type' => $course->pivot->requirement_type,
                 ])->values(),
                 'academic_groups' => $level->academicGroups->map(fn (AcademicGroup $group) => [
                     'id' => $group->id,
-                    'academic_group' => $programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number,
+                    'academic_group' => AcademicCode::group($programme->code, $level->year_number, $level->semester_number, $group->group_number),
                     'cohort_id' => $group->cohort_id, 'intake_code' => $group->cohort->intake_code,
                     'group_number' => $group->group_number,
                     'term' => $group->academicTerm->code,
@@ -148,13 +152,13 @@ class AcademicSetupController extends Controller
             foreach (range(1, $input['group_count']) as $number) {
                 $group = AcademicGroup::create(['cohort_id' => $cohort->id, 'academic_level_id' => $level->id,
                     'academic_term_id' => $term->id, 'group_number' => $number]);
-                $groups[] = ['id' => $group->id, 'academic_group' => $programme->code.$input['year'].'S'.$input['semester'].'G'.$number];
+                $groups[] = ['id' => $group->id, 'academic_group' => AcademicCode::group($programme->code, (int) $input['year'], (int) $input['semester'], $number)];
             }
 
             return [
                 'programme' => ['code' => $programme->code, 'name' => $programme->name, 'faculty' => $programme->faculty->code],
                 'cohort' => ['id' => $cohort->id, 'intake_code' => $cohort->intake_code],
-                'academic_level' => $programme->code.$input['year'].'S'.$input['semester'],
+                'academic_level' => AcademicCode::level($programme->code, (int) $input['year'], (int) $input['semester']),
                 'year' => (int) $input['year'], 'semester' => (int) $input['semester'],
                 'term' => $term->code, 'academic_groups' => $groups, 'compulsory_courses' => $courses->pluck('code'),
             ];
@@ -215,7 +219,7 @@ class AcademicSetupController extends Controller
             }
             $level = $group->academicLevel;
 
-            return ['academic_group' => $level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number,
+            return ['academic_group' => AcademicCode::groupForLevel($level, $group->group_number),
                 'term' => $group->academicTerm->code, 'student_numbers' => $numbers, 'added_count' => count($added),
                 'total_students' => $group->groupMemberships()->count()];
         });

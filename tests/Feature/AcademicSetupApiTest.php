@@ -1,5 +1,7 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace Tests\Feature;
 
 use App\Models\AcademicGroup;
@@ -51,6 +53,7 @@ class AcademicSetupApiTest extends TestCase
             }
         }
         (require database_path('migrations/2026_11_12_000023_add_course_teacher_eligibility.php'))->up();
+        (require database_path('migrations/2026_11_12_000022_create_teacher_preferences_table.php'))->up();
         (require database_path('migrations/2026_11_14_000032_add_faculty_to_courses.php'))->up();
         foreach (['students', 'tutors'] as $table) {
             Schema::table($table, fn ($blueprint) => $blueprint->dropColumn('name'));
@@ -393,6 +396,106 @@ class AcademicSetupApiTest extends TestCase
             $this->assertSame(0, CourseOffering::count());
             $this->assertSame(0, DB::table('course_tutor')->count());
         }
+    }
+
+    public function test_generation_pipeline_preserves_and_revalidates_a_locked_slot(): void
+    {
+        $programme = $this->programme(['group_count' => 2]);
+        $this->postJson('/api/course', ['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
+            'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
+        foreach (['hall', 'classroom', 'lab'] as $type) {
+            DB::table('venues')->insert(['faculty_id' => Faculty::first()->id, 'code' => strtoupper($type),
+                'venue_type' => $type, 'capacity' => 100, 'access_type' => 'all']);
+        }
+        $request = ['term_code' => '202701', 'academic_level' => 'RDS2S3'];
+        $first = $this->postJson('/api/timetables/generate', $request)->assertCreated()
+            ->assertJsonPath('data.scheduled_sessions', 5)->json('data');
+        $slot = DB::table('timetable_slots')->where('timetable_id', $first['draft_id'])->first();
+        $this->postJson('/api/timetable-slots/lock', ['slot_id' => $slot->id])->assertOk();
+        // This test verifies scheduling, independently of the existing nested throttle counters.
+        \Illuminate\Support\Facades\Cache::store('array')->flush();
+        $next = $this->postJson('/api/timetables/generate', $request)->assertCreated()->json('data');
+        $kept = DB::table('timetable_slots')->where('timetable_id', $next['draft_id'])->where('class_id', $slot->class_id)->sole();
+        $this->assertSame($slot->start_time, $kept->start_time);
+        $this->assertSame($slot->end_time, $kept->end_time);
+        $this->assertSame($slot->day_of_week, $kept->day_of_week);
+        $this->assertSame($slot->venue_id, $kept->venue_id);
+        $this->assertTrue((bool) $kept->is_locked);
+        DB::table('venues')->where('id', $kept->venue_id)->update(['access_type' => 'faculty_only']);
+        $this->postJson('/api/timetables/generate', $request)->assertUnprocessable();
+        $this->assertSame(2, DB::table('timetables')->count());
+    }
+
+    public function test_generation_does_not_persist_a_partial_draft_when_no_venue_fits(): void
+    {
+        $programme = $this->programme(['group_count' => 2]);
+        $this->postJson('/api/course', ['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
+            'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RDS2S3'])->assertConflict();
+        $this->assertSame(0, DB::table('timetables')->count());
+        $this->assertSame(0, DB::table('timetable_slots')->count());
+    }
+
+    public function test_replacement_service_uses_direct_validators_and_preserves_dated_checks(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-11-18 09:00:00'));
+        $programme = $this->programme(['group_count' => 2]);
+        $this->postJson('/api/course', ['code' => 'REPLACE101', 'name' => 'Replacement', 'faculty_code' => 'FOCS',
+            'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
+        // This focused schema otherwise loads only core timetable tables.
+        Schema::create('academic_holidays', function ($table) {
+            $table->id(); $table->unsignedBigInteger('academic_term_id'); $table->date('date');
+        });
+        $class = \App\Models\TeachingClass::with(['academicGroups.students', 'courseOffering.academicLevels',
+            'tutor.tutorAvailabilities'])->where('class_type', 'lecture')->sole();
+        $term = AcademicTerm::where('code', '202701')->sole();
+        $venueId = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => 'REPLACEMENT-HALL',
+            'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
+        $venue = \App\Models\Venue::findOrFail($venueId);
+        $timetable = (new \App\Models\Timetable())->setRelation('academicTerm', $term);
+        $slot = (new \App\Models\TimetableSlot())->forceFill(['venue_id' => $venueId])
+            ->setRelation('class', $class)->setRelation('timetable', $timetable);
+        $original = (new \App\Models\ClassSession())->forceFill(['starts_at' => '2027-01-18 08:00:00', 'ends_at' => '2027-01-18 10:00:00'])
+            ->setRelation('timetableSlot', $slot);
+        $start = \Carbon\CarbonImmutable::parse('2027-01-19 10:00:00');
+        $service = app(\App\Services\ReplacementConflictService::class);
+        $this->assertInstanceOf(\App\Services\ClassReplacementService::class, app(\App\Services\ClassReplacementService::class));
+        $this->assertNull($service->issue($original, $venue, $start, collect()));
+        $venue->venue_type = 'lab';
+        $this->assertStringContainsString('Venue type', $service->issue($original, $venue, $start, collect()));
+        $venue->venue_type = 'hall';
+        $booking = (new \App\Models\ClassSession())->forceFill(['starts_at' => '2027-01-19 10:30:00', 'ends_at' => '2027-01-19 11:30:00'])
+            ->setRelation('timetableSlot', $slot);
+        $this->assertStringContainsString('already has a class', $service->issue($original, $venue, $start, collect([$booking])));
+        $holidayId = DB::table('academic_holidays')->insertGetId(['academic_term_id' => $term->id, 'date' => '2027-01-19']);
+        $this->assertStringContainsString('holiday', $service->issue($original, $venue, $start, collect()));
+        DB::table('academic_holidays')->where('id', $holidayId)->delete();
+        $closureId = DB::table('venue_unavailabilities')->insertGetId(['venue_id' => $venueId,
+            'starts_at' => '2027-01-19 09:00:00', 'ends_at' => '2027-01-19 11:00:00', 'reason' => 'Maintenance']);
+        $this->assertStringContainsString('venue is closed', $service->issue($original, $venue, $start, collect()));
+        DB::table('venue_unavailabilities')->where('id', $closureId)->delete();
+        $this->assertNull($service->issue($original, $venue, $start, collect()));
+        $this->travelBack();
+    }
+
+    public function test_jk_auth_accepts_admin_jwt_and_rejects_legacy_roles_and_suspended_users(): void
+    {
+        $secret = str_repeat('ab', 32);
+        config(['services.api_jwt_secret' => $secret]);
+        $user = DB::table('users')->where('email', 'admin@example.test')->first();
+        $jwt = \Firebase\JWT\JWT::encode(['iss' => config('app.url'), 'aud' => 'attendchain-api',
+            'sub' => (string) $user->id, 'exp' => time() + 3600, 'role' => 'admin'], hex2bin($secret), 'HS256');
+        $this->withToken($jwt)->getJson('/api/academic-groups')->assertOk();
+        // A signed role hint is not authoritative after the user's database role changes.
+        DB::table('users')->where('id', $user->id)->update(['role' => 'student']);
+        $this->getJson('/api/academic-groups')->assertForbidden();
+        $this->withToken($this->token)->getJson('/api/programme')->assertOk();
+        DB::table('users')->where('id', $user->id)->update(['role' => 'faculty_admin']);
+        $this->getJson('/api/academic-groups')->assertUnauthorized();
+        DB::table('users')->where('id', $user->id)->update(['role' => 'admin', 'status' => 'suspended']);
+        $this->getJson('/api/academic-groups')->assertUnauthorized();
+        DB::table('users')->where('id', $user->id)->update(['status' => 'active']);
+        $this->getJson('/api/academic-groups')->assertOk();
     }
 
     public function test_programme_list_validation_empty_data_and_authenticated_catalog_access(): void

@@ -1,3 +1,5 @@
+<!-- Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable -->
+
 # Programme and course setup API
 
 All writes require an admin bearer token and JSON request body. Responses retain the existing `status`, `success`, `message`, `data`, `meta.timestamp` envelope. No new migration is required.

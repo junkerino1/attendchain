@@ -1,3 +1,4 @@
+{{-- Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable --}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -55,7 +56,7 @@
             <select name="level" onchange="this.form.elements.group.value=''; this.form.requestSubmit()">
                 @forelse ($levels as $option)
                     <option value="{{ $option->id }}" @selected($level?->id === $option->id)>
-                        {{ $option->programme->code }}{{ $option->year_number }}S{{ $option->semester_number }}
+                        {{ \App\Support\AcademicCode::forLevel($option) }}
                     </option>
                 @empty
                     <option value="">No levels for this term</option>
@@ -78,7 +79,7 @@
 
     @if ($group !== null)
         <div class="section-title">
-            <h2>{{ $level->programme->code }}{{ $level->year_number }}S{{ $level->semester_number }}G{{ $group->group_number }}</h2>
+            <h2>{{ \App\Support\AcademicCode::groupForLevel($level, $group->group_number) }}</h2>
             @if ($draft !== null)
                 <span class="status">{{ ucfirst($draft->status) }} · Version {{ $draft->version }}</span>
             @endif

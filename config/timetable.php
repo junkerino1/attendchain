@@ -1,5 +1,7 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 return [
     'days' => [1, 2, 3, 4, 5, 6],
     'start_minute' => 8 * 60,

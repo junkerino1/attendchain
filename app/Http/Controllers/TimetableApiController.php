@@ -1,6 +1,10 @@
 <?php
 
+/** Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable */
+
 namespace App\Http\Controllers;
+
+use App\Support\AcademicCode;
 
 use App\Enums\UserRole;
 use App\Models\AcademicGroup;
@@ -68,7 +72,7 @@ class TimetableApiController extends Controller
                 $matches = $matches->filter(function (AcademicGroup $group) use ($code): bool {
                     $level = $group->academicLevel;
 
-                    return strtoupper($level->programme->code.$level->year_number.'S'.$level->semester_number.'G'.$group->group_number) === $code;
+                    return strtoupper(AcademicCode::groupForLevel($level, $group->group_number)) === $code;
                 });
                 abort_if($matches->isEmpty(), $admin ? 404 : 403, 'Academic group is unavailable to this account.');
             }
