@@ -37,7 +37,7 @@ class NotificationApiController extends Controller
         $scope = (string) ($validated['scope'] ?? 'mine');
 
         $query = NotificationRecord::query()
-            ->with(['student:id,student_number,name', 'courseOffering.course:id,code,name'])
+            ->with(['student:id,student_number,user_id', 'courseOffering.course:id,code,name'])
             ->ofEventType($validated['event_type'] ?? null)
             ->withStatus($validated['status'] ?? null)
             ->latest();
@@ -90,6 +90,7 @@ class NotificationApiController extends Controller
     public function dispatch(DispatchNotificationRequest $request): JsonResponse
     {
         $validated = $request->validated();
+        abort_if($validated['event_type'] === NotificationRecord::EVENT_LOW_ATTENDANCE, 409, 'Use verified attendance analytics to send low-attendance alerts.');
         $recipient = User::query()->findOrFail((int) $validated['recipient_user_id']);
 
         $record = $this->dispatchService->dispatchToUser(
@@ -115,6 +116,7 @@ class NotificationApiController extends Controller
     public function retry(NotificationRecord $notification): JsonResponse
     {
         Gate::authorize('retry', $notification);
+        abort_if($notification->event_type === NotificationRecord::EVENT_LOW_ATTENDANCE, 409, 'Re-evaluate verified attendance before sending a low-attendance alert.');
 
         $updated = $this->dispatchService->retryNotification($notification);
 

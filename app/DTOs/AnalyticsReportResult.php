@@ -30,6 +30,18 @@ class AnalyticsReportResult
     /**
      * @return array<string, mixed>
      */
+    private function dataStatus(): string
+    {
+        $source = $this->dataSources['attendance'] ?? $this->dataSources['leave'] ?? '';
+        if (str_starts_with($source, 'unavailable')) return 'unavailable';
+        if ($source === 'stub_fixture') return 'demo';
+        if ($this->strategyKey === 'leave_trends') {
+            return (($this->summary['leave']['total'] ?? 0) + ($this->summary['replacement']['total'] ?? 0)) === 0 ? 'empty' : 'available';
+        }
+        if ($this->strategyKey === 'low_attendance') return ($this->summary['total_evaluated'] ?? 0) === 0 ? 'empty' : 'available';
+        return ($this->summary['total_classes'] ?? 0) === 0 ? 'empty' : 'available';
+    }
+
     public function toArray(): array
     {
         return [
@@ -39,6 +51,13 @@ class AnalyticsReportResult
             'rows' => $this->rows,
             'chart_data' => $this->chartData,
             'data_sources' => $this->dataSources,
+            'data_status' => $this->dataStatus(),
+            'chart_dimension' => match ($this->strategyKey) {
+                'turn_up' => 'class',
+                'leave_trends' => 'month',
+                'low_attendance' => 'risk_band',
+                default => null,
+            },
             'generated_at' => $this->generatedAt,
         ];
     }

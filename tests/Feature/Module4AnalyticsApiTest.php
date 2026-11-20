@@ -24,7 +24,11 @@ class Module4AnalyticsApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.api_jwt_secret' => str_repeat('b', 64), 'attendchain.integration.mode' => 'auto', 'attendchain.integration.modules.attendance.enabled' => false, 'attendchain.integration.modules.leave.enabled' => false, 'attendchain.integration.modules.course_timetable.enabled' => false, 'attendchain.integration.demo_fixtures' => true, 'attendchain.integration.internal_api_token' => 'test-internal-token', 'attendchain.mail.mailer' => 'array']);
         $this->seed(AttendChainModule4And5Seeder::class);
+        foreach (['admin' => 'admin@tarc.edu.my', 'parent-lim' => 'parent.lim@tarc.edu.my', 'parent-tan' => 'parent.tan@tarc.edu.my', 'student-wei' => 'student.wei@tarc.edu.my', 'tutor-ong' => 'tutor.ong@tarc.edu.my'] as $key => $email) {
+            \App\Models\User::where('email', $email)->firstOrFail()->forceFill(['api_token_hash' => hash('sha256', hash('sha256', 'test-'.$key))])->save();
+        }
     }
 
     public function test_unauthenticated_and_invalid_tokens_are_rejected(): void
@@ -39,26 +43,26 @@ class Module4AnalyticsApiTest extends TestCase
 
     public function test_rbac_blocks_parents_and_students_and_restricts_tutors_to_read_only(): void
     {
-        $this->withToken('demo-parent-lim-token')
+        $this->withToken(hash('sha256', 'test-parent-lim'))
             ->getJson('/api/analytics/overview')
             ->assertStatus(403);
 
-        $this->withToken('demo-student-wei-token')
+        $this->withToken(hash('sha256', 'test-student-wei'))
             ->getJson('/api/analytics/low-attendance')
             ->assertStatus(403);
 
         // Tutor has read access to analytics & policies
-        $this->withToken('demo-tutor-ong-token')
+        $this->withToken(hash('sha256', 'test-tutor-ong'))
             ->getJson('/api/analytics/overview')
             ->assertStatus(200)
-            ->assertJsonPath('status', 'ok');
+            ->assertJsonPath('data.status', 'ok');
 
-        $this->withToken('demo-tutor-ong-token')
+        $this->withToken(hash('sha256', 'test-tutor-ong'))
             ->getJson('/api/analytics/policies')
             ->assertStatus(200);
 
         // Tutor cannot modify policy thresholds or trigger mass alerts
-        $this->withToken('demo-tutor-ong-token')
+        $this->withToken(hash('sha256', 'test-tutor-ong'))
             ->putJson('/api/analytics/policies', [
                 'min_attendance_percentage' => 85,
                 'late_warning_threshold' => 2,
@@ -66,50 +70,50 @@ class Module4AnalyticsApiTest extends TestCase
             ])
             ->assertStatus(403);
 
-        $this->withToken('demo-tutor-ong-token')
+        $this->withToken(hash('sha256', 'test-tutor-ong'))
             ->postJson('/api/analytics/low-attendance/notify', [])
             ->assertStatus(403);
     }
 
     public function test_faculty_admin_can_query_all_analytics_endpoints_filters_and_csv_export(): void
     {
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/overview')
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
-                'data' => [
+                'data' => ['data' => [
                     'filter',
                     'active_policy',
                     'reports' => ['turn_up', 'low_attendance', 'leave_trends'],
                     'notification_stats' => ['total', 'sent', 'failed', 'low_attendance_sent'],
-                ],
+                ]],
             ]);
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/filters')
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
-                'data' => ['terms', 'faculties', 'course_offerings'],
+                'data' => ['data' => ['terms', 'faculties', 'course_offerings']],
             ]);
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/turn-up-rates')
             ->assertStatus(200)
-            ->assertJsonPath('data.strategy', 'turn_up');
+            ->assertJsonPath('data.data.strategy', 'turn_up');
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/low-attendance')
             ->assertStatus(200)
-            ->assertJsonPath('data.strategy', 'low_attendance');
+            ->assertJsonPath('data.data.strategy', 'low_attendance');
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/leave-replacement-trends')
             ->assertStatus(200)
-            ->assertJsonPath('data.strategy', 'leave_trends');
+            ->assertJsonPath('data.data.strategy', 'leave_trends');
 
-        $csvResponse = $this->withToken('demo-admin-token')
+        $csvResponse = $this->withToken(hash('sha256', 'test-admin'))
             ->get('/api/analytics/export?strategy=low_attendance');
 
         $csvResponse->assertStatus(200);
@@ -121,12 +125,12 @@ class Module4AnalyticsApiTest extends TestCase
 
     public function test_analytics_filter_and_policy_validation_returns_422_on_invalid_input(): void
     {
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/analytics/overview?strategy=invalid_strategy&threshold=150&date_from=2026-10-10&date_to=2026-10-01')
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['strategy', 'threshold', 'date_to']);
+            ->assertJsonValidationErrors(['strategy', 'threshold', 'date_to'], 'data.errors');
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->putJson('/api/analytics/policies', [
                 'min_attendance_percentage' => 120,
                 'late_warning_threshold' => 0,
@@ -137,7 +141,7 @@ class Module4AnalyticsApiTest extends TestCase
                 'min_attendance_percentage',
                 'late_warning_threshold',
                 'alert_cooldown_days',
-            ]);
+            ], 'data.errors');
     }
 
     public function test_faculty_admin_can_upsert_policy_and_trigger_alerts_with_cooldown_and_force(): void
@@ -146,7 +150,7 @@ class Module4AnalyticsApiTest extends TestCase
 
         $term = AcademicTerm::query()->firstOrFail();
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->putJson('/api/analytics/policies', [
                 'academic_term_id' => $term->id,
                 'min_attendance_percentage' => 82.5,
@@ -155,41 +159,48 @@ class Module4AnalyticsApiTest extends TestCase
                 'is_active' => true,
             ])
             ->assertStatus(200)
-            ->assertJsonPath('data.min_attendance_percentage', 82.5)
-            ->assertJsonPath('data.alert_cooldown_days', 7);
+            ->assertJsonPath('data.data.min_attendance_percentage', 82.5)
+            ->assertJsonPath('data.data.alert_cooldown_days', 7);
+
+        // Supply deterministic attendance through a controlled Module 2 response.
+        $filter = new \App\DTOs\AnalyticsFilter(academicTermId: $term->id);
+        $enrollments = app(\App\Contracts\Integration\AcademicStructureGatewayInterface::class)->getEnrollmentRows($filter);
+        $records = app(\App\Contracts\Integration\AttendanceDataGatewayInterface::class)->getAttendanceSummaries($filter, $enrollments)['records'];
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['records' => $records], 200)]);
+        config(['attendchain.integration.modules.attendance.enabled' => true]);
 
         // First trigger sends mail via Observer pipeline and records cooldown logs
-        $firstRun = $this->withToken('demo-admin-token')
+        $firstRun = $this->withToken(hash('sha256', 'test-admin'))
             ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
             ]);
 
         $firstRun->assertStatus(201)
-            ->assertJsonPath('status', 'ok');
+            ->assertJsonPath('data.status', 'ok');
 
-        $this->assertGreaterThan(0, $firstRun->json('data.evaluated_at_risk'));
-        $this->assertGreaterThan(0, $firstRun->json('data.notifications_created'));
+        $this->assertGreaterThan(0, $firstRun->json('data.data.evaluated_at_risk'));
+        $this->assertGreaterThan(0, $firstRun->json('data.data.notifications_created'));
         $this->assertGreaterThan(0, LowAttendanceAlertLog::query()->count());
         Mail::assertSent(AttendChainAlertMail::class);
 
         // Second immediate trigger without force skips notifications due to cooldown
-        $secondRun = $this->withToken('demo-admin-token')
+        $secondRun = $this->withToken(hash('sha256', 'test-admin'))
             ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
             ]);
 
         $secondRun->assertStatus(200)
-            ->assertJsonPath('data.notifications_created', 0);
-        $this->assertGreaterThan(0, $secondRun->json('data.skipped_cooldown'));
+            ->assertJsonPath('data.data.notifications_created', 0);
+        $this->assertGreaterThan(0, $secondRun->json('data.data.skipped_cooldown'));
 
         // Forced trigger overrides cooldown
-        $forcedRun = $this->withToken('demo-admin-token')
+        $forcedRun = $this->withToken(hash('sha256', 'test-admin'))
             ->postJson('/api/analytics/low-attendance/notify', [
                 'academic_term_id' => $term->id,
                 'force' => true,
             ]);
 
         $forcedRun->assertStatus(201);
-        $this->assertGreaterThan(0, $forcedRun->json('data.notifications_created'));
+        $this->assertGreaterThan(0, $forcedRun->json('data.data.notifications_created'));
     }
 }

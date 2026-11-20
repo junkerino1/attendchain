@@ -52,6 +52,7 @@ class GoogleLoginController extends Controller
         return response()->json([
             'message' => 'Signed in successfully.',
             'access_token' => $token,
+            'token' => $token, // Compatibility with the existing React client.
             'token_type' => 'Bearer',
             'expires_in' => ApiJwt::TTL_SECONDS,
             'user' => $user->only(['id', 'name', 'email', 'role']),

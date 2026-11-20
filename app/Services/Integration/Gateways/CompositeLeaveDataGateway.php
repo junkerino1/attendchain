@@ -29,6 +29,10 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
 
     public function getLeaveAndReplacementTrends(AnalyticsFilter $filter): array
     {
+        // The Module 3 aggregate has no class-level authorization filter.
+        if (request()->user()?->getRawOriginal('role') === 'tutor') {
+            return ['source' => 'unavailable_scoped', 'leave_summary' => [], 'replacement_summary' => [], 'monthly_trends' => [], 'by_course' => []];
+        }
         if ($this->apiProxy->isModuleHttpEnabled('leave')) {
             $remote = $this->apiProxy->get('leave', 'trends', $filter->toArray());
             if (is_array($remote) && isset($remote['leave_summary'])) {
@@ -36,11 +40,15 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             }
         }
 
-        if ($this->hasLiveModule3Records()) {
+        if (Schema::hasTable('leave_requests') && Schema::hasTable('leave_quotas') && Schema::hasTable('class_replacement_requests')) {
             /** @var LeaveManagementService $leaveService */
             $leaveService = app(LeaveManagementService::class);
 
             return $leaveService->buildAnalyticsTrends($filter);
+        }
+
+        if (! config('attendchain.integration.demo_fixtures', false)) {
+            return ['source' => 'unavailable', 'leave_summary' => [], 'replacement_summary' => [], 'monthly_trends' => [], 'by_course' => []];
         }
 
         $offeringsQuery = CourseOffering::query()
@@ -140,13 +148,16 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             }
         }
 
-        if ($this->hasLiveModule3Records()) {
+        if (Schema::hasTable('leave_requests') && Schema::hasTable('leave_quotas') && Schema::hasTable('class_replacement_requests')) {
             /** @var LeaveManagementService $leaveService */
             $leaveService = app(LeaveManagementService::class);
 
             return $leaveService->getStudentLeaveOverview($student, $academicTermId);
         }
 
+        if (! config('attendchain.integration.demo_fixtures', false)) {
+            return ['source' => 'unavailable', 'quota' => null, 'requests' => []];
+        }
         return [
             'source' => 'stub_fixture',
             'quota' => [

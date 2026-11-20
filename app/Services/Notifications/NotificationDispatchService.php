@@ -116,15 +116,17 @@ class NotificationDispatchService
         $courseName = $courseOffering->course?->name ?? 'Course';
         $termCode = $courseOffering->academicTerm?->code ?? '';
 
-        $subject = "Low Attendance Warning: {$student->student_number} ({$courseCode})";
+        $belowThreshold = $attendancePercentage < (float) $policy['min_attendance_percentage'];
+        $subject = ($belowThreshold ? 'Low Attendance Warning' : 'Late Arrival Warning').": {$student->student_number} ({$courseCode})";
         $message = sprintf(
-            "Student %s (%s) currently has %.2f%% attendance in %s - %s (%s), which falls below the %.2f%% threshold (Late: %d, Absent: %d). Please take immediate corrective action.",
+            "Student %s (%s) currently has %.2f%% attendance in %s - %s (%s). Attendance %s the %.2f%% threshold (Late: %d, Absent: %d). Please review the attendance record.",
             $student->name,
             $student->student_number,
             $attendancePercentage,
             $courseCode,
             $courseName,
             $termCode,
+            $belowThreshold ? 'is below' : 'meets',
             (float) $policy['min_attendance_percentage'],
             $lateCount,
             $absentCount
@@ -171,13 +173,14 @@ class NotificationDispatchService
             );
         }
 
-        // Ensure cooldown log exists even if only parent accounts were linked (student had null user_id)
-        if ($student->user === null && $dispatched !== []) {
+        // Record cooldown when only a parent delivery succeeds; the observer records successful student delivery.
+        $delivered = collect($dispatched)->first(fn (NotificationRecord $record) => $record->status !== NotificationRecord::STATUS_FAILED);
+        if (($student->user === null || ($dispatched[0]->status ?? null) === NotificationRecord::STATUS_FAILED) && $delivered !== null) {
             LowAttendanceAlertLog::query()->create([
                 'student_id' => $student->id,
                 'course_offering_id' => $courseOffering->id,
                 'academic_term_id' => $termId,
-                'notification_id' => $dispatched[0]->id,
+                'notification_id' => $delivered->id,
                 'attendance_percentage' => $attendancePercentage,
                 'late_count' => $lateCount,
                 'absent_count' => $absentCount,

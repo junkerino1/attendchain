@@ -48,6 +48,14 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
             ->orderBy('offering_code')
             ->get(['id', 'course_id', 'academic_term_id', 'offering_code']);
 
+        if (request()->user()?->getRawOriginal('role') === 'tutor') {
+            $assigned = TeachingClass::query()->where('tutor_id', request()->user()->tutor?->id ?? 0)->pluck('course_offering_id');
+            $courseOfferings = $courseOfferings->whereIn('id', $assigned)->values();
+            $termIds = $courseOfferings->pluck('academic_term_id')->unique();
+            $terms = $terms->whereIn('id', $termIds)->values();
+            $faculties = $faculties->where('id', request()->user()->tutor?->faculty_id)->values();
+        }
+
         return [
             'terms' => $terms,
             'faculties' => $faculties,
@@ -57,7 +65,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
 
     public function getEnrollmentRows(AnalyticsFilter $filter): Collection
     {
-        if ($this->apiProxy->isModuleHttpEnabled('course_timetable')) {
+        if ($this->apiProxy->isModuleHttpEnabled('course_timetable') && request()->user()?->getRawOriginal('role') !== 'tutor') {
             $remote = $this->apiProxy->get('course_timetable', 'overview', $filter->toArray());
             if (is_array($remote) && isset($remote['enrollments']) && is_array($remote['enrollments'])) {
                 $this->lastSource = 'module1_api';
@@ -72,7 +80,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
             ->with([
                 'courseOffering.course',
                 'courseOffering.academicTerm',
-                'teacher',
+                'tutor.user',
                 'academicGroups.cohort.programme.faculty',
                 'academicGroups.students.user',
                 'timetableSlots.timetable',
@@ -102,6 +110,10 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
             });
         }
 
+        $actor = request()->user();
+        if ($actor && $actor->getRawOriginal('role') === 'tutor') {
+            $query->where('tutor_id', $actor->tutor?->id ?? 0);
+        }
         $teachingClasses = $query->get();
         $rows = collect();
 
@@ -156,7 +168,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
                         'class_id' => $teachingClass->id,
                         'class_code' => $teachingClass->class_code,
                         'class_type' => $teachingClass->class_type,
-                        'teacher_name' => $teachingClass->teacher?->name ?? 'Unassigned',
+                        'teacher_name' => $teachingClass->tutor?->name ?? 'Unassigned',
                         'total_scheduled_sessions' => $totalScheduledSessions,
                         'completed_sessions' => $completedSessions,
                     ]);
@@ -182,7 +194,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
                         'academicLevel:id,year_number,semester_number',
                         'classes.courseOffering.course',
                         'classes.courseOffering.academicTerm',
-                        'classes.teacher',
+                        'classes.tutor.user',
                         'classes.timetableSlots' => function ($slotQuery): void {
                             $slotQuery->with([
                                 'timetable:id,academic_term_id,version,status',
@@ -228,7 +240,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
                         'course_name' => $course?->name ?? '',
                         'class_code' => $teachingClass->class_code,
                         'class_type' => $teachingClass->class_type,
-                        'teacher_name' => $teachingClass->teacher?->name ?? '',
+                        'teacher_name' => $teachingClass->tutor?->name ?? '',
                         'venue_code' => $slot->venue?->code ?? 'TBA',
                         'day_of_week' => $slot->day_of_week,
                         'start_time' => $slot->start_time,

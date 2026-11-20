@@ -53,6 +53,10 @@ class AnalyticsReportService
                 ->count(),
         ];
 
+        if (request()->user()?->getRawOriginal('role') === 'tutor') {
+            $notificationStats = null;
+        }
+
         return [
             'filter' => $filter->toArray(),
             'active_policy' => $policy,
@@ -95,6 +99,7 @@ class AnalyticsReportService
         );
 
         $riskReport = $this->analyticsContext->useStrategy('low_attendance')->execute($filter);
+        abort_unless(($riskReport->dataSources['attendance'] ?? '') === 'module2_api', 409, 'Verified attendance data is required to send alerts.');
         $rows = collect($riskReport->rows);
 
         if ($studentId !== null) {

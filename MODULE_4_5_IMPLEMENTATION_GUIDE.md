@@ -1,5 +1,18 @@
 # AttendChain Modules 4 & 5 — Backend Implementation Guide & API Reference
 
+## Current status — 20 November 2026
+
+**Module 4 and 5: the requested independent fixes are implemented and tested with controlled data.** The sections below are historical implementation notes and contain outdated statements about the schema, demo tokens, integration behavior, and previous test runs.
+
+- The analytics, parent portal, notification, and strategy/sanitizer tests use the current API envelope and database-backed test credentials. Coverage includes access boundaries, policy validation, demo/unavailable/empty states, CSV export, tutor scoping, alert cooldown, and fake-mail failure and retry.
+- Late-only warnings now describe late arrivals without claiming that attendance is below the threshold. Failed parent-only deliveries do not start a cooldown.
+- The frontend recognizes both current and legacy attendance notification types. A backend notification error shows an unavailable state rather than local sample notifications. Direct parent messaging is explicitly unavailable until a real messaging service exists.
+- The selected Module 4/5 tests passed (18 tests, 169 assertions) with SQLite, a test-only JWT secret, fake HTTP attendance responses and fake mail. The frontend production build passed. No real email was sent. Browser testing and live end-to-end service integration were not performed.
+- The full group integration, live SES delivery, MySQL verification and group SQL export remain separate and have not been verified. Live SES testing was not requested.
+
+
+---
+
 **Author:** Chaw Chun Jia (Student ID: `2509815`)  
 **Course:** BMIT3173 Integrative Programming (TAR UMT)  
 **Repository / Branch:** `attendchain-v1` (branch `cj`)  

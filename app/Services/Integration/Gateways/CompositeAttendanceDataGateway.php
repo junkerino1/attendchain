@@ -33,9 +33,19 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             if (is_array($remote) && isset($remote['records']) && is_array($remote['records'])) {
                 return [
                     'source' => 'module2_api',
-                    'records' => $remote['records'],
+                    'records' => request()->user()?->getRawOriginal('role') === 'tutor'
+                        ? collect($remote['records'])->filter(function ($row) use ($enrollmentRows) {
+                            return $enrollmentRows->contains(fn ($enrollment) =>
+                                (int) ($row['class_id'] ?? 0) === (int) $enrollment['class_id'] &&
+                                (int) ($row['student_id'] ?? 0) === (int) $enrollment['student_id']);
+                        })->values()->all()
+                        : $remote['records'],
                 ];
             }
+        }
+
+        if (! config('attendchain.integration.demo_fixtures', false)) {
+            return ['source' => 'unavailable', 'records' => []];
         }
 
         // Deterministic baseline fixture mapped onto real Module 1 Eloquent enrollments
@@ -110,7 +120,7 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             ->values()
             ->all();
 
-        $recentSessions = collect($schedule['sessions'])
+        $recentSessions = collect($summaryResult['source'] === 'stub_fixture' ? $schedule['sessions'] : [])
             ->take(10)
             ->values()
             ->map(function (array $session, int $idx) use ($student): array {
