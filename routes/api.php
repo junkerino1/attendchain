@@ -177,6 +177,8 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         Route::delete('/timetables/drafts/{draft}', [DeleteTimetableDraftController::class, 'delete']);
         
         Route::middleware('throttle:30,1')->group(function () {
+            Route::get('/teacher/eligibility', [CourseStaffController::class, 'listEligibility']);
+            Route::post('/teacher/eligibility', [CourseStaffController::class, 'storeEligibility']);
             Route::get('/tutor/eligibility', [CourseStaffController::class, 'listEligibility']);
             Route::get('/course/eligibility', [CourseStaffController::class, 'listCourseEligibility']);
             Route::get('/course/tutor', [CourseStaffController::class, 'courseTutors']);

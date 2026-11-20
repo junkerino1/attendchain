@@ -13,6 +13,10 @@ class ApiEnvelope
 {
     public function handle(Request $request, Closure $next): Response
     {
+        if ($this->shouldBypass($request)) {
+            return $next($request);
+        }
+
         return self::format($next($request));
     }
 
@@ -30,6 +34,11 @@ class ApiEnvelope
                 $response->setData($body);
             }
 
+            return $response;
+        }
+
+        // Never wrap OpenAPI/Swagger specification documents.
+        if (is_array($body) && (isset($body['openapi']) || isset($body['swagger']))) {
             return $response;
         }
 
@@ -54,5 +63,14 @@ class ApiEnvelope
         ]);
 
         return $response;
+    }
+
+    /** Determine whether the request should bypass the envelope wrapper. */
+    private function shouldBypass(Request $request): bool
+    {
+        return $request->is('swagger*')
+            || $request->is('*/swagger*')
+            || $request->is('api/documentation*')
+            || $request->is('docs*');
     }
 }
