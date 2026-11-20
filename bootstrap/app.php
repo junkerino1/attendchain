@@ -11,6 +11,8 @@ use App\Http\Middleware\ApiEnvelope;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -19,13 +21,21 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->prepend(ApiEnvelope::class);
+        $middleware->api(prepend: [ApiEnvelope::class]);
         $middleware->alias([
             'attendchain.api' => AuthenticateAttendChainApi::class,
             'attendchain.role' => EnsureAttendChainRole::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        $exceptions->shouldRenderJsonWhen(fn () => true);
-        $exceptions->respond(fn ($response) => ApiEnvelope::format($response));
+        $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*') || $request->expectsJson());
+        $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
+            if ($request->is('swagger*') || $request->is('*/swagger*') || $request->is('api/documentation*')) {
+                return $response;
+            }
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return ApiEnvelope::format($response);
+            }
+            return $response;
+        });
     })->create();
