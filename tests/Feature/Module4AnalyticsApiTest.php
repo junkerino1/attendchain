@@ -203,4 +203,29 @@ class Module4AnalyticsApiTest extends TestCase
         $forcedRun->assertStatus(201);
         $this->assertGreaterThan(0, $forcedRun->json('data.data.notifications_created'));
     }
+
+    public function test_scheduled_low_attendance_command_skips_unverified_and_runs_with_verified_data(): void
+    {
+        Mail::fake();
+
+        // Without Module 2 enabled, the command skips safely with exit code 0
+        $this->artisan('attendchain:check-low-attendance')
+            ->expectsOutputToContain('Low-attendance alert check skipped')
+            ->assertExitCode(0);
+
+        $term = AcademicTerm::query()->firstOrFail();
+        $filter = new \App\DTOs\AnalyticsFilter(academicTermId: $term->id);
+        $enrollments = app(\App\Contracts\Integration\AcademicStructureGatewayInterface::class)->getEnrollmentRows($filter);
+        $records = app(\App\Contracts\Integration\AttendanceDataGatewayInterface::class)->getAttendanceSummaries($filter, $enrollments)['records'];
+
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['records' => $records], 200)]);
+        config(['attendchain.integration.modules.attendance.enabled' => true]);
+
+        $this->artisan('attendchain:check-low-attendance', ['--term' => (string) $term->id])
+            ->expectsOutputToContain('Low-attendance check completed')
+            ->assertExitCode(0);
+
+        $this->assertGreaterThan(0, LowAttendanceAlertLog::query()->count());
+        Mail::assertSent(AttendChainAlertMail::class);
+    }
 }

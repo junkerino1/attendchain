@@ -298,4 +298,34 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $response->assertStatus(204);
         $this->assertSame('http://localhost:3000', $response->headers->get('Access-Control-Allow-Origin'));
     }
+
+    public function test_login_and_enrollment_alerts_dispatch_to_student_and_linked_parents(): void
+    {
+        Mail::fake();
+
+        $studentWei = Student::query()->with('user')->where('student_number', '25WMR09801')->firstOrFail();
+        $parentLim = User::query()->where('email', 'parent.lim@tarc.edu.my')->firstOrFail();
+        $offering = \App\Models\CourseOffering::query()->firstOrFail();
+
+        /** @var \App\Services\Notifications\NotificationDispatchService $service */
+        $service = app(\App\Services\Notifications\NotificationDispatchService::class);
+
+        $loginRecord = $service->dispatchLoginAlert($parentLim, '203.0.113.10', 'Chrome/131.0');
+        $this->assertSame(NotificationRecord::EVENT_LOGIN_ALERT, $loginRecord->event_type);
+        $this->assertSame($parentLim->id, $loginRecord->recipient_user_id);
+        $this->assertSame(NotificationRecord::STATUS_SENT, $loginRecord->status);
+        $this->assertStringContainsString('203.0.113.10', $loginRecord->message);
+
+        $enrollmentRecords = $service->dispatchEnrollmentAlert($studentWei, $offering, 'RSD2S1G1');
+        $this->assertCount(2, $enrollmentRecords);
+        $recipientIds = collect($enrollmentRecords)->pluck('recipient_user_id')->all();
+        $this->assertEqualsCanonicalizing([$studentWei->user_id, $parentLim->id], $recipientIds);
+        foreach ($enrollmentRecords as $record) {
+            $this->assertSame(NotificationRecord::EVENT_ENROLLMENT, $record->event_type);
+            $this->assertSame(NotificationRecord::STATUS_SENT, $record->status);
+            $this->assertStringContainsString('RSD2S1G1', $record->message);
+        }
+
+        Mail::assertSent(AttendChainAlertMail::class, 3);
+    }
 }

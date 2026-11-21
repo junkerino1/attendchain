@@ -64,10 +64,11 @@ class AttendChainOpenApiBuilder
             'version' => (string) config('swagger.version', '1.0.0'),
             'description' => implode("\n\n", [
                 'RESTful APIs for AttendChain academic scheduling, leave & quota management, analytics, parent monitoring portal, and notification delivery (organized by business module).',
+                'All `/api/*` JSON responses are wrapped by `ApiEnvelope` into `{ "status": <http_code>, "success": <bool>, "message": <string>, "data": <payload>, "meta": { "timestamp": ... } }`.',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
-                '- **Module 3, 4 & 5 Demo Tokens**: `' . implode('`, `', $demoTokens) . '`',
-                '- **Internal Microservice Dispatch Token**: `' . $internalToken . '`',
-                '- **Module 1 Staffing/Venue/Draft Token**: Configured via `TIMETABLE_API_TOKEN` in `.env`',
+                '- **Active JWT / Token Flow**: Sign in via `POST /api/auth/dev-login` (with `{ "email": "admin@tarc.edu.my" }` or `"parent.lim@tarc.edu.my"`) or `POST /api/auth/google`, or issue a per-user API token via `php artisan api:issue-token {user_id}`.',
+                '- **Internal Microservice Dispatch Token**: `' . $internalToken . '` (`ATTENDCHAIN_INTERNAL_API_TOKEN`)',
+                '- **Legacy Reference Tokens**: `' . implode('`, `', $demoTokens) . '`',
             ]),
         ];
     }

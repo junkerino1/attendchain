@@ -218,6 +218,80 @@ class NotificationDispatchService
         );
     }
 
+    /**
+     * Dispatch an enrolment alert to the student (if linked to a user) and all linked parents.
+     *
+     * @return array<int, NotificationRecord>
+     */
+    public function dispatchEnrollmentAlert(
+        Student $student,
+        ?CourseOffering $courseOffering = null,
+        ?string $groupLabel = null,
+        ?int $academicTermId = null
+    ): array {
+        $student->loadMissing('user');
+        $courseOffering?->loadMissing('course', 'academicTerm');
+
+        $resolvedTermId = $academicTermId ?? $courseOffering?->academic_term_id;
+        $courseCode = $courseOffering?->course?->code ?? $courseOffering?->offering_code;
+        $courseName = $courseOffering?->course?->name;
+        $termCode = $courseOffering?->academicTerm?->code;
+
+        $targetLabel = $courseCode
+            ? ($courseName ? "{$courseCode} - {$courseName}" : $courseCode)
+            : ($groupLabel ?: 'Academic Cohort');
+
+        $subject = "Enrolment Confirmed: {$student->student_number} ({$targetLabel})";
+        $message = sprintf(
+            'Student %s (%s) has been enrolled in %s%s%s.',
+            $student->name,
+            $student->student_number,
+            $targetLabel,
+            $groupLabel ? " [Group: {$groupLabel}]" : '',
+            $termCode ? " for term {$termCode}" : ''
+        );
+
+        $metadata = array_filter([
+            'student_number' => $student->student_number,
+            'course_code' => $courseCode,
+            'group_label' => $groupLabel,
+            'term_code' => $termCode,
+        ], static fn ($value) => $value !== null && $value !== '');
+
+        $dispatched = [];
+
+        if ($student->user !== null) {
+            $dispatched[] = $this->dispatchToUser(
+                recipient: $student->user,
+                eventType: NotificationRecord::EVENT_ENROLLMENT,
+                subject: $subject,
+                message: $message,
+                channel: NotificationRecord::CHANNEL_BOTH,
+                studentId: $student->id,
+                courseOfferingId: $courseOffering?->id,
+                academicTermId: $resolvedTermId,
+                metadata: $metadata,
+            );
+        }
+
+        $linkedParents = $this->userAccessGateway->getLinkedParentsForStudent($student);
+        foreach ($linkedParents as $parentUser) {
+            $dispatched[] = $this->dispatchToUser(
+                recipient: $parentUser,
+                eventType: NotificationRecord::EVENT_ENROLLMENT,
+                subject: $subject,
+                message: $message,
+                channel: NotificationRecord::CHANNEL_BOTH,
+                studentId: $student->id,
+                courseOfferingId: $courseOffering?->id,
+                academicTermId: $resolvedTermId,
+                metadata: array_merge($metadata, ['audience' => 'parent']),
+            );
+        }
+
+        return $dispatched;
+    }
+
     public function retryNotification(NotificationRecord $record): NotificationRecord
     {
         if ($record->channel === NotificationRecord::CHANNEL_IN_APP) {

@@ -1,5 +1,13 @@
 <?php
 
+/**
+ * Author: Chaw Chun Jia (2509815)
+ * Module: Module 4 & Module 5 - Integration Safety Feature Tests
+ * Description: Verifies unavailable/empty/demo/live attendance distinction, tutor class-level
+ *              scoping, accurate late-arrival vs low-attendance alert copy, mail failure
+ *              recovery, and cooldown logging safety boundaries.
+ */
+
 namespace Tests\Feature;
 
 use App\Models\CourseOffering;
