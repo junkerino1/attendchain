@@ -26,6 +26,16 @@ class ClassReplacementRequestResource extends JsonResource
     {
         $stateContext = RequestStateContext::fromStatus($this->status);
 
+        $tutorModel = $this->relationLoaded('tutor')
+            ? $this->tutor
+            : ($this->relationLoaded('teacher') ? $this->teacher : null);
+
+        $tutorPayload = $tutorModel !== null ? [
+            'id' => $tutorModel->id,
+            'staff_number' => $tutorModel->staff_number,
+            'name' => $tutorModel->name,
+        ] : null;
+
         return [
             'id' => $this->id,
             'reference_code' => $this->reference_code,
@@ -43,14 +53,14 @@ class ClassReplacementRequestResource extends JsonResource
                 'session_date' => $this->replacementSession->session_date?->toDateString(),
                 'starts_at' => $this->replacementSession->starts_at?->toIso8601String(),
                 'ends_at' => $this->replacementSession->ends_at?->toIso8601String(),
+                'venue_id' => $this->replacementSession->venue_id,
+                'replacement_for_session_id' => $this->replacementSession->replacement_for_session_id,
                 'status' => $this->replacementSession->status,
             ] : null),
-            'teacher_id' => $this->teacher_id,
-            'teacher' => $this->whenLoaded('teacher', fn () => [
-                'id' => $this->teacher?->id,
-                'staff_number' => $this->teacher?->staff_number,
-                'name' => $this->teacher?->name,
-            ]),
+            'tutor_id' => $this->tutor_id,
+            'teacher_id' => $this->tutor_id,
+            'tutor' => $this->when($this->relationLoaded('tutor') || $this->relationLoaded('teacher'), fn () => $tutorPayload),
+            'teacher' => $this->when($this->relationLoaded('tutor') || $this->relationLoaded('teacher'), fn () => $tutorPayload),
             'course_offering_id' => $this->course_offering_id,
             'course' => $this->whenLoaded('courseOffering', fn () => [
                 'course_offering_id' => $this->courseOffering?->id,

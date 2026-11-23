@@ -19,7 +19,7 @@ use App\Http\Resources\ClassReplacementRequestResource;
 use App\Models\ClassReplacementRequest;
 use App\Models\ClassSession;
 use App\Models\Student;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Services\Leave\ClassReplacementManagementService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -46,7 +46,7 @@ class ClassReplacementApiController extends Controller
             ->with([
                 'classSession',
                 'replacementSession',
-                'teacher',
+                'tutor.user',
                 'courseOffering.course',
                 'proposedVenue',
                 'reviewer',
@@ -56,8 +56,8 @@ class ClassReplacementApiController extends Controller
             ->orderByDesc('id');
 
         if ($role === 'tutor') {
-            $ownTeacherId = Teacher::query()->where('user_id', $user->id)->value('id') ?? -1;
-            $query->where('teacher_id', $ownTeacherId);
+            $ownTutorId = Tutor::query()->where('user_id', $user->id)->value('id') ?? -1;
+            $query->where('tutor_id', $ownTutorId);
         } elseif ($role === 'student') {
             $student = Student::query()->where('user_id', $user->id)->first();
             $offeringIds = $student !== null
@@ -82,8 +82,9 @@ class ClassReplacementApiController extends Controller
                 : [];
             $query->whereIn('course_offering_id', $offeringIds === [] ? [-1] : $offeringIds);
         } else {
-            if (! empty($validated['teacher_id'])) {
-                $query->where('teacher_id', (int) $validated['teacher_id']);
+            $filterTutorId = $validated['tutor_id'] ?? $validated['teacher_id'] ?? null;
+            if (! empty($filterTutorId)) {
+                $query->where('tutor_id', (int) $filterTutorId);
             }
         }
 
@@ -135,7 +136,7 @@ class ClassReplacementApiController extends Controller
         $replacementRequest->load([
             'classSession',
             'replacementSession',
-            'teacher',
+            'tutor.user',
             'courseOffering.course',
             'proposedVenue',
             'reviewer',

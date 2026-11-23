@@ -25,8 +25,8 @@ return new class extends Migration
                 ->nullable()
                 ->constrained('class_sessions')
                 ->nullOnDelete();
-            $table->foreignId('teacher_id')
-                ->constrained('teachers')
+            $table->foreignId('tutor_id')
+                ->constrained('tutors')
                 ->cascadeOnDelete();
             $table->foreignId('course_offering_id')
                 ->nullable()
@@ -58,7 +58,7 @@ return new class extends Migration
             $table->json('metadata')->nullable();
             $table->timestamps();
 
-            $table->index(['teacher_id', 'status'], 'class_rep_teacher_status_idx');
+            $table->index(['tutor_id', 'status'], 'class_rep_tutor_status_idx');
             $table->index(['class_session_id', 'status'], 'class_rep_session_status_idx');
             $table->index(['course_offering_id', 'status'], 'class_rep_offering_status_idx');
             $table->index(['proposed_date', 'proposed_venue_id'], 'class_rep_date_venue_idx');

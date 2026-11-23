@@ -26,7 +26,8 @@ class ClassReplacementIndexRequest extends FormRequest
     {
         return [
             'status' => ['nullable', 'string', Rule::in(ClassReplacementRequest::allowedStatuses())],
-            'teacher_id' => ['nullable', 'integer', 'exists:teachers,id'],
+            'tutor_id' => ['nullable', 'integer', 'exists:tutors,id'],
+            'teacher_id' => ['nullable', 'integer', 'exists:tutors,id'],
             'course_offering_id' => ['nullable', 'integer', 'exists:course_offerings,id'],
             'proposed_venue_id' => ['nullable', 'integer', 'exists:venues,id'],
             'date_from' => ['nullable', 'date'],

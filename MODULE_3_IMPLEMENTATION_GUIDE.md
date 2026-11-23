@@ -37,7 +37,7 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
    - `status` enum (`pending`, `approved`, `rejected`, `cancelled`, default `pending`), `reviewed_by_user_id` (nullable FK -> `users.id`, `nullOnDelete`), `review_remarks` (`text` nullable), `reviewed_at` (`timestamp` nullable), `cancelled_at` (`timestamp` nullable), `attendance_synced_at` (`timestamp` nullable), `metadata` (`json` nullable), `timestamps`.
 
 3. **`class_replacement_requests`** (`database/migrations/2026_11_14_000203_create_class_replacement_requests_table.php`)
-   - `id` (PK), `reference_code` (`string(40)` unique, e.g. `CR-202611-0001`), `class_session_id` (FK -> `class_sessions.id`, `cascadeOnDelete`), `replacement_session_id` (nullable FK -> `class_sessions.id`, `nullOnDelete`), `teacher_id` (FK -> `teachers.id`, `cascadeOnDelete`), `course_offering_id` (nullable FK -> `course_offerings.id`, `nullOnDelete`), `proposed_venue_id` (nullable FK -> `venues.id`, `nullOnDelete`).
+   - `id` (PK), `reference_code` (`string(40)` unique, e.g. `CR-202611-0001`), `class_session_id` (FK -> `class_sessions.id`, `cascadeOnDelete`), `replacement_session_id` (nullable FK -> `class_sessions.id`, `nullOnDelete`), `tutor_id` (FK -> `tutors.id`, `cascadeOnDelete`), `course_offering_id` (nullable FK -> `course_offerings.id`, `nullOnDelete`), `proposed_venue_id` (nullable FK -> `venues.id`, `nullOnDelete`).
    - `proposed_date` (`date`), `proposed_start_time` (`time`), `proposed_end_time` (`time`), `reason` (`text`), `status` enum (`pending`, `approved`, `rejected`, `cancelled`, default `pending`), `has_venue_conflict` (`boolean`, default `false`), `has_tutor_conflict` (`boolean`, default `false`), `reviewed_by_user_id` (nullable FK -> `users.id`, `nullOnDelete`), `review_remarks` (`text` nullable), `reviewed_at` (`timestamp` nullable), `cancelled_at` (`timestamp` nullable), `metadata` (`json` nullable), `timestamps`.
 
 ### 2.2 Eloquent ORM Models & Relationships
@@ -48,27 +48,54 @@ Module 3 (**Leave Application & Quota Management**) provides the complete RESTfu
   - Relationships: `student()`, `academicTerm()`, `courseOffering()`, `classSession()`, `reviewer()`, `notifications()`.
   - Scopes & Helpers: `scopeForStudent`, `scopeWithStatus`, `scopeOfLeaveType`, `humanReadableType()`.
 - **`App\Models\ClassReplacementRequest`** (`app/Models/ClassReplacementRequest.php`)
-  - Relationships: `classSession()`, `replacementSession()`, `teacher()`, `courseOffering()`, `proposedVenue()`, `reviewer()`, `notifications()`.
-  - Scopes: `scopeForTeacher`, `scopeWithStatus`.
+  - Relationships: `classSession()`, `replacementSession()`, `tutor()` (alias `teacher()`), `courseOffering()`, `proposedVenue()`, `reviewer()`, `notifications()`.
+  - Scopes: `scopeForTutor` (alias `scopeForTeacher`), `scopeWithStatus`.
 
-### 2.3 Design Patterns (BMIT3173 Rubric — 25%)
-1. **State Pattern (`App\Patterns\State\*`) — Approval Lifecycle State Machine**
-   - **Contract:** `App\Patterns\State\Contracts\RequestLifecycleStateInterface` (`statusName()`, `canApprove()`, `canReject()`, `canCancel()`, `approve()`, `reject()`, `cancel()`).
-   - **DTO & Context:** `App\Patterns\State\DTO\StateTransitionResult` and `App\Patterns\State\RequestStateContext`.
-   - **Concrete States:**
-     - `PendingRequestState` (`'pending'`): permits transitions to `ApprovedRequestState`, `RejectedRequestState`, or `CancelledRequestState`.
-     - `ApprovedRequestState` (`'approved'`), `RejectedRequestState` (`'rejected'`), `CancelledRequestState` (`'cancelled'`): terminal states that throw `DomainException` on illegal transitions (translated to `409 Conflict` by API controllers), preventing double-approval, quota corruption, or retroactive tampering.
+### 2.3 Design Pattern (BMIT3173 Rubric — 25% Requirement: State Pattern)
 
-2. **Chain of Responsibility Pattern (`App\Patterns\Chain\*`) — Validation & Conflict Detection Pipelines**
-   - **Contracts & Base:** `ValidationHandlerInterface`, `AbstractValidationHandler`.
-   - **Leave Application Pipeline (`LeaveApplicationValidationPipeline`):**
-     1. `DateRangeAndEnrollmentHandler`: validates `start_date <= end_date` (1..30 days), verifies `ClassSession` is not cancelled, and verifies student enrollment in the target `CourseOffering`.
-     2. `DuplicateLeaveOverlapHandler`: blocks overlapping `pending` or `approved` leave applications for the same student and date window.
-     3. `QuotaBalanceCheckHandler`: checks category-specific limits (`medical_limit`, `emergency_limit`) and general `remainingDays()` on the student's `LeaveQuota`.
-   - **Class Replacement Pipeline (`ReplacementRequestValidationPipeline`):**
-     1. `SessionOwnershipAndOperatingHoursHandler`: verifies tutor ownership of the `ClassSession`, blocks duplicate active replacement requests, and enforces TAR UMT Monday–Saturday (`08:00–20:00`) operating hours.
-     2. `VenueAvailabilityConflictHandler`: checks `VenueUnavailability`, scheduled `ClassSession` records, and competing `ClassReplacementRequest` rows in the proposed venue.
-     3. `TutorScheduleConflictHandler`: checks tutor timetable clashes and competing replacement requests on the proposed date/time.
+In compliance with TAR UMT BMIT3173 grading guidelines (each member implements a unique GoF Design Pattern):
+- **Chen Zhi Yi (2509817, Module 3):** Exclusively implements and owns the **State Pattern** (`App\Patterns\State\*`) for request lifecycle and approval governance.
+- **Teammate Ooi Jun Kang (2509855, Module 1):** Implements and owns the **Chain of Responsibility Pattern** (`App\Patterns\Chain\Pipelines\GenerateTimetablePipeline`, `ReplacementTimetablePipeline`) for timetable generation constraint chains.
+
+#### State Pattern (`App\Patterns\State\*`) — Approval Lifecycle State Machine
+Both `LeaveRequest` and `ClassReplacementRequest` operate under a strict, audited state machine governed by the Behavioral **State Pattern**:
+
+1. **State Interface:**
+   - `App\Patterns\State\Contracts\RequestLifecycleStateInterface`: Defines lifecycle operations: `status()`, `canApprove()`, `canReject()`, `canCancel()`, `approve()`, `reject()`, and `cancel()`.
+2. **State Context:**
+   - `App\Patterns\State\RequestStateContext`: Maintains a reference to the current concrete state and delegates all status transition attempts to that state. Instantiated via `RequestStateContext::fromStatus($model->status)`.
+3. **Concrete State Classes:**
+   - **`PendingRequestState` (`'pending'`):**
+     - Initial state upon submission.
+     - `canApprove() = true`, `canReject() = true`, `canCancel() = true`.
+     - Transitions to `ApprovedRequestState`, `RejectedRequestState`, or `CancelledRequestState`.
+   - **`ApprovedRequestState` (`'approved'`):**
+     - Terminal approved state.
+     - On entry: triggers quota usage ledger commitment (`used_days` committed, `pending_days` cleared), triggers attendance excusal sync with Module 2 (`POST /api/attendance/excuse-from-leave`), and (for replacement requests) provisions the linked replacement `ClassSession`.
+     - `canApprove() = false`, `canReject() = false`, `canCancel() = false`.
+     - Any transition attempt throws `DomainException` (`409 Conflict`), strictly preventing double-approval or retroactive tampering.
+   - **`RejectedRequestState` (`'rejected'`):**
+     - Terminal rejected state.
+     - On entry: releases reserved pending days (`pending_days` cleared on `LeaveQuota`) and captures rejection reason.
+     - All further transitions throw `DomainException`.
+   - **`CancelledRequestState` (`'cancelled'`):**
+     - Terminal cancelled state.
+     - Permitted only while in `pending` status. Releases pending quota reservations.
+     - All further transitions throw `DomainException`.
+4. **State Transition Result DTO:**
+   - `App\Patterns\State\DTO\StateTransitionResult`: Captures transition metadata (`previousStatus`, `newStatus`, `reviewedByUserId`, `remarks`, `transitionedAt`) and serializes to JSON inside `metadata['state_transition']` for auditability.
+
+#### Domain Validation Service Methods (Clean Architecture)
+To eliminate pattern collision with Module 1's Chain of Responsibility, multi-step business validations are cleanly encapsulated within domain service validation methods:
+- **`LeaveManagementService::validateLeaveApplication(Student $student, array $payload)`:**
+  1. *Date Window & Range:* Validates start/end date ordering, bounds (1 to 30 days inclusive), and non-cancelled session matching.
+  2. *Academic Enrollment:* Verifies student assignment to teaching class groups and course offerings.
+  3. *Duplicate / Overlap Defense:* Blocks duplicate pending or approved leaves for the same student on overlapping dates.
+  4. *Quota Balance & Category Caps:* Evaluates medical limit (`medical_limit`), emergency limit (`emergency_limit`), and remaining general term quota (`annual_limit + carry_forward_days`).
+- **`ClassReplacementManagementService::validateReplacementRequest(...)`:**
+  1. *Ownership & Operating Hours:* Verifies tutor ownership of the original `ClassSession`, blocks duplicate active requests, enforces TAR UMT Monday–Saturday operating window (`08:00–20:00`), and blocks Sunday scheduling.
+  2. *Venue Compatibility & Conflict Detection:* Checks venue type compatibility, student group capacity, `VenueUnavailability` windows, scheduled `ClassSession` overlaps, and competing replacement requests.
+  3. *Tutor Clash Detection:* Inspects tutor's timetable slots and competing replacement sessions to prevent double-booking.
 
 ### 2.4 Secure Coding Controls (BMIT3173 Rubric — 20%)
 1. **Authentication & Role-Based Access Control (RBAC):**
