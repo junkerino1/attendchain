@@ -138,7 +138,7 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
             'below_threshold_count' => $criticalLowCount,
             'late_warning_count' => $lateWarningCount,
             'compliant_count' => $compliantCount,
-            'compliance_rate' => $totalEvaluated > 0 ? round(($compliantCount / $totalEvaluated) * 100, 2) : 100.0,
+            'compliance_rate' => $totalEvaluated > 0 ? round(($compliantCount / $totalEvaluated) * 100, 2) : null,
         ];
 
         $chartData = [

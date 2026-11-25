@@ -86,8 +86,8 @@ class TurnUpRateStrategy implements AnalyticsReportStrategy
         $attendedAll = $totalPresentAll + $totalLateAll + $totalExcusedAll;
 
         $summary = [
-            'overall_turn_up_rate' => $totalSessionsAll > 0 ? round(($attendedAll / $totalSessionsAll) * 100, 2) : 0.0,
-            'overall_punctuality_rate' => $totalSessionsAll > 0 ? round(($totalPresentAll / $totalSessionsAll) * 100, 2) : 0.0,
+            'overall_turn_up_rate' => $totalSessionsAll > 0 ? round(($attendedAll / $totalSessionsAll) * 100, 2) : null,
+            'overall_punctuality_rate' => $totalSessionsAll > 0 ? round(($totalPresentAll / $totalSessionsAll) * 100, 2) : null,
             'total_classes' => $grouped->count(),
             'total_enrollments' => $records->pluck('student_id')->unique()->count(),
             'total_present' => $totalPresentAll,

@@ -48,7 +48,8 @@ class AuthenticateAttendChainApi
             return $next($request);
         }
 
-        if (Auth::check()) {
+        if (Auth::check() && Auth::user()->getRawOriginal('status') === 'active'
+            && \App\Enums\UserRole::tryFrom((string) Auth::user()->getRawOriginal('role'))) {
             return $next($request);
         }
 

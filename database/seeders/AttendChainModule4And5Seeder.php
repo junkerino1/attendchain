@@ -23,7 +23,7 @@ use App\Models\NotificationRecord;
 use App\Models\Programme;
 use App\Models\Student;
 use App\Models\StudentGroup;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Models\TeachingClass;
 use App\Models\Timetable;
 use App\Models\TimetableSlot;
@@ -73,6 +73,10 @@ class AttendChainModule4And5Seeder extends Seeder
             ['name' => 'Tan Zhi Hao', 'password' => $password]
         );
 
+        foreach ([[$adminUser, 'admin'], [$parentLim, 'parent'], [$parentTan, 'parent'], [$tutorUser, 'tutor'], [$studentUser1, 'student'], [$studentUser2, 'student'], [$studentUser3, 'student']] as [$user, $role]) {
+            $user->forceFill(['role' => $role, 'status' => 'active'])->save();
+        }
+
         $focs = Faculty::query()->firstOrCreate(
             ['code' => 'FOCS'],
             ['name' => 'Faculty of Computing and Information Technology']
@@ -108,19 +112,19 @@ class AttendChainModule4And5Seeder extends Seeder
         $students = [
             Student::query()->updateOrCreate(
                 ['student_number' => '25WMR09801'],
-                ['user_id' => $studentUser1->id, 'cohort_id' => $cohort->id, 'name' => 'Lim Jia Wei']
+                ['user_id' => $studentUser1->id, 'cohort_id' => $cohort->id]
             ),
             Student::query()->updateOrCreate(
                 ['student_number' => '25WMR09802'],
-                ['user_id' => $studentUser2->id, 'cohort_id' => $cohort->id, 'name' => 'Lim Jia Hui']
+                ['user_id' => $studentUser2->id, 'cohort_id' => $cohort->id]
             ),
             Student::query()->updateOrCreate(
                 ['student_number' => '25WMR09803'],
-                ['user_id' => $studentUser3->id, 'cohort_id' => $cohort->id, 'name' => 'Tan Zhi Hao']
+                ['user_id' => $studentUser3->id, 'cohort_id' => $cohort->id]
             ),
             Student::query()->updateOrCreate(
                 ['student_number' => '25WMR09804'],
-                ['user_id' => null, 'cohort_id' => $cohort->id, 'name' => 'Wong Kar Yan']
+                ['user_id' => null, 'cohort_id' => $cohort->id]
             ),
         ];
 
@@ -131,9 +135,12 @@ class AttendChainModule4And5Seeder extends Seeder
             );
         }
 
-        $teacher = Teacher::query()->updateOrCreate(
+        $parentLim->children()->syncWithoutDetaching([$students[0]->id, $students[1]->id]);
+        $parentTan->children()->syncWithoutDetaching([$students[2]->id]);
+
+        $teacher = Tutor::query()->updateOrCreate(
             ['staff_number' => 'STF-1042'],
-            ['user_id' => $tutorUser->id, 'faculty_id' => $focs->id, 'name' => 'Mr. Ong Wei Ming']
+            ['user_id' => $tutorUser->id, 'faculty_id' => $focs->id]
         );
 
         $venueLab = Venue::query()->firstOrCreate(
@@ -169,7 +176,7 @@ class AttendChainModule4And5Seeder extends Seeder
         $classIpPrac = TeachingClass::query()->firstOrCreate(
             ['course_offering_id' => $offeringIp->id, 'class_code' => 'P1'],
             [
-                'teacher_id' => $teacher->id,
+                'tutor_id' => $teacher->id,
                 'class_type' => 'practical',
                 'duration_minutes' => 120,
                 'sessions_per_week' => 1,
@@ -180,7 +187,7 @@ class AttendChainModule4And5Seeder extends Seeder
         $classDbLec = TeachingClass::query()->firstOrCreate(
             ['course_offering_id' => $offeringDb->id, 'class_code' => 'L1'],
             [
-                'teacher_id' => $teacher->id,
+                'tutor_id' => $teacher->id,
                 'class_type' => 'lecture',
                 'duration_minutes' => 120,
                 'sessions_per_week' => 1,
@@ -257,61 +264,5 @@ class AttendChainModule4And5Seeder extends Seeder
             ]
         );
 
-        // Module 5 sample notifications for immediate UI verification
-        NotificationRecord::query()->firstOrCreate(
-            [
-                'recipient_user_id' => $parentLim->id,
-                'student_id' => $students[0]->id,
-                'event_type' => NotificationRecord::EVENT_ENROLLMENT,
-            ],
-            [
-                'course_offering_id' => $offeringIp->id,
-                'channel' => NotificationRecord::CHANNEL_BOTH,
-                'recipient_email' => $parentLim->email,
-                'subject' => 'Enrolment Confirmed: Lim Jia Wei (BMIT3173)',
-                'message' => 'Lim Jia Wei (25WMR09801) has been enrolled into BMIT3173 Integrative Programming for term 2026-10.',
-                'metadata' => ['course_code' => 'BMIT3173', 'term' => '2026-10'],
-                'status' => NotificationRecord::STATUS_SENT,
-                'ses_message_id' => 'seed-ses-enroll-001',
-                'sent_at' => now()->subDays(10),
-            ]
-        );
-
-        NotificationRecord::query()->firstOrCreate(
-            [
-                'recipient_user_id' => $parentLim->id,
-                'student_id' => $students[1]->id,
-                'event_type' => NotificationRecord::EVENT_LOW_ATTENDANCE,
-            ],
-            [
-                'course_offering_id' => $offeringIp->id,
-                'channel' => NotificationRecord::CHANNEL_BOTH,
-                'recipient_email' => $parentLim->email,
-                'subject' => 'Low Attendance Warning: 25WMR09802 (BMIT3173)',
-                'message' => 'Lim Jia Hui (25WMR09802) attendance has dropped below the 80.00% TAR UMT minimum requirement.',
-                'metadata' => ['attendance_percentage' => 62.5, 'threshold_percentage' => 80.0],
-                'status' => NotificationRecord::STATUS_SENT,
-                'ses_message_id' => 'seed-ses-lowatt-002',
-                'sent_at' => now()->subDays(2),
-            ]
-        );
-
-        NotificationRecord::query()->firstOrCreate(
-            [
-                'recipient_user_id' => $adminUser->id,
-                'student_id' => null,
-                'event_type' => NotificationRecord::EVENT_LOGIN_ALERT,
-            ],
-            [
-                'channel' => NotificationRecord::CHANNEL_BOTH,
-                'recipient_email' => $adminUser->email,
-                'subject' => 'New AttendChain Login Detected',
-                'message' => 'Your AttendChain account signed in from 127.0.0.1.',
-                'metadata' => ['ip_address' => '127.0.0.1'],
-                'status' => NotificationRecord::STATUS_SENT,
-                'ses_message_id' => 'seed-ses-login-003',
-                'sent_at' => now()->subDay(),
-            ]
-        );
     }
 }

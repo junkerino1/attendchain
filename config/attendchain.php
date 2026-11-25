@@ -35,7 +35,8 @@ return [
         | - 'stub': Uses local Eloquent (Module 1) + deterministic fallback fixtures (Modules 2, 3, 7).
         */
         'mode' => env('ATTENDCHAIN_INTEGRATION_MODE', 'auto'),
-        'internal_api_token' => env('ATTENDCHAIN_INTERNAL_API_TOKEN', 'attendchain-internal-dev-token'),
+        'demo_fixtures' => (bool) env('ATTENDCHAIN_DEMO_FIXTURES', false),
+        'internal_api_token' => env('ATTENDCHAIN_INTERNAL_API_TOKEN', ''),
         'http_timeout_seconds' => (int) env('ATTENDCHAIN_API_TIMEOUT', 5),
         'http_retry_times' => (int) env('ATTENDCHAIN_API_RETRIES', 2),
 

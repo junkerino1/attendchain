@@ -23,6 +23,7 @@ class AnalyticsStrategyAndSanitizerTest extends TestCase
 
     public function test_analytics_context_switches_and_executes_all_strategies(): void
     {
+        config(['attendchain.integration.demo_fixtures' => true]);
         $this->seed(AttendChainModule4And5Seeder::class);
 
         /** @var AnalyticsContext $context */

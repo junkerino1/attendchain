@@ -64,7 +64,7 @@ class ParentPortalService
             + (int) $courses->sum('excused_count');
         $overallPercentage = $totalSessions > 0
             ? round(($attendedSessions / $totalSessions) * 100, 2)
-            : 100.00;
+            : null;
 
         $recentAlerts = NotificationRecord::query()
             ->forRecipient($parentUser->id)
@@ -76,8 +76,9 @@ class ParentPortalService
         return [
             'student' => $schedule['student'],
             'policy' => $policy,
+            'attendance_status' => $attendance['source'] === 'stub_fixture' ? 'demo' : ($attendance['source'] === 'unavailable' ? 'unavailable' : ($courses->isEmpty() ? 'empty' : 'available')),
             'overall_attendance_percentage' => $overallPercentage,
-            'is_below_threshold' => $overallPercentage < (float) $policy['min_attendance_percentage'],
+            'is_below_threshold' => $overallPercentage === null ? null : $overallPercentage < (float) $policy['min_attendance_percentage'],
             'course_attendance' => $courses->all(),
             'recent_sessions' => $attendance['recent_sessions'],
             'weekly_timetable' => $schedule['weekly_timetable'],

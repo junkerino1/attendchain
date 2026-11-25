@@ -31,38 +31,42 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.api_jwt_secret' => str_repeat('b', 64), 'attendchain.integration.mode' => 'auto', 'attendchain.integration.modules.attendance.enabled' => false, 'attendchain.integration.modules.leave.enabled' => false, 'attendchain.integration.modules.course_timetable.enabled' => false, 'attendchain.integration.demo_fixtures' => true, 'attendchain.integration.internal_api_token' => 'test-internal-token', 'attendchain.mail.mailer' => 'array']);
         $this->seed(AttendChainModule4And5Seeder::class);
+        foreach (['admin' => 'admin@tarc.edu.my', 'parent-lim' => 'parent.lim@tarc.edu.my', 'parent-tan' => 'parent.tan@tarc.edu.my', 'student-wei' => 'student.wei@tarc.edu.my', 'tutor-ong' => 'tutor.ong@tarc.edu.my'] as $key => $email) {
+            \App\Models\User::where('email', $email)->firstOrFail()->forceFill(['api_token_hash' => hash('sha256', hash('sha256', 'test-'.$key))])->save();
+        }
     }
 
     public function test_parent_portal_enforces_role_and_bola_idor_boundaries(): void
     {
         // Admin and Student cannot access Parent Portal routes
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/parent/students')
             ->assertStatus(403);
 
-        $this->withToken('demo-student-wei-token')
+        $this->withToken(hash('sha256', 'test-student-wei'))
             ->getJson('/api/parent/students')
             ->assertStatus(403);
 
         // Parent Lim sees ONLY her two linked students (25WMR09801, 25WMR09802)
-        $studentsResponse = $this->withToken('demo-parent-lim-token')
+        $studentsResponse = $this->withToken(hash('sha256', 'test-parent-lim'))
             ->getJson('/api/parent/students')
             ->assertStatus(200);
 
-        $returnedNumbers = collect($studentsResponse->json('data'))->pluck('student_number')->all();
+        $returnedNumbers = collect($studentsResponse->json('data.data'))->pluck('student_number')->all();
         $this->assertEqualsCanonicalizing(['25WMR09801', '25WMR09802'], $returnedNumbers);
 
         $linkedStudent = Student::query()->where('student_number', '25WMR09801')->firstOrFail();
         $unlinkedStudent = Student::query()->where('student_number', '25WMR09803')->firstOrFail();
 
         // Linked student overview succeeds
-        $this->withToken('demo-parent-lim-token')
+        $this->withToken(hash('sha256', 'test-parent-lim'))
             ->getJson("/api/parent/students/{$linkedStudent->id}/overview")
             ->assertStatus(200)
             ->assertJsonStructure([
                 'status',
-                'data' => [
+                'data' => ['data' => [
                     'student',
                     'policy',
                     'overall_attendance_percentage',
@@ -73,11 +77,11 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
                     'leave_overview',
                     'recent_alerts',
                     'data_sources',
-                ],
+                ]],
             ]);
 
         // Unlinked student overview MUST be denied with 403 Forbidden (BOLA/IDOR check)
-        $this->withToken('demo-parent-lim-token')
+        $this->withToken(hash('sha256', 'test-parent-lim'))
             ->getJson("/api/parent/students/{$unlinkedStudent->id}/overview")
             ->assertStatus(403);
     }
@@ -110,23 +114,23 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         ]);
 
         // Non-admin passing scope=all is still restricted to own notifications
-        $limIndex = $this->withToken('demo-parent-lim-token')
+        $limIndex = $this->withToken(hash('sha256', 'test-parent-lim'))
             ->getJson('/api/notifications?scope=all')
             ->assertStatus(200);
 
-        $recipientIds = collect($limIndex->json('data'))->pluck('recipient_user_id')->unique()->all();
+        $recipientIds = collect($limIndex->json('data.data'))->pluck('recipient_user_id')->unique()->all();
         $this->assertSame([$parentLim->id], $recipientIds);
 
         // Parent Tan cannot mark Parent Lim's notification as read (BOLA 403)
-        $this->withToken('demo-parent-tan-token')
+        $this->withToken(hash('sha256', 'test-parent-tan'))
             ->patchJson("/api/notifications/{$limUnread->id}/read")
             ->assertStatus(403);
 
         // Parent Lim can mark her own notification read
-        $this->withToken('demo-parent-lim-token')
+        $this->withToken(hash('sha256', 'test-parent-lim'))
             ->patchJson("/api/notifications/{$limUnread->id}/read")
             ->assertStatus(200)
-            ->assertJsonPath('data.is_read', true);
+            ->assertJsonPath('data.data.is_read', true);
 
         // Mark all read updates only Parent Lim's remaining unread items, leaving Admin unread intact
         NotificationRecord::query()->create([
@@ -143,19 +147,19 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $expectedUnread = NotificationRecord::query()->forRecipient($parentLim->id)->unread()->count();
         $this->assertGreaterThanOrEqual(1, $expectedUnread);
 
-        $this->withToken('demo-parent-lim-token')
+        $this->withToken(hash('sha256', 'test-parent-lim'))
             ->postJson('/api/notifications/read-all')
             ->assertStatus(200)
-            ->assertJsonPath('data.updated_count', $expectedUnread);
+            ->assertJsonPath('data.data.updated_count', $expectedUnread);
 
         $this->assertSame(0, NotificationRecord::query()->forRecipient($parentLim->id)->unread()->count());
         $this->assertNull($adminUnread->fresh()->read_at);
 
         // Faculty Admin with scope=all sees notifications across recipients
-        $adminIndex = $this->withToken('demo-admin-token')
+        $adminIndex = $this->withToken(hash('sha256', 'test-admin'))
             ->getJson('/api/notifications?scope=all')
             ->assertStatus(200);
-        $this->assertGreaterThan(1, count(collect($adminIndex->json('data'))->pluck('recipient_user_id')->unique()));
+        $this->assertGreaterThan(1, count(collect($adminIndex->json('data.data'))->pluck('recipient_user_id')->unique()));
     }
 
     public function test_inter_module_dispatch_sanitization_observer_ses_and_retry(): void
@@ -166,7 +170,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         $studentTan = Student::query()->where('student_number', '25WMR09803')->firstOrFail();
 
         // Parents and students are blocked from calling dispatch endpoint
-        $this->withToken('demo-parent-tan-token')
+        $this->withToken(hash('sha256', 'test-parent-tan'))
             ->postJson('/api/notifications/dispatch', [
                 'recipient_user_id' => $parentTan->id,
                 'event_type' => NotificationRecord::EVENT_LEAVE_DECISION,
@@ -191,11 +195,11 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
             ]);
 
         $dispatchResponse->assertStatus(201)
-            ->assertJsonPath('data.status', NotificationRecord::STATUS_SENT)
-            ->assertJsonPath('data.leave_request_id', 42);
+            ->assertJsonPath('data.data.status', NotificationRecord::STATUS_SENT)
+            ->assertJsonPath('data.data.leave_request_id', 42);
 
-        $subject = (string) $dispatchResponse->json('data.subject');
-        $message = (string) $dispatchResponse->json('data.message');
+        $subject = (string) $dispatchResponse->json('data.data.subject');
+        $message = (string) $dispatchResponse->json('data.data.message');
         $this->assertStringNotContainsString("\r", $subject);
         $this->assertStringNotContainsString("\n", $subject);
         $this->assertStringNotContainsString('<script>', $message);
@@ -215,15 +219,15 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
             'error_message' => 'Simulated transient SES timeout',
         ]);
 
-        $this->withToken('demo-parent-tan-token')
+        $this->withToken(hash('sha256', 'test-parent-tan'))
             ->postJson("/api/notifications/{$failedRecord->id}/retry")
             ->assertStatus(403);
 
-        $this->withToken('demo-admin-token')
+        $this->withToken(hash('sha256', 'test-admin'))
             ->postJson("/api/notifications/{$failedRecord->id}/retry")
             ->assertStatus(200)
-            ->assertJsonPath('data.status', NotificationRecord::STATUS_SENT)
-            ->assertJsonPath('data.error_message', null);
+            ->assertJsonPath('data.data.status', NotificationRecord::STATUS_SENT)
+            ->assertJsonPath('data.data.error_message', null);
     }
 
     public function test_http_proxy_consumes_teammate_module_apis_when_http_mode_enabled(): void
@@ -276,7 +280,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         /** @var UserAccessGatewayInterface $userGateway */
         $userGateway = $this->app->make(UserAccessGatewayInterface::class);
         $this->assertSame('faculty_admin', $userGateway->resolveRole($user));
-        $this->assertSame('module7_api', $userGateway->sourceName());
+        $this->assertSame('users_table', $userGateway->sourceName());
 
         Http::assertSent(function ($request): bool {
             return $request->hasHeader('Authorization', 'Bearer '.config('attendchain.integration.internal_api_token'));
@@ -293,5 +297,35 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
 
         $response->assertStatus(204);
         $this->assertSame('http://localhost:3000', $response->headers->get('Access-Control-Allow-Origin'));
+    }
+
+    public function test_login_and_enrollment_alerts_dispatch_to_student_and_linked_parents(): void
+    {
+        Mail::fake();
+
+        $studentWei = Student::query()->with('user')->where('student_number', '25WMR09801')->firstOrFail();
+        $parentLim = User::query()->where('email', 'parent.lim@tarc.edu.my')->firstOrFail();
+        $offering = \App\Models\CourseOffering::query()->firstOrFail();
+
+        /** @var \App\Services\Notifications\NotificationDispatchService $service */
+        $service = app(\App\Services\Notifications\NotificationDispatchService::class);
+
+        $loginRecord = $service->dispatchLoginAlert($parentLim, '203.0.113.10', 'Chrome/131.0');
+        $this->assertSame(NotificationRecord::EVENT_LOGIN_ALERT, $loginRecord->event_type);
+        $this->assertSame($parentLim->id, $loginRecord->recipient_user_id);
+        $this->assertSame(NotificationRecord::STATUS_SENT, $loginRecord->status);
+        $this->assertStringContainsString('203.0.113.10', $loginRecord->message);
+
+        $enrollmentRecords = $service->dispatchEnrollmentAlert($studentWei, $offering, 'RSD2S1G1');
+        $this->assertCount(2, $enrollmentRecords);
+        $recipientIds = collect($enrollmentRecords)->pluck('recipient_user_id')->all();
+        $this->assertEqualsCanonicalizing([$studentWei->user_id, $parentLim->id], $recipientIds);
+        foreach ($enrollmentRecords as $record) {
+            $this->assertSame(NotificationRecord::EVENT_ENROLLMENT, $record->event_type);
+            $this->assertSame(NotificationRecord::STATUS_SENT, $record->status);
+            $this->assertStringContainsString('RSD2S1G1', $record->message);
+        }
+
+        Mail::assertSent(AttendChainAlertMail::class, 3);
     }
 }

@@ -31,7 +31,7 @@ use App\Http\Middleware\AuthenticateApiUser;
 use App\Http\Middleware\RequireApiAdmin;
 
 // Module 3: Leave Application & Quota Management (Chen Zhi Yi - 2509817)
-Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,tutor,internal_service'])
+Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service'])
     ->get('/leaves/analytics-trends', [LeaveRequestApiController::class, 'analyticsTrends']);
 
 Route::middleware(['attendchain.api:allow_internal_service'])
