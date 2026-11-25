@@ -4,7 +4,7 @@
  * Author: Chen Zhi Yi (2509817)
  * Module: Module 3 - Leave Application & Quota Management
  * Description: Application service orchestrating tutor class-replacement requests,
- *              Chain of Responsibility conflict validation, State Pattern approval transitions,
+ *              operating hours & timetable conflict validation, State Pattern approval transitions,
  *              replacement ClassSession provisioning, and Module 5 notification dispatch.
  */
 
@@ -14,11 +14,10 @@ use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\ClassReplacementRequest;
 use App\Models\ClassSession;
 use App\Models\NotificationRecord;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Models\User;
 use App\Models\Venue;
-use App\Patterns\Chain\Contexts\ReplacementValidationContext;
-use App\Patterns\Chain\Pipelines\ReplacementRequestValidationPipeline;
+use App\Models\VenueUnavailability;
 use App\Patterns\State\RequestStateContext;
 use App\Services\Notifications\NotificationDispatchService;
 use Carbon\Carbon;
@@ -29,7 +28,6 @@ class ClassReplacementManagementService
 {
     public function __construct(
         private readonly LeaveAndReplacementSanitizer $sanitizer,
-        private readonly ReplacementRequestValidationPipeline $validationPipeline,
         private readonly NotificationDispatchService $notificationService,
         private readonly UserAccessGatewayInterface $userAccessGateway,
     ) {
@@ -46,35 +44,33 @@ class ClassReplacementManagementService
             ->with('timetableSlot.class.courseOffering')
             ->findOrFail((int) $payload['class_session_id']);
 
-        $teacher = $this->resolveTargetTeacher(
+        $requestedTutorId = isset($payload['tutor_id'])
+            ? (int) $payload['tutor_id']
+            : (isset($payload['teacher_id']) ? (int) $payload['teacher_id'] : null);
+
+        $tutor = $this->resolveTargetTutor(
             $actor,
             $originalSession,
-            isset($payload['teacher_id']) ? (int) $payload['teacher_id'] : null
+            $requestedTutorId
         );
 
         $proposedVenue = isset($payload['proposed_venue_id'])
             ? Venue::query()->find((int) $payload['proposed_venue_id'])
-            : $originalSession->timetableSlot?->venue;
+            : ($originalSession->venue ?? $originalSession->timetableSlot?->venue);
 
         $startTime = $this->normalizeTimeString((string) $payload['proposed_start_time']);
         $endTime = $this->normalizeTimeString((string) $payload['proposed_end_time']);
         $strictConflict = (bool) ($payload['strict_conflict_check'] ?? false);
 
-        $context = new ReplacementValidationContext(
-            originalSession: $originalSession,
-            teacher: $teacher,
-            proposedDate: (string) $payload['proposed_date'],
-            proposedStartTime: $startTime,
-            proposedEndTime: $endTime,
-            proposedVenue: $proposedVenue,
-            strictConflictRejection: $strictConflict,
+        $validated = $this->validateReplacementRequest(
+            $originalSession,
+            $tutor,
+            (string) $payload['proposed_date'],
+            $startTime,
+            $endTime,
+            $proposedVenue,
+            $strictConflict
         );
-
-        $this->validationPipeline->validate($context);
-
-        if (! $context->isValid()) {
-            throw ValidationException::withMessages($context->errors());
-        }
 
         $cleanReason = $this->sanitizer->sanitizeText((string) $payload['reason'], 2000);
         if (mb_strlen($cleanReason) < 3) {
@@ -86,30 +82,233 @@ class ClassReplacementManagementService
         $replacement = ClassReplacementRequest::query()->create([
             'reference_code' => $this->generateReplacementReferenceCode(),
             'class_session_id' => $originalSession->id,
-            'teacher_id' => $teacher->id,
-            'course_offering_id' => $context->resolvedCourseOfferingId,
+            'tutor_id' => $tutor->id,
+            'course_offering_id' => $validated['resolvedCourseOfferingId'],
             'proposed_venue_id' => $proposedVenue?->id,
-            'proposed_date' => $context->proposedDate,
+            'proposed_date' => (string) $payload['proposed_date'],
             'proposed_start_time' => $startTime,
             'proposed_end_time' => $endTime,
             'reason' => $cleanReason,
             'status' => ClassReplacementRequest::STATUS_PENDING,
-            'has_venue_conflict' => $context->hasVenueConflict,
-            'has_tutor_conflict' => $context->hasTutorConflict,
+            'has_venue_conflict' => $validated['hasVenueConflict'],
+            'has_tutor_conflict' => $validated['hasTutorConflict'],
             'metadata' => [
                 'submitted_by_user_id' => $actor->id,
-                'conflicts' => $context->conflictDetails(),
+                'conflicts' => $validated['conflictDetails'],
             ],
         ]);
 
         return $replacement->load([
             'classSession',
             'replacementSession',
-            'teacher',
+            'tutor.user',
             'courseOffering.course',
             'proposedVenue',
             'reviewer',
         ]);
+    }
+
+    /**
+     * Validate tutor ownership, TAR UMT Monday-Saturday 08:00-20:00 operating window,
+     * venue availability/conflicts, and tutor schedule clashes.
+     *
+     * @return array{
+     *     resolvedCourseOfferingId: int|null,
+     *     hasVenueConflict: bool,
+     *     hasTutorConflict: bool,
+     *     conflictDetails: array<string, mixed>
+     * }
+     *
+     * @throws ValidationException
+     */
+    public function validateReplacementRequest(
+        ClassSession $originalSession,
+        Tutor $tutor,
+        string $proposedDateStr,
+        string $proposedStartTime,
+        string $proposedEndTime,
+        ?Venue $proposedVenue,
+        bool $strictConflictRejection
+    ): array {
+        $errors = [];
+        $conflictDetails = [];
+        $hasVenueConflict = false;
+        $hasTutorConflict = false;
+
+        $originalSession->loadMissing('timetableSlot.class.courseOffering');
+        $teachingClass = $originalSession->timetableSlot?->class;
+
+        if ($teachingClass === null) {
+            $errors['class_session_id'][] = 'The class session is not linked to a valid teaching class.';
+        } elseif ((int) $teachingClass->tutor_id !== (int) $tutor->id) {
+            $errors['class_session_id'][] = 'You can only request a replacement for a class session assigned to you.';
+        }
+
+        $resolvedCourseOfferingId = $teachingClass?->course_offering_id;
+
+        // Check for duplicate active replacement request on the same original session
+        $existingActive = ClassReplacementRequest::query()
+            ->where('class_session_id', $originalSession->id)
+            ->whereIn('status', [ClassReplacementRequest::STATUS_PENDING, ClassReplacementRequest::STATUS_APPROVED])
+            ->first();
+
+        if ($existingActive !== null) {
+            $errors['class_session_id'][] = sprintf(
+                'Class session already has an active %s replacement request (%s).',
+                $existingActive->status,
+                $existingActive->reference_code
+            );
+        }
+
+        $proposedDate = Carbon::parse($proposedDateStr);
+        // TAR UMT classes run Monday (1) through Saturday (6); Sunday (0 / ISO 7) is closed
+        if ($proposedDate->dayOfWeekIso === 7) {
+            $errors['proposed_date'][] = 'TAR UMT replacement classes can only be scheduled Monday through Saturday (Sunday is not permitted).';
+        }
+
+        $startTime = substr($proposedStartTime, 0, 5);
+        $endTime = substr($proposedEndTime, 0, 5);
+
+        if ($endTime <= $startTime) {
+            $errors['proposed_end_time'][] = 'Proposed end time must be later than proposed start time.';
+        }
+
+        // TAR UMT operating slots: 08:00 to 20:00
+        if ($startTime < '08:00' || $endTime > '20:00') {
+            $errors['proposed_start_time'][] = 'Replacement sessions must fall within TAR UMT operating hours (08:00 to 20:00).';
+        }
+
+        // Venue conflicts check
+        if ($proposedVenue !== null) {
+            $venue = $proposedVenue;
+            $startDateTime = Carbon::parse("{$proposedDateStr} {$proposedStartTime}");
+            $endDateTime = Carbon::parse("{$proposedDateStr} {$proposedEndTime}");
+
+            $venueTypeMismatch = $teachingClass !== null
+                && ! empty($teachingClass->required_venue_type)
+                && ! empty($venue->venue_type)
+                && $venue->venue_type !== $teachingClass->required_venue_type;
+
+            $requiredCapacity = 0;
+            if ($teachingClass !== null) {
+                $teachingClass->loadMissing('academicGroups.students');
+                $requiredCapacity = $teachingClass->academicGroups
+                    ->flatMap(fn ($group) => $group->students)
+                    ->unique('id')
+                    ->count();
+            }
+            $capacityInsufficient = $requiredCapacity > 0 && (int) $venue->capacity < $requiredCapacity;
+
+            // 1. Check VenueUnavailability table (Module 1)
+            $unavailabilityExists = VenueUnavailability::query()
+                ->where('venue_id', $venue->id)
+                ->where('starts_at', '<', $endDateTime)
+                ->where('ends_at', '>', $startDateTime)
+                ->exists();
+
+            // 2. Check existing scheduled/replacement ClassSessions in that venue
+            $sessionConflictExists = ClassSession::query()
+                ->where('id', '!=', $originalSession->id)
+                ->where('status', '!=', 'cancelled')
+                ->whereDate('session_date', $proposedDateStr)
+                ->where('starts_at', '<', $endDateTime)
+                ->where('ends_at', '>', $startDateTime)
+                ->where(function ($q) use ($venue): void {
+                    $q->where('venue_id', $venue->id)
+                        ->orWhere(function ($sub) use ($venue): void {
+                            $sub->whereNull('venue_id')
+                                ->whereHas('timetableSlot', function ($slotQuery) use ($venue): void {
+                                    $slotQuery->where('venue_id', $venue->id);
+                                });
+                        });
+                })
+                ->whereHas('timetableSlot', function ($slotQuery): void {
+                    $slotQuery->whereDoesntHave('timetable')
+                        ->orWhereHas('timetable', fn ($tq) => $tq->where('status', '!=', 'archived'));
+                })
+                ->exists();
+
+            // 3. Check other pending/approved ClassReplacementRequests in that venue
+            $replacementConflictExists = ClassReplacementRequest::query()
+                ->where('proposed_venue_id', $venue->id)
+                ->whereDate('proposed_date', $proposedDateStr)
+                ->whereIn('status', [ClassReplacementRequest::STATUS_PENDING, ClassReplacementRequest::STATUS_APPROVED])
+                ->where('proposed_start_time', '<', $endDateTime->format('H:i:s'))
+                ->where('proposed_end_time', '>', $startDateTime->format('H:i:s'))
+                ->exists();
+
+            if ($unavailabilityExists || $sessionConflictExists || $replacementConflictExists || $venueTypeMismatch || $capacityInsufficient) {
+                $hasVenueConflict = true;
+                $conflictDetails['venue_conflict'] = [
+                    'venue_code' => $venue->code,
+                    'unavailability_window' => $unavailabilityExists,
+                    'scheduled_session_overlap' => $sessionConflictExists,
+                    'competing_replacement_overlap' => $replacementConflictExists,
+                    'venue_type_mismatch' => $venueTypeMismatch,
+                    'capacity_insufficient' => $capacityInsufficient,
+                ];
+
+                if ($strictConflictRejection) {
+                    $errors['proposed_venue_id'][] = "Venue {$venue->code} has a scheduling or compatibility conflict on {$proposedDateStr} between {$proposedStartTime} and {$proposedEndTime}.";
+                }
+            }
+        }
+
+        // Tutor schedule clashes check
+        $tutor->loadMissing('user');
+        $startDateTime = Carbon::parse("{$proposedDateStr} {$proposedStartTime}");
+        $endDateTime = Carbon::parse("{$proposedDateStr} {$proposedEndTime}");
+
+        // 1. Check tutor's other scheduled/replacement ClassSessions on the proposed date (excluding archived timetables)
+        $sessionClashExists = ClassSession::query()
+            ->where('id', '!=', $originalSession->id)
+            ->where('status', '!=', 'cancelled')
+            ->whereDate('session_date', $proposedDateStr)
+            ->where('starts_at', '<', $endDateTime)
+            ->where('ends_at', '>', $startDateTime)
+            ->whereHas('timetableSlot', function ($slotQuery) use ($tutor): void {
+                $slotQuery->whereHas('class', function ($q) use ($tutor): void {
+                    $q->where('tutor_id', $tutor->id);
+                })->where(function ($q): void {
+                    $q->whereDoesntHave('timetable')
+                        ->orWhereHas('timetable', fn ($tq) => $tq->where('status', '!=', 'archived'));
+                });
+            })
+            ->exists();
+
+        // 2. Check tutor's other pending/approved ClassReplacementRequests on the proposed date
+        $replacementClashExists = ClassReplacementRequest::query()
+            ->where('tutor_id', $tutor->id)
+            ->whereDate('proposed_date', $proposedDateStr)
+            ->whereIn('status', [ClassReplacementRequest::STATUS_PENDING, ClassReplacementRequest::STATUS_APPROVED])
+            ->where('proposed_start_time', '<', $endDateTime->format('H:i:s'))
+            ->where('proposed_end_time', '>', $startDateTime->format('H:i:s'))
+            ->exists();
+
+        if ($sessionClashExists || $replacementClashExists) {
+            $hasTutorConflict = true;
+            $conflictDetails['tutor_conflict'] = [
+                'tutor_name' => $tutor->name,
+                'teacher_name' => $tutor->name,
+                'scheduled_session_clash' => $sessionClashExists,
+                'competing_replacement_clash' => $replacementClashExists,
+            ];
+
+            if ($strictConflictRejection) {
+                $errors['proposed_start_time'][] = "Tutor {$tutor->name} already has an overlapping class or replacement request on {$proposedDateStr} between {$proposedStartTime} and {$proposedEndTime}.";
+            }
+        }
+
+        if (! empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [
+            'resolvedCourseOfferingId' => $resolvedCourseOfferingId,
+            'hasVenueConflict' => $hasVenueConflict,
+            'hasTutorConflict' => $hasTutorConflict,
+            'conflictDetails' => $conflictDetails,
+        ];
     }
 
     /**
@@ -129,7 +328,7 @@ class ClassReplacementManagementService
         $transition = $stateContext->approve($reviewer->id, $cleanRemarks);
 
         $updated = DB::transaction(function () use ($replacementRequest, $transition): ClassReplacementRequest {
-            $replacementRequest->loadMissing('classSession');
+            $replacementRequest->loadMissing('classSession.timetableSlot');
             $originalSession = $replacementRequest->classSession;
             $replacementSessionId = $replacementRequest->replacement_session_id;
 
@@ -139,28 +338,38 @@ class ClassReplacementManagementService
 
                 $startsAt = Carbon::parse("{$proposedDateStr} {$replacementRequest->proposed_start_time}");
                 $endsAt = Carbon::parse("{$proposedDateStr} {$replacementRequest->proposed_end_time}");
+                $resolvedVenueId = $replacementRequest->proposed_venue_id
+                    ?? $originalSession->venue_id
+                    ?? $originalSession->timetableSlot?->venue_id;
 
-                $existingOnDate = ClassSession::query()
-                    ->where('timetable_slot_id', $originalSession->timetable_slot_id)
-                    ->whereDate('session_date', $proposedDateStr)
+                $existingReplacement = ClassSession::query()
+                    ->where('replacement_for_session_id', $originalSession->id)
                     ->first();
 
-                if ($existingOnDate !== null) {
-                    $existingOnDate->update([
+                if ($existingReplacement !== null) {
+                    $existingReplacement->update([
+                        'session_date' => $proposedDateStr,
                         'starts_at' => $startsAt,
                         'ends_at' => $endsAt,
-                        'status' => 'scheduled',
+                        'venue_id' => $resolvedVenueId,
+                        'status' => 'replacement',
                     ]);
-                    $replacementSessionId = $existingOnDate->id;
+                    $replacementSessionId = $existingReplacement->id;
                 } else {
                     $createdSession = ClassSession::query()->create([
                         'timetable_slot_id' => $originalSession->timetable_slot_id,
                         'session_date' => $proposedDateStr,
                         'starts_at' => $startsAt,
                         'ends_at' => $endsAt,
-                        'status' => 'scheduled',
+                        'venue_id' => $resolvedVenueId,
+                        'replacement_for_session_id' => $originalSession->id,
+                        'status' => 'replacement',
                     ]);
                     $replacementSessionId = $createdSession->id;
+                }
+
+                if ($originalSession->requires_replacement) {
+                    $originalSession->forceFill(['requires_replacement' => false])->save();
                 }
             }
 
@@ -179,7 +388,7 @@ class ClassReplacementManagementService
             return $replacementRequest->fresh([
                 'classSession',
                 'replacementSession',
-                'teacher.user',
+                'tutor.user',
                 'courseOffering.course',
                 'proposedVenue',
                 'reviewer',
@@ -223,7 +432,7 @@ class ClassReplacementManagementService
         $updated = $replacementRequest->fresh([
             'classSession',
             'replacementSession',
-            'teacher.user',
+            'tutor.user',
             'courseOffering.course',
             'proposedVenue',
             'reviewer',
@@ -264,52 +473,52 @@ class ClassReplacementManagementService
         return $replacementRequest->fresh([
             'classSession',
             'replacementSession',
-            'teacher',
+            'tutor.user',
             'courseOffering.course',
             'proposedVenue',
             'reviewer',
         ]);
     }
 
-    private function resolveTargetTeacher(
+    private function resolveTargetTutor(
         User $actor,
         ClassSession $originalSession,
-        ?int $requestedTeacherId
-    ): Teacher {
+        ?int $requestedTutorId
+    ): Tutor {
         $role = $this->userAccessGateway->resolveRole($actor);
 
-        if ($role === 'faculty_admin') {
-            if ($requestedTeacherId !== null) {
-                return Teacher::query()->findOrFail($requestedTeacherId);
+        if (in_array($role, ['faculty_admin', 'admin'], true)) {
+            if ($requestedTutorId !== null) {
+                return Tutor::query()->findOrFail($requestedTutorId);
             }
 
-            $sessionTeacherId = $originalSession->timetableSlot?->class?->teacher_id;
-            if ($sessionTeacherId !== null) {
-                return Teacher::query()->findOrFail($sessionTeacherId);
+            $sessionTutorId = $originalSession->timetableSlot?->class?->tutor_id;
+            if ($sessionTutorId !== null) {
+                return Tutor::query()->findOrFail($sessionTutorId);
             }
         }
 
-        $ownTeacher = Teacher::query()->where('user_id', $actor->id)->first();
-        if ($ownTeacher === null) {
+        $ownTutor = Tutor::query()->where('user_id', $actor->id)->first();
+        if ($ownTutor === null) {
             throw ValidationException::withMessages([
-                'teacher_id' => ['No tutor/teacher profile is linked to the authenticated user account.'],
+                'tutor_id' => ['No tutor profile is linked to the authenticated user account.'],
             ]);
         }
 
-        if ($requestedTeacherId !== null && (int) $ownTeacher->id !== (int) $requestedTeacherId) {
-            abort(403, 'Forbidden. Tutors may only submit replacement requests for their own teacher profile.');
+        if ($requestedTutorId !== null && (int) $ownTutor->id !== (int) $requestedTutorId) {
+            abort(403, 'Forbidden. Tutors may only submit replacement requests for their own tutor profile.');
         }
 
-        return $ownTeacher;
+        return $ownTutor;
     }
 
     private function dispatchReplacementDecisionNotification(
         ClassReplacementRequest $replacementRequest,
         string $decision
     ): void {
-        $teacher = $replacementRequest->teacher;
-        $teacher?->loadMissing('user');
-        $recipientUser = $teacher?->user;
+        $tutor = $replacementRequest->tutor;
+        $tutor?->loadMissing('user');
+        $recipientUser = $tutor?->user;
 
         if ($recipientUser === null) {
             return;

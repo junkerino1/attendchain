@@ -13,18 +13,18 @@ namespace App\Services\Leave;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AcademicTerm;
 use App\Models\ClassReplacementRequest;
+use App\Models\ClassSession;
 use App\Models\CourseOffering;
 use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\NotificationRecord;
 use App\Models\Student;
 use App\Models\User;
-use App\Patterns\Chain\Contexts\LeaveValidationContext;
-use App\Patterns\Chain\Pipelines\LeaveApplicationValidationPipeline;
 use App\Patterns\State\RequestStateContext;
 use App\DTOs\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Notifications\NotificationDispatchService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -32,7 +32,6 @@ class LeaveManagementService
 {
     public function __construct(
         private readonly LeaveAndReplacementSanitizer $sanitizer,
-        private readonly LeaveApplicationValidationPipeline $validationPipeline,
         private readonly NotificationDispatchService $notificationService,
         private readonly UserAccessGatewayInterface $userAccessGateway,
         private readonly AttendChainApiProxy $apiProxy,
@@ -48,21 +47,7 @@ class LeaveManagementService
     {
         $student = $this->resolveTargetStudent($actor, isset($payload['student_id']) ? (int) $payload['student_id'] : null);
 
-        $context = new LeaveValidationContext(
-            student: $student,
-            leaveType: (string) $payload['leave_type'],
-            startDate: (string) $payload['start_date'],
-            endDate: (string) $payload['end_date'],
-            academicTermId: isset($payload['academic_term_id']) ? (int) $payload['academic_term_id'] : null,
-            courseOfferingId: isset($payload['course_offering_id']) ? (int) $payload['course_offering_id'] : null,
-            classSessionId: isset($payload['class_session_id']) ? (int) $payload['class_session_id'] : null,
-        );
-
-        $this->validationPipeline->validate($context);
-
-        if (! $context->isValid()) {
-            throw ValidationException::withMessages($context->errors());
-        }
+        $validated = $this->validateLeaveApplication($student, $payload);
 
         $cleanReason = $this->sanitizer->sanitizeText((string) $payload['reason'], 2000);
         if (mb_strlen($cleanReason) < 3) {
@@ -76,38 +61,270 @@ class LeaveManagementService
 
         return DB::transaction(function () use (
             $student,
-            $context,
+            $validated,
             $cleanReason,
             $cleanAttachmentName,
             $cleanAttachmentRef,
             $actor
         ): LeaveRequest {
-            $quota = $context->resolvedQuota
-                ?? LeaveQuota::resolveOrCreateForStudent($student->id, $context->resolvedAcademicTermId);
+            /** @var LeaveQuota $quota */
+            $quota = $validated['quota'];
+            $days = $validated['calculatedDays'];
 
-            $quota->increment('pending_days', $context->calculatedDays);
+            $quota->increment('pending_days', $days);
 
             $leaveRequest = LeaveRequest::query()->create([
                 'reference_code' => $this->generateLeaveReferenceCode(),
                 'student_id' => $student->id,
-                'academic_term_id' => $context->resolvedAcademicTermId,
-                'course_offering_id' => $context->resolvedCourseOfferingId,
-                'class_session_id' => $context->classSessionId,
-                'leave_type' => $context->leaveType,
-                'start_date' => $context->startDate,
-                'end_date' => $context->endDate,
-                'total_days' => $context->calculatedDays,
+                'academic_term_id' => $validated['resolvedAcademicTermId'],
+                'course_offering_id' => $validated['resolvedCourseOfferingId'],
+                'class_session_id' => $validated['classSessionId'],
+                'leave_type' => $validated['leaveType'],
+                'start_date' => $validated['startDate'],
+                'end_date' => $validated['endDate'],
+                'total_days' => $days,
                 'reason' => $cleanReason,
                 'attachment_name' => $cleanAttachmentName,
                 'attachment_reference' => $cleanAttachmentRef,
                 'status' => LeaveRequest::STATUS_PENDING,
-                'metadata' => array_merge($context->metadata(), [
+                'metadata' => array_merge($validated['metadata'], [
                     'submitted_by_user_id' => $actor->id,
                 ]),
             ]);
 
-            return $leaveRequest->load(['student', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
+            return $leaveRequest->load(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
         });
+    }
+
+    /**
+     * Validate student leave application date windows, course/session enrollment,
+     * duplicate/overlapping requests, and quota balance limits.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{
+     *     calculatedDays: int,
+     *     resolvedAcademicTermId: int|null,
+     *     resolvedCourseOfferingId: int|null,
+     *     classSessionId: int|null,
+     *     leaveType: string,
+     *     startDate: string,
+     *     endDate: string,
+     *     quota: LeaveQuota,
+     *     metadata: array<string, mixed>
+     * }
+     *
+     * @throws ValidationException
+     */
+    public function validateLeaveApplication(Student $student, array $payload): array
+    {
+        $errors = [];
+        $startDateStr = (string) ($payload['start_date'] ?? '');
+        $endDateStr = (string) ($payload['end_date'] ?? '');
+        $leaveType = (string) ($payload['leave_type'] ?? '');
+        $academicTermId = isset($payload['academic_term_id']) ? (int) $payload['academic_term_id'] : null;
+        $courseOfferingId = isset($payload['course_offering_id']) ? (int) $payload['course_offering_id'] : null;
+        $classSessionId = isset($payload['class_session_id']) ? (int) $payload['class_session_id'] : null;
+
+        $start = Carbon::parse($startDateStr)->startOfDay();
+        $end = Carbon::parse($endDateStr)->startOfDay();
+
+        if ($end->lt($start)) {
+            $errors['end_date'][] = 'The end date must be on or after the start date.';
+        }
+
+        $days = (int) $start->diffInDays($end) + 1;
+        if ($days < 1 || $days > 30) {
+            $errors['end_date'][] = 'A single leave application must span between 1 and 30 days.';
+        }
+
+        $resolvedAcademicTermId = $academicTermId;
+        $resolvedCourseOfferingId = $courseOfferingId;
+
+        // If a specific ClassSession is provided, resolve its course offering and term
+        if ($classSessionId !== null) {
+            $session = ClassSession::query()
+                ->with('timetableSlot.class.courseOffering')
+                ->find($classSessionId);
+
+            if ($session === null) {
+                $errors['class_session_id'][] = 'The selected class session does not exist.';
+            } else {
+                if ($session->status === 'cancelled') {
+                    $errors['class_session_id'][] = 'Cannot apply for leave on a cancelled class session.';
+                }
+
+                if ($session->session_date !== null) {
+                    $sessionDate = Carbon::parse($session->session_date)->startOfDay();
+                    if ($sessionDate->lt($start) || $sessionDate->gt($end)) {
+                        $errors['class_session_id'][] = 'The selected class session date must fall within the leave start and end dates.';
+                    }
+                }
+
+                $teachingClass = $session->timetableSlot?->class;
+                if ($teachingClass !== null) {
+                    $isInClassGroup = $student->academicGroups()
+                        ->whereHas('classes', function ($q) use ($teachingClass): void {
+                            $q->where('classes.id', $teachingClass->id);
+                        })
+                        ->exists();
+
+                    if (! $isInClassGroup) {
+                        $errors['class_session_id'][] = 'Student is not assigned to the academic group for this class session.';
+                    }
+                }
+
+                $offering = $teachingClass?->courseOffering;
+                if ($offering !== null) {
+                    if ($resolvedCourseOfferingId !== null && $resolvedCourseOfferingId !== $offering->id) {
+                        $errors['class_session_id'][] = 'The selected class session does not belong to the specified course offering.';
+                    }
+                    $resolvedCourseOfferingId = $offering->id;
+                    $resolvedAcademicTermId ??= $offering->academic_term_id;
+                }
+            }
+        }
+
+        // Verify course offering enrollment if specified
+        if ($resolvedCourseOfferingId !== null) {
+            $offering = CourseOffering::query()->find($resolvedCourseOfferingId);
+            if ($offering === null) {
+                $errors['course_offering_id'][] = 'The selected course offering does not exist.';
+            } else {
+                $resolvedAcademicTermId ??= $offering->academic_term_id;
+
+                $isEnrolled = $student->academicGroups()
+                    ->whereHas('classes', function ($q) use ($offering): void {
+                        $q->where('course_offering_id', $offering->id);
+                    })
+                    ->exists();
+
+                if (! $isEnrolled) {
+                    $errors['course_offering_id'][] = 'Student is not enrolled in the specified course offering.';
+                }
+            }
+        }
+
+        // Resolve active academic term if still null
+        if ($resolvedAcademicTermId === null) {
+            $matchedTerm = AcademicTerm::query()
+                ->whereDate('start_date', '<=', $start->toDateString())
+                ->whereDate('end_date', '>=', $start->toDateString())
+                ->first()
+                ?? AcademicTerm::query()->orderByDesc('start_date')->first();
+
+            $resolvedAcademicTermId = $matchedTerm?->id;
+        }
+
+        if (! empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        // Duplicate / Overlapping leave check
+        $overlapQuery = LeaveRequest::query()
+            ->where('student_id', $student->id)
+            ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
+            ->whereDate('start_date', '<=', $end->toDateString())
+            ->whereDate('end_date', '>=', $start->toDateString());
+
+        if ($resolvedCourseOfferingId !== null) {
+            $overlapQuery->where(function ($q) use ($resolvedCourseOfferingId): void {
+                $q->whereNull('course_offering_id')
+                    ->orWhere('course_offering_id', $resolvedCourseOfferingId);
+            });
+        }
+
+        $existing = $overlapQuery->first();
+        if ($existing !== null) {
+            $errors['start_date'][] = sprintf(
+                'An overlapping %s leave request (%s: %s to %s) already exists for these dates.',
+                $existing->status,
+                $existing->reference_code,
+                $existing->start_date?->toDateString(),
+                $existing->end_date?->toDateString()
+            );
+            throw ValidationException::withMessages($errors);
+        }
+
+        // Quota balance check
+        $quota = LeaveQuota::resolveOrCreateForStudent($student->id, $resolvedAcademicTermId);
+
+        if ($leaveType === LeaveRequest::TYPE_MEDICAL) {
+            $usedMedicalDays = (int) LeaveRequest::query()
+                ->where('student_id', $student->id)
+                ->when($resolvedAcademicTermId !== null, fn ($q) => $q->where('academic_term_id', $resolvedAcademicTermId))
+                ->where('leave_type', LeaveRequest::TYPE_MEDICAL)
+                ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
+                ->sum('total_days');
+
+            if (($usedMedicalDays + $days) > (int) $quota->medical_limit) {
+                $remainingMedical = max(0, (int) $quota->medical_limit - $usedMedicalDays);
+                $errors['leave_type'][] = sprintf(
+                    'Requested medical leave (%d day(s)) exceeds remaining medical leave quota (%d day(s) available out of %d).',
+                    $days,
+                    $remainingMedical,
+                    (int) $quota->medical_limit
+                );
+            }
+        }
+
+        if ($leaveType === LeaveRequest::TYPE_COMPASSIONATE) {
+            $usedEmergencyDays = (int) LeaveRequest::query()
+                ->where('student_id', $student->id)
+                ->when($resolvedAcademicTermId !== null, fn ($q) => $q->where('academic_term_id', $resolvedAcademicTermId))
+                ->where('leave_type', LeaveRequest::TYPE_COMPASSIONATE)
+                ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
+                ->sum('total_days');
+
+            if (($usedEmergencyDays + $days) > (int) $quota->emergency_limit) {
+                $remainingEmergency = max(0, (int) $quota->emergency_limit - $usedEmergencyDays);
+                $errors['leave_type'][] = sprintf(
+                    'Requested compassionate/emergency leave (%d day(s)) exceeds remaining emergency quota (%d day(s) available out of %d).',
+                    $days,
+                    $remainingEmergency,
+                    (int) $quota->emergency_limit
+                );
+            }
+        }
+
+        $effectiveGeneralCap = $leaveType === LeaveRequest::TYPE_MEDICAL
+            ? max($quota->effectiveTotalLimit(), (int) $quota->medical_limit)
+            : $quota->effectiveTotalLimit();
+        $remainingGeneral = max(0, $effectiveGeneralCap - (int) $quota->used_days - (int) $quota->pending_days);
+
+        if ($days > $remainingGeneral) {
+            $errors['quota'][] = sprintf(
+                'Insufficient leave quota: requested %d day(s), but only %d day(s) remain (Limit: %d, Used: %d, Pending: %d).',
+                $days,
+                $remainingGeneral,
+                $effectiveGeneralCap,
+                (int) $quota->used_days,
+                (int) $quota->pending_days
+            );
+        }
+
+        if (! empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [
+            'calculatedDays' => $days,
+            'resolvedAcademicTermId' => $resolvedAcademicTermId,
+            'resolvedCourseOfferingId' => $resolvedCourseOfferingId,
+            'classSessionId' => $classSessionId,
+            'leaveType' => $leaveType,
+            'startDate' => $start->toDateString(),
+            'endDate' => $end->toDateString(),
+            'quota' => $quota,
+            'metadata' => [
+                'validated_days' => $days,
+                'quota_snapshot' => [
+                    'effective_limit' => $quota->effectiveTotalLimit(),
+                    'used_before' => (int) $quota->used_days,
+                    'pending_before' => (int) $quota->pending_days,
+                    'remaining_after_submission' => $remainingGeneral - $days,
+                ],
+            ],
+        ];
     }
 
     /**
@@ -251,7 +468,7 @@ class LeaveManagementService
                 'metadata' => $metadata,
             ]);
 
-            return $leaveRequest->fresh(['student', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
+            return $leaveRequest->fresh(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
         });
     }
 
@@ -461,7 +678,7 @@ class LeaveManagementService
     {
         $role = $this->userAccessGateway->resolveRole($actor);
 
-        if ($role === 'faculty_admin' && $requestedStudentId !== null) {
+        if (in_array($role, ['faculty_admin', 'admin'], true) && $requestedStudentId !== null) {
             return Student::query()->findOrFail($requestedStudentId);
         }
 

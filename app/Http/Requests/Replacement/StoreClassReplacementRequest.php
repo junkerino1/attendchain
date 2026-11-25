@@ -25,7 +25,8 @@ class StoreClassReplacementRequest extends FormRequest
     {
         return [
             'class_session_id' => ['required', 'integer', 'exists:class_sessions,id'],
-            'teacher_id' => ['nullable', 'integer', 'exists:teachers,id'],
+            'tutor_id' => ['nullable', 'integer', 'exists:tutors,id'],
+            'teacher_id' => ['nullable', 'integer', 'exists:tutors,id'],
             'proposed_venue_id' => ['nullable', 'integer', 'exists:venues,id'],
             'proposed_date' => ['required', 'date'],
             'proposed_start_time' => ['required', 'string', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],

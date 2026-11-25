@@ -40,7 +40,7 @@ class LeaveQuotaApiController extends Controller
             : null;
 
         $query = LeaveQuota::query()
-            ->with(['student:id,student_number,name', 'academicTerm:id,code'])
+            ->with(['student.user', 'academicTerm:id,code'])
             ->when($termId !== null, fn ($q) => $q->where('academic_term_id', $termId))
             ->orderByRaw('CASE WHEN student_id IS NULL THEN 0 ELSE 1 END')
             ->orderBy('student_id');
@@ -79,7 +79,7 @@ class LeaveQuotaApiController extends Controller
             : null;
 
         $quota = LeaveQuota::resolveOrCreateForStudent($student->id, $termId);
-        $quota->load(['student:id,student_number,name', 'academicTerm:id,code']);
+        $quota->load(['student.user', 'academicTerm:id,code']);
 
         $overview = $this->leaveService->getStudentLeaveOverview($student, $termId);
 
@@ -120,7 +120,7 @@ class LeaveQuotaApiController extends Controller
             ]
         );
 
-        $quota->load(['student:id,student_number,name', 'academicTerm:id,code']);
+        $quota->load(['student.user', 'academicTerm:id,code']);
 
         return response()->json([
             'status' => 'ok',

@@ -25,7 +25,7 @@ class LeaveQuotaPolicy
     {
         return in_array(
             $this->userAccessGateway->resolveRole($user),
-            ['faculty_admin', 'tutor', 'student', 'parent', 'internal_service'],
+            ['faculty_admin', 'admin', 'tutor', 'student', 'parent', 'internal_service'],
             true
         );
     }
@@ -34,7 +34,7 @@ class LeaveQuotaPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if (in_array($role, ['faculty_admin', 'tutor', 'internal_service'], true)) {
+        if (in_array($role, ['faculty_admin', 'admin', 'tutor', 'internal_service'], true)) {
             return true;
         }
 
@@ -51,6 +51,6 @@ class LeaveQuotaPolicy
 
     public function manage(User $user, ?LeaveQuota $leaveQuota = null): bool
     {
-        return $this->userAccessGateway->resolveRole($user) === 'faculty_admin';
+        return in_array($this->userAccessGateway->resolveRole($user), ['faculty_admin', 'admin'], true);
     }
 }

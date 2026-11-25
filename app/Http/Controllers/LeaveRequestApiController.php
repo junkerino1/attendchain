@@ -18,7 +18,7 @@ use App\Http\Resources\LeaveRequestResource;
 use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\DTOs\AnalyticsFilter;
 use App\Services\Leave\LeaveManagementService;
 use DomainException;
@@ -43,7 +43,7 @@ class LeaveRequestApiController extends Controller
         $validated = $request->validated();
 
         $query = LeaveRequest::query()
-            ->with(['student', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer'])
+            ->with(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer'])
             ->withStatus($validated['status'] ?? null)
             ->ofLeaveType($validated['leave_type'] ?? null)
             ->orderByDesc('created_at')
@@ -59,9 +59,9 @@ class LeaveRequestApiController extends Controller
                 $query->where('student_id', (int) $validated['student_id']);
             }
         } elseif ($role === 'tutor') {
-            $teacher = Teacher::query()->where('user_id', $user->id)->first();
-            $offeringIds = $teacher !== null
-                ? $teacher->classes()->pluck('course_offering_id')->unique()->all()
+            $tutor = Tutor::query()->where('user_id', $user->id)->first();
+            $offeringIds = $tutor !== null
+                ? $tutor->classes()->pluck('course_offering_id')->unique()->all()
                 : [];
             $query->whereIn('course_offering_id', $offeringIds === [] ? [-1] : $offeringIds);
             if (! empty($validated['student_id'])) {
@@ -118,7 +118,7 @@ class LeaveRequestApiController extends Controller
     {
         Gate::authorize('view', $leaveRequest);
 
-        $leaveRequest->load(['student', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
+        $leaveRequest->load(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
 
         return response()->json([
             'status' => 'ok',

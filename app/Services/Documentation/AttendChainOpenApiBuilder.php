@@ -569,7 +569,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Submit a student leave application',
-                    'description' => 'Validates enrollment, date window, overlapping leaves, and quota balance via Chain of Responsibility (`LeaveApplicationValidationPipeline`), sanitizes inputs, and reserves `pending_days` on `LeaveQuota`. Allowed roles: `student`, `faculty_admin`.',
+                    'description' => 'Validates enrollment, date window, overlapping leaves, and quota balance, sanitizes inputs, and reserves `pending_days` on `LeaveQuota`. State transitions (`pending` -> `approved`/`rejected`/`cancelled`) are managed via State Pattern. Allowed roles: `student`, `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('StoreLeaveRequestPayload', true),
                     'responses' => [
@@ -771,7 +771,8 @@ class AttendChainOpenApiBuilder
                     'security' => $sec,
                     'parameters' => [
                         $this->queryParam('status', 'string', 'Filter by request status', false, null, ClassReplacementRequest::allowedStatuses()),
-                        $this->queryParam('teacher_id', 'integer', 'Filter by teacher ID', false),
+                        $this->queryParam('tutor_id', 'integer', 'Filter by tutor ID', false),
+                        $this->queryParam('teacher_id', 'integer', 'Filter by tutor ID (legacy alias)', false),
                         $this->queryParam('course_offering_id', 'integer', 'Filter by course offering ID', false),
                         $this->queryParam('proposed_venue_id', 'integer', 'Filter by proposed venue ID', false),
                         $this->queryParam('date_from', 'string', 'Proposed date from (`YYYY-MM-DD`)', false, null, null, 'date'),
@@ -788,7 +789,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Submit a tutor class-replacement request',
-                    'description' => 'Validates tutor ownership of `ClassSession`, Monday–Saturday `08:00–20:00` operating hours, venue availability, and tutor timetable clashes via Chain of Responsibility (`ReplacementRequestValidationPipeline`). Allowed roles: `tutor`, `faculty_admin`.',
+                    'description' => 'Validates tutor ownership of `ClassSession`, Monday–Saturday `08:00–20:00` operating hours, venue availability, and tutor timetable clashes. Lifecycle state transitions are managed via State Pattern. Allowed roles: `tutor`, `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('StoreClassReplacementRequestPayload', true),
                     'responses' => [
@@ -1680,6 +1681,7 @@ class AttendChainOpenApiBuilder
                 'required' => ['class_session_id', 'proposed_date', 'proposed_start_time', 'proposed_end_time', 'reason'],
                 'properties' => [
                     'class_session_id' => ['type' => 'integer', 'example' => 1],
+                    'tutor_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
                     'teacher_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
                     'proposed_venue_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
                     'proposed_date' => ['type' => 'string', 'format' => 'date', 'example' => '2026-12-12'],
@@ -1703,7 +1705,9 @@ class AttendChainOpenApiBuilder
                     'original_session' => ['type' => 'object', 'nullable' => true],
                     'replacement_session_id' => ['type' => 'integer', 'nullable' => true],
                     'replacement_session' => ['type' => 'object', 'nullable' => true],
+                    'tutor_id' => ['type' => 'integer', 'example' => 1],
                     'teacher_id' => ['type' => 'integer', 'example' => 1],
+                    'tutor' => ['type' => 'object', 'nullable' => true],
                     'teacher' => ['type' => 'object', 'nullable' => true],
                     'course_offering_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
                     'course' => ['type' => 'object', 'nullable' => true],

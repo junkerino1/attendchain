@@ -27,6 +27,7 @@ class ClassReplacementRequest extends Model
         'reference_code',
         'class_session_id',
         'replacement_session_id',
+        'tutor_id',
         'teacher_id',
         'course_offering_id',
         'proposed_venue_id',
@@ -49,7 +50,7 @@ class ClassReplacementRequest extends Model
         return [
             'class_session_id' => 'integer',
             'replacement_session_id' => 'integer',
-            'teacher_id' => 'integer',
+            'tutor_id' => 'integer',
             'course_offering_id' => 'integer',
             'proposed_venue_id' => 'integer',
             'proposed_date' => 'date',
@@ -60,6 +61,16 @@ class ClassReplacementRequest extends Model
             'cancelled_at' => 'datetime',
             'metadata' => 'array',
         ];
+    }
+
+    public function getTeacherIdAttribute(): ?int
+    {
+        return isset($this->attributes['tutor_id']) ? (int) $this->attributes['tutor_id'] : null;
+    }
+
+    public function setTeacherIdAttribute(?int $value): void
+    {
+        $this->attributes['tutor_id'] = $value;
     }
 
     /**
@@ -85,9 +96,14 @@ class ClassReplacementRequest extends Model
         return $this->belongsTo(ClassSession::class, 'replacement_session_id');
     }
 
+    public function tutor(): BelongsTo
+    {
+        return $this->belongsTo(Tutor::class, 'tutor_id');
+    }
+
     public function teacher(): BelongsTo
     {
-        return $this->belongsTo(Teacher::class, 'teacher_id');
+        return $this->belongsTo(Tutor::class, 'tutor_id');
     }
 
     public function courseOffering(): BelongsTo
@@ -110,9 +126,14 @@ class ClassReplacementRequest extends Model
         return $this->hasMany(NotificationRecord::class, 'class_replacement_request_id');
     }
 
-    public function scopeForTeacher(Builder $query, int $teacherId): Builder
+    public function scopeForTutor(Builder $query, int $tutorId): Builder
     {
-        return $query->where('teacher_id', $teacherId);
+        return $query->where('tutor_id', $tutorId);
+    }
+
+    public function scopeForTeacher(Builder $query, int $tutorId): Builder
+    {
+        return $query->where('tutor_id', $tutorId);
     }
 
     public function scopeWithStatus(Builder $query, ?string $status): Builder

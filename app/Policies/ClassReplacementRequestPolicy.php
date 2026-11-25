@@ -13,7 +13,7 @@ use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\ClassReplacementRequest;
 use App\Models\ClassSession;
 use App\Models\Student;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Models\User;
 
 class ClassReplacementRequestPolicy
@@ -27,7 +27,7 @@ class ClassReplacementRequestPolicy
     {
         return in_array(
             $this->userAccessGateway->resolveRole($user),
-            ['faculty_admin', 'tutor', 'student', 'parent', 'internal_service'],
+            ['faculty_admin', 'admin', 'tutor', 'student', 'parent', 'internal_service'],
             true
         );
     }
@@ -36,15 +36,15 @@ class ClassReplacementRequestPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if (in_array($role, ['faculty_admin', 'internal_service'], true)) {
+        if (in_array($role, ['faculty_admin', 'admin', 'internal_service'], true)) {
             return true;
         }
 
         if ($role === 'tutor') {
-            $replacementRequest->loadMissing('teacher');
+            $replacementRequest->loadMissing('tutor');
 
-            return $replacementRequest->teacher !== null
-                && (int) $replacementRequest->teacher->user_id === (int) $user->id;
+            return $replacementRequest->tutor !== null
+                && (int) $replacementRequest->tutor->user_id === (int) $user->id;
         }
 
         if ($role === 'student') {
@@ -81,7 +81,7 @@ class ClassReplacementRequestPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if ($role === 'faculty_admin') {
+        if (in_array($role, ['faculty_admin', 'admin'], true)) {
             return true;
         }
 
@@ -89,8 +89,8 @@ class ClassReplacementRequestPolicy
             return false;
         }
 
-        $teacher = Teacher::query()->where('user_id', $user->id)->first();
-        if ($teacher === null) {
+        $tutor = Tutor::query()->where('user_id', $user->id)->first();
+        if ($tutor === null) {
             return false;
         }
 
@@ -101,22 +101,22 @@ class ClassReplacementRequestPolicy
         $classSession->loadMissing('timetableSlot.class');
         $teachingClass = $classSession->timetableSlot?->class;
 
-        return $teachingClass !== null && (int) $teachingClass->teacher_id === (int) $teacher->id;
+        return $teachingClass !== null && (int) $teachingClass->tutor_id === (int) $tutor->id;
     }
 
     public function cancel(User $user, ClassReplacementRequest $replacementRequest): bool
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if ($role === 'faculty_admin') {
+        if (in_array($role, ['faculty_admin', 'admin'], true)) {
             return true;
         }
 
         if ($role === 'tutor') {
-            $replacementRequest->loadMissing('teacher');
+            $replacementRequest->loadMissing('tutor');
 
-            return $replacementRequest->teacher !== null
-                && (int) $replacementRequest->teacher->user_id === (int) $user->id;
+            return $replacementRequest->tutor !== null
+                && (int) $replacementRequest->tutor->user_id === (int) $user->id;
         }
 
         return false;
@@ -124,6 +124,6 @@ class ClassReplacementRequestPolicy
 
     public function review(User $user, ?ClassReplacementRequest $replacementRequest = null): bool
     {
-        return $this->userAccessGateway->resolveRole($user) === 'faculty_admin';
+        return in_array($this->userAccessGateway->resolveRole($user), ['faculty_admin', 'admin'], true);
     }
 }

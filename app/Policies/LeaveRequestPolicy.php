@@ -12,7 +12,7 @@ namespace App\Policies;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\LeaveRequest;
 use App\Models\Student;
-use App\Models\Teacher;
+use App\Models\Tutor;
 use App\Models\User;
 
 class LeaveRequestPolicy
@@ -26,7 +26,7 @@ class LeaveRequestPolicy
     {
         return in_array(
             $this->userAccessGateway->resolveRole($user),
-            ['faculty_admin', 'tutor', 'student', 'parent', 'internal_service'],
+            ['faculty_admin', 'admin', 'tutor', 'student', 'parent', 'internal_service'],
             true
         );
     }
@@ -35,7 +35,7 @@ class LeaveRequestPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if (in_array($role, ['faculty_admin', 'internal_service'], true)) {
+        if (in_array($role, ['faculty_admin', 'admin', 'internal_service'], true)) {
             return true;
         }
 
@@ -51,13 +51,13 @@ class LeaveRequestPolicy
         }
 
         if ($role === 'tutor') {
-            $teacher = Teacher::query()->where('user_id', $user->id)->first();
-            if ($teacher === null) {
+            $tutor = Tutor::query()->where('user_id', $user->id)->first();
+            if ($tutor === null) {
                 return false;
             }
 
             if ($leaveRequest->course_offering_id !== null) {
-                return $teacher->classes()
+                return $tutor->classes()
                     ->where('course_offering_id', $leaveRequest->course_offering_id)
                     ->exists();
             }
@@ -65,8 +65,8 @@ class LeaveRequestPolicy
             // If leave is general (no specific course_offering_id), check if student is in any group taught by this tutor
             return Student::query()
                 ->whereKey($leaveRequest->student_id)
-                ->whereHas('academicGroups.classes', function ($q) use ($teacher): void {
-                    $q->where('teacher_id', $teacher->id);
+                ->whereHas('academicGroups.classes', function ($q) use ($tutor): void {
+                    $q->where('tutor_id', $tutor->id);
                 })
                 ->exists();
         }
@@ -78,7 +78,7 @@ class LeaveRequestPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if ($role === 'faculty_admin') {
+        if (in_array($role, ['faculty_admin', 'admin'], true)) {
             return true;
         }
 
@@ -98,7 +98,7 @@ class LeaveRequestPolicy
     {
         $role = $this->userAccessGateway->resolveRole($user);
 
-        if ($role === 'faculty_admin') {
+        if (in_array($role, ['faculty_admin', 'admin'], true)) {
             return true;
         }
 
@@ -114,6 +114,6 @@ class LeaveRequestPolicy
 
     public function review(User $user, ?LeaveRequest $leaveRequest = null): bool
     {
-        return $this->userAccessGateway->resolveRole($user) === 'faculty_admin';
+        return in_array($this->userAccessGateway->resolveRole($user), ['faculty_admin', 'admin'], true);
     }
 }
