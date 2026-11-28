@@ -15,7 +15,7 @@ use App\Http\Controllers\GenerateTimetableController;
 use App\Http\Controllers\Api\NotificationApiController;
 use App\Http\Controllers\Api\ParentPortalApiController;
 use App\Http\Controllers\VenueController;
-use App\Http\Controllers\Api\ClassReplacementApiController;
+use App\Http\Controllers\ClassReplacementApiController;
 use App\Http\Controllers\LeaveQuotaApiController;
 use App\Http\Controllers\LeaveRequestApiController;
 use App\Http\Controllers\GoogleLoginController;
@@ -42,7 +42,9 @@ Route::middleware(['attendchain.api'])
     ->prefix('leaves')
     ->group(function (): void {
         Route::get('/', [LeaveRequestApiController::class, 'index']);
+        Route::get('/options', [LeaveRequestApiController::class, 'options']);
         Route::get('/{leaveRequest}', [LeaveRequestApiController::class, 'show'])->whereNumber('leaveRequest');
+        Route::get('/{leaveRequest}/attachment', [LeaveRequestApiController::class, 'downloadAttachment'])->whereNumber('leaveRequest');
     });
 
 Route::middleware(['attendchain.api', 'attendchain.role:student,faculty_admin'])
@@ -73,6 +75,7 @@ Route::middleware(['attendchain.api'])
     ->prefix('replacements')
     ->group(function (): void {
         Route::get('/', [ClassReplacementApiController::class, 'index']);
+        Route::get('/options', [ClassReplacementApiController::class, 'options']);
         Route::get('/{replacementRequest}', [ClassReplacementApiController::class, 'show'])->whereNumber('replacementRequest');
     });
 

@@ -7,9 +7,7 @@
  *              conflict inspection, Faculty Admin approval/rejection, and tutor cancellation.
  */
 
-namespace App\Http\Controllers\Api;
-
-use App\Http\Controllers\Controller;
+namespace App\Http\Controllers;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Http\Requests\Replacement\ClassReplacementIndexRequest;
@@ -20,6 +18,7 @@ use App\Models\ClassReplacementRequest;
 use App\Models\ClassSession;
 use App\Models\Student;
 use App\Models\Tutor;
+use App\Models\Venue;
 use App\Services\Leave\ClassReplacementManagementService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -221,5 +220,76 @@ class ClassReplacementApiController extends Controller
                 'message' => $exception->getMessage(),
             ], 409);
         }
+    }
+
+    /**
+     * Form options for Tutor/Admin class replacement submission (eligible ClassSessions and Venues).
+     */
+    public function options(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', ClassReplacementRequest::class);
+
+        $user = $request->user();
+        $role = $this->userAccessGateway->resolveRole($user);
+
+        $sessionsQuery = ClassSession::query()
+            ->with([
+                'timetableSlot.class.courseOffering.course',
+                'timetableSlot.class.academicGroups.academicLevel.programme',
+                'timetableSlot.class.tutor.user:id,name',
+                'timetableSlot.venue',
+                'venue',
+            ])
+            ->where('status', '!=', 'replacement')
+            ->whereHas('timetableSlot', function ($q): void {
+                $q->whereDoesntHave('timetable')
+                    ->orWhereHas('timetable', fn ($tq) => $tq->where('status', '!=', 'archived'));
+            })
+            ->orderByDesc('session_date')
+            ->orderBy('starts_at');
+
+        if ($role === 'tutor') {
+            $ownTutorId = Tutor::query()->where('user_id', $user->id)->value('id') ?? -1;
+            $sessionsQuery->whereHas('timetableSlot.class', function ($q) use ($ownTutorId): void {
+                $q->where('tutor_id', $ownTutorId);
+            });
+        }
+
+        $sessions = $sessionsQuery->limit(60)->get()->map(function (ClassSession $session): array {
+            $slot = $session->timetableSlot;
+            $class = $slot?->class;
+            $offering = $class?->courseOffering;
+            $course = $offering?->course;
+            $venue = $session->venue ?? $slot?->venue;
+
+            return [
+                'id' => $session->id,
+                'session_date' => $session->session_date?->toDateString(),
+                'start_time' => $session->starts_at?->format('H:i'),
+                'end_time' => $session->ends_at?->format('H:i'),
+                'status' => $session->status,
+                'course_offering_id' => $offering?->id,
+                'course_code' => $course?->code ?? '',
+                'course_name' => $course?->name ?? '',
+                'class_code' => $class?->class_code ?? '',
+                'class_type' => $class?->class_type ?? '',
+                'tutor_id' => $class?->tutor_id,
+                'tutor_name' => $class?->tutor?->name ?? '',
+                'venue_id' => $venue?->id,
+                'venue_code' => $venue?->code ?? '',
+            ];
+        })->values()->all();
+
+        $venues = Venue::query()
+            ->orderBy('code')
+            ->get(['id', 'code', 'venue_type', 'capacity', 'access_type']);
+
+        return response()->json([
+            'status' => 'ok',
+            'data' => [
+                'sessions' => $sessions,
+                'venues' => $venues,
+            ],
+        ]);
     }
 }

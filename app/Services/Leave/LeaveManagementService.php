@@ -25,7 +25,10 @@ use App\DTOs\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Notifications\NotificationDispatchService;
 use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class LeaveManagementService
@@ -43,8 +46,11 @@ class LeaveManagementService
      *
      * @param  array<string, mixed>  $payload
      */
-    public function submitLeaveApplication(User $actor, array $payload): LeaveRequest
-    {
+    public function submitLeaveApplication(
+        User $actor,
+        array $payload,
+        ?UploadedFile $attachmentFile = null
+    ): LeaveRequest {
         $student = $this->resolveTargetStudent($actor, isset($payload['student_id']) ? (int) $payload['student_id'] : null);
 
         $validated = $this->validateLeaveApplication($student, $payload);
@@ -58,42 +64,82 @@ class LeaveManagementService
 
         $cleanAttachmentName = $this->sanitizer->sanitizeAttachmentName($payload['attachment_name'] ?? null);
         $cleanAttachmentRef = $this->sanitizer->sanitizeAttachmentReference($payload['attachment_reference'] ?? null);
+        $attachmentMeta = [];
+        $storedPath = null;
 
-        return DB::transaction(function () use (
-            $student,
-            $validated,
-            $cleanReason,
-            $cleanAttachmentName,
-            $cleanAttachmentRef,
-            $actor
-        ): LeaveRequest {
-            /** @var LeaveQuota $quota */
-            $quota = $validated['quota'];
-            $days = $validated['calculatedDays'];
+        if ($attachmentFile !== null && $attachmentFile->isValid()) {
+            $originalSanitized = $this->sanitizer->sanitizeAttachmentName($attachmentFile->getClientOriginalName());
+            $safeExt = strtolower((string) ($attachmentFile->guessExtension() ?: pathinfo((string) $originalSanitized, PATHINFO_EXTENSION)));
+            if (! in_array($safeExt, ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'], true)) {
+                $safeExt = 'pdf';
+            }
 
-            $quota->increment('pending_days', $days);
+            $storedFilename = Str::uuid()->toString() . '.' . $safeExt;
+            $storedPath = Storage::disk('local')->putFileAs('leave-attachments', $attachmentFile, $storedFilename);
 
-            $leaveRequest = LeaveRequest::query()->create([
-                'reference_code' => $this->generateLeaveReferenceCode(),
-                'student_id' => $student->id,
-                'academic_term_id' => $validated['resolvedAcademicTermId'],
-                'course_offering_id' => $validated['resolvedCourseOfferingId'],
-                'class_session_id' => $validated['classSessionId'],
-                'leave_type' => $validated['leaveType'],
-                'start_date' => $validated['startDate'],
-                'end_date' => $validated['endDate'],
-                'total_days' => $days,
-                'reason' => $cleanReason,
-                'attachment_name' => $cleanAttachmentName,
-                'attachment_reference' => $cleanAttachmentRef,
-                'status' => LeaveRequest::STATUS_PENDING,
-                'metadata' => array_merge($validated['metadata'], [
-                    'submitted_by_user_id' => $actor->id,
-                ]),
-            ]);
+            if (! is_string($storedPath) || $storedPath === '') {
+                throw ValidationException::withMessages([
+                    'attachment' => ['Unable to persist the supporting attachment file.'],
+                ]);
+            }
 
-            return $leaveRequest->load(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
-        });
+            $cleanAttachmentName = $originalSanitized ?? $storedFilename;
+            $cleanAttachmentRef = $storedPath;
+            $attachmentMeta = [
+                'attachment' => [
+                    'disk' => 'local',
+                    'mime_type' => $attachmentFile->getMimeType(),
+                    'size_bytes' => $attachmentFile->getSize(),
+                ],
+            ];
+        }
+
+        try {
+            return DB::transaction(function () use (
+                $student,
+                $validated,
+                $cleanReason,
+                $cleanAttachmentName,
+                $cleanAttachmentRef,
+                $attachmentMeta,
+                $actor
+            ): LeaveRequest {
+                /** @var LeaveQuota $quota */
+                $quota = $validated['quota'];
+                $days = $validated['calculatedDays'];
+
+                if ($this->usesGeneralQuotaPool($validated['leaveType'])) {
+                    $quota->increment('pending_days', $days);
+                }
+
+                $leaveRequest = LeaveRequest::query()->create([
+                    'reference_code' => $this->generateLeaveReferenceCode(),
+                    'student_id' => $student->id,
+                    'academic_term_id' => $validated['resolvedAcademicTermId'],
+                    'course_offering_id' => $validated['resolvedCourseOfferingId'],
+                    'class_session_id' => $validated['classSessionId'],
+                    'leave_type' => $validated['leaveType'],
+                    'start_date' => $validated['startDate'],
+                    'end_date' => $validated['endDate'],
+                    'total_days' => $days,
+                    'reason' => $cleanReason,
+                    'attachment_name' => $cleanAttachmentName,
+                    'attachment_reference' => $cleanAttachmentRef,
+                    'status' => LeaveRequest::STATUS_PENDING,
+                    'metadata' => array_merge($validated['metadata'], $attachmentMeta, [
+                        'submitted_by_user_id' => $actor->id,
+                    ]),
+                ]);
+
+                return $leaveRequest->load(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
+            });
+        } catch (\Throwable $exception) {
+            if (is_string($storedPath) && $storedPath !== '' && Storage::disk('local')->exists($storedPath)) {
+                Storage::disk('local')->delete($storedPath);
+            }
+
+            throw $exception;
+        }
     }
 
     /**
@@ -248,63 +294,63 @@ class LeaveManagementService
         // Quota balance check
         $quota = LeaveQuota::resolveOrCreateForStudent($student->id, $resolvedAcademicTermId);
 
-        if ($leaveType === LeaveRequest::TYPE_MEDICAL) {
-            $usedMedicalDays = (int) LeaveRequest::query()
-                ->where('student_id', $student->id)
-                ->when($resolvedAcademicTermId !== null, fn ($q) => $q->where('academic_term_id', $resolvedAcademicTermId))
-                ->where('leave_type', LeaveRequest::TYPE_MEDICAL)
-                ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
-                ->sum('total_days');
+        $poolType = 'general';
+        $effectiveLimit = $quota->effectiveTotalLimit();
+        $usedBefore = (int) $quota->used_days;
+        $pendingBefore = (int) $quota->pending_days;
 
-            if (($usedMedicalDays + $days) > (int) $quota->medical_limit) {
-                $remainingMedical = max(0, (int) $quota->medical_limit - $usedMedicalDays);
+        if ($leaveType === LeaveRequest::TYPE_MEDICAL) {
+            $poolType = 'medical';
+            $effectiveLimit = (int) $quota->medical_limit;
+            $committed = $this->sumCommittedDaysByType($student->id, $resolvedAcademicTermId, LeaveRequest::TYPE_MEDICAL);
+            $usedBefore = $committed['approved'];
+            $pendingBefore = $committed['pending'];
+            $remainingMedical = max(0, $effectiveLimit - $committed['total']);
+
+            if ($days > $remainingMedical) {
                 $errors['leave_type'][] = sprintf(
                     'Requested medical leave (%d day(s)) exceeds remaining medical leave quota (%d day(s) available out of %d).',
                     $days,
                     $remainingMedical,
-                    (int) $quota->medical_limit
+                    $effectiveLimit
                 );
             }
-        }
+        } elseif ($leaveType === LeaveRequest::TYPE_COMPASSIONATE) {
+            $poolType = 'emergency';
+            $effectiveLimit = (int) $quota->emergency_limit;
+            $committed = $this->sumCommittedDaysByType($student->id, $resolvedAcademicTermId, LeaveRequest::TYPE_COMPASSIONATE);
+            $usedBefore = $committed['approved'];
+            $pendingBefore = $committed['pending'];
+            $remainingEmergency = max(0, $effectiveLimit - $committed['total']);
 
-        if ($leaveType === LeaveRequest::TYPE_COMPASSIONATE) {
-            $usedEmergencyDays = (int) LeaveRequest::query()
-                ->where('student_id', $student->id)
-                ->when($resolvedAcademicTermId !== null, fn ($q) => $q->where('academic_term_id', $resolvedAcademicTermId))
-                ->where('leave_type', LeaveRequest::TYPE_COMPASSIONATE)
-                ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
-                ->sum('total_days');
-
-            if (($usedEmergencyDays + $days) > (int) $quota->emergency_limit) {
-                $remainingEmergency = max(0, (int) $quota->emergency_limit - $usedEmergencyDays);
+            if ($days > $remainingEmergency) {
                 $errors['leave_type'][] = sprintf(
                     'Requested compassionate/emergency leave (%d day(s)) exceeds remaining emergency quota (%d day(s) available out of %d).',
                     $days,
                     $remainingEmergency,
-                    (int) $quota->emergency_limit
+                    $effectiveLimit
                 );
             }
-        }
+        } else {
+            $remainingGeneral = max(0, $effectiveLimit - $usedBefore - $pendingBefore);
 
-        $effectiveGeneralCap = $leaveType === LeaveRequest::TYPE_MEDICAL
-            ? max($quota->effectiveTotalLimit(), (int) $quota->medical_limit)
-            : $quota->effectiveTotalLimit();
-        $remainingGeneral = max(0, $effectiveGeneralCap - (int) $quota->used_days - (int) $quota->pending_days);
-
-        if ($days > $remainingGeneral) {
-            $errors['quota'][] = sprintf(
-                'Insufficient leave quota: requested %d day(s), but only %d day(s) remain (Limit: %d, Used: %d, Pending: %d).',
-                $days,
-                $remainingGeneral,
-                $effectiveGeneralCap,
-                (int) $quota->used_days,
-                (int) $quota->pending_days
-            );
+            if ($days > $remainingGeneral) {
+                $errors['quota'][] = sprintf(
+                    'Insufficient leave quota: requested %d day(s), but only %d day(s) remain (Limit: %d, Used: %d, Pending: %d).',
+                    $days,
+                    $remainingGeneral,
+                    $effectiveLimit,
+                    $usedBefore,
+                    $pendingBefore
+                );
+            }
         }
 
         if (! empty($errors)) {
             throw ValidationException::withMessages($errors);
         }
+
+        $remainingInPool = max(0, $effectiveLimit - $usedBefore - $pendingBefore);
 
         return [
             'calculatedDays' => $days,
@@ -318,10 +364,11 @@ class LeaveManagementService
             'metadata' => [
                 'validated_days' => $days,
                 'quota_snapshot' => [
-                    'effective_limit' => $quota->effectiveTotalLimit(),
-                    'used_before' => (int) $quota->used_days,
-                    'pending_before' => (int) $quota->pending_days,
-                    'remaining_after_submission' => $remainingGeneral - $days,
+                    'pool' => $poolType,
+                    'effective_limit' => $effectiveLimit,
+                    'used_before' => $usedBefore,
+                    'pending_before' => $pendingBefore,
+                    'remaining_after_submission' => max(0, $remainingInPool - $days),
                 ],
             ],
         ];
@@ -344,19 +391,21 @@ class LeaveManagementService
         $transition = $stateContext->approve($reviewer->id, $cleanRemarks);
 
         $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
-            $quota = LeaveQuota::resolveOrCreateForStudent(
-                $leaveRequest->student_id,
-                $leaveRequest->academic_term_id
-            );
+            if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
+                $quota = LeaveQuota::resolveOrCreateForStudent(
+                    $leaveRequest->student_id,
+                    $leaveRequest->academic_term_id
+                );
 
-            $days = (int) $leaveRequest->total_days;
-            $newPending = max(0, (int) $quota->pending_days - $days);
-            $newUsed = (int) $quota->used_days + $days;
+                $days = (int) $leaveRequest->total_days;
+                $newPending = max(0, (int) $quota->pending_days - $days);
+                $newUsed = (int) $quota->used_days + $days;
 
-            $quota->update([
-                'pending_days' => $newPending,
-                'used_days' => $newUsed,
-            ]);
+                $quota->update([
+                    'pending_days' => $newPending,
+                    'used_days' => $newUsed,
+                ]);
+            }
 
             $syncResult = $this->syncExcusedAttendanceWithModule2($leaveRequest);
 
@@ -401,15 +450,17 @@ class LeaveManagementService
         $transition = $stateContext->reject($reviewer->id, $cleanRemarks);
 
         $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
-            $quota = LeaveQuota::resolveOrCreateForStudent(
-                $leaveRequest->student_id,
-                $leaveRequest->academic_term_id
-            );
+            if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
+                $quota = LeaveQuota::resolveOrCreateForStudent(
+                    $leaveRequest->student_id,
+                    $leaveRequest->academic_term_id
+                );
 
-            $days = (int) $leaveRequest->total_days;
-            $quota->update([
-                'pending_days' => max(0, (int) $quota->pending_days - $days),
-            ]);
+                $days = (int) $leaveRequest->total_days;
+                $quota->update([
+                    'pending_days' => max(0, (int) $quota->pending_days - $days),
+                ]);
+            }
 
             $metadata = is_array($leaveRequest->metadata) ? $leaveRequest->metadata : [];
             $metadata['state_transition'] = $transition->toArray();
@@ -446,15 +497,17 @@ class LeaveManagementService
         $transition = $stateContext->cancel($cleanReason);
 
         return DB::transaction(function () use ($leaveRequest, $transition, $actor): LeaveRequest {
-            $quota = LeaveQuota::resolveOrCreateForStudent(
-                $leaveRequest->student_id,
-                $leaveRequest->academic_term_id
-            );
+            if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
+                $quota = LeaveQuota::resolveOrCreateForStudent(
+                    $leaveRequest->student_id,
+                    $leaveRequest->academic_term_id
+                );
 
-            $days = (int) $leaveRequest->total_days;
-            $quota->update([
-                'pending_days' => max(0, (int) $quota->pending_days - $days),
-            ]);
+                $days = (int) $leaveRequest->total_days;
+                $quota->update([
+                    'pending_days' => max(0, (int) $quota->pending_days - $days),
+                ]);
+            }
 
             $metadata = is_array($leaveRequest->metadata) ? $leaveRequest->metadata : [];
             $metadata['state_transition'] = array_merge($transition->toArray(), [
@@ -496,15 +549,7 @@ class LeaveManagementService
 
         $requests = $requestsQuery->get();
 
-        $medicalUsed = (int) $requests
-            ->where('leave_type', LeaveRequest::TYPE_MEDICAL)
-            ->where('status', LeaveRequest::STATUS_APPROVED)
-            ->sum('total_days');
-
-        $emergencyUsed = (int) $requests
-            ->where('leave_type', LeaveRequest::TYPE_COMPASSIONATE)
-            ->where('status', LeaveRequest::STATUS_APPROVED)
-            ->sum('total_days');
+        $categoryPools = $quota->categoryPoolSummary();
 
         return [
             'source' => 'eloquent_module3',
@@ -516,8 +561,12 @@ class LeaveManagementService
                 'used' => (int) $quota->used_days,
                 'pending' => (int) $quota->pending_days,
                 'remaining' => $quota->remainingDays(),
-                'medical_used' => $medicalUsed,
-                'emergency_used' => $emergencyUsed,
+                'medical_used' => $categoryPools['medical_used_days'],
+                'medical_pending' => $categoryPools['medical_pending_days'],
+                'medical_remaining' => $categoryPools['medical_remaining_days'],
+                'emergency_used' => $categoryPools['emergency_used_days'],
+                'emergency_pending' => $categoryPools['emergency_pending_days'],
+                'emergency_remaining' => $categoryPools['emergency_remaining_days'],
             ],
             'requests' => $requests->map(fn (LeaveRequest $item): array => [
                 'id' => $item->id,
@@ -813,5 +862,37 @@ class LeaveManagementService
         } while ($exists);
 
         return $candidate;
+    }
+
+    private function usesGeneralQuotaPool(string $leaveType): bool
+    {
+        return ! in_array($leaveType, [
+            LeaveRequest::TYPE_MEDICAL,
+            LeaveRequest::TYPE_COMPASSIONATE,
+        ], true);
+    }
+
+    /**
+     * Sum approved and pending leave days for an independent category pool (medical or compassionate).
+     *
+     * @return array{approved: int, pending: int, total: int}
+     */
+    private function sumCommittedDaysByType(int $studentId, ?int $termId, string $leaveType): array
+    {
+        $rows = LeaveRequest::query()
+            ->where('student_id', $studentId)
+            ->when($termId !== null, fn ($q) => $q->where('academic_term_id', $termId))
+            ->where('leave_type', $leaveType)
+            ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_PENDING])
+            ->get(['status', 'total_days']);
+
+        $approved = (int) $rows->where('status', LeaveRequest::STATUS_APPROVED)->sum('total_days');
+        $pending = (int) $rows->where('status', LeaveRequest::STATUS_PENDING)->sum('total_days');
+
+        return [
+            'approved' => $approved,
+            'pending' => $pending,
+            'total' => $approved + $pending,
+        ];
     }
 }

@@ -104,7 +104,7 @@ To eliminate pattern collision with Module 1's Chain of Responsibility, multi-st
 2. **Broken Object-Level Authorization (BOLA / IDOR) Defense:**
    - `LeaveRequestPolicy`: Students can only view/create/cancel their own `LeaveRequest` records; Parents can only view leave requests for linked students (`isParentLinkedToStudent`); Tutors can only view leave requests for courses they teach.
    - `LeaveQuotaPolicy`: Students can only view their own `LeaveQuota`; Parents can only view linked children's quotas (`403` on unlinked student IDs).
-   - `ClassReplacementRequestPolicy`: Tutors can only create, view, or cancel replacement requests for `ClassSession` records belonging to their own `Teacher` profile (`403` if targeting another tutor's session).
+   - `ClassReplacementRequestPolicy`: Tutors can only create, view, or cancel replacement requests for `ClassSession` records belonging to their own `Tutor` profile (`403` if targeting another tutor's session).
 3. **Input Validation, XSS & Path Traversal Defense:**
    - Dedicated `FormRequest` classes (`StoreLeaveRequest`, `ReviewLeaveRequest`, `LeaveIndexRequest`, `UpsertLeaveQuotaRequest`, `StoreClassReplacementRequest`, `ReviewClassReplacementRequest`, `ClassReplacementIndexRequest`).
    - `LeaveAndReplacementSanitizer`: strips `<script>` blocks, HTML tags, and control characters from `reason` and `review_remarks`; neutralizes `..`, `/`, `\`, and null bytes in `attachment_name` and `attachment_reference`, and enforces a safe extension whitelist (`.pdf`, `.jpg`, `.jpeg`, `.png`, `.doc`, `.docx`).
@@ -128,7 +128,7 @@ To eliminate pattern collision with Module 1's Chain of Responsibility, multi-st
 #### 2. `POST /api/leaves`
 - **Controller:** `LeaveRequestApiController@store`
 - **Middleware:** `attendchain.api`, `attendchain.role:student,faculty_admin`
-- **Body Fields:** `leave_type` (`medical|compassionate|academic_event|personal|other`), `start_date`, `end_date`, `reason`, optional `course_offering_id`, `class_session_id`, `attachment_name`, `attachment_reference`.
+- **Body Fields:** `leave_type` (`medical|compassionate|academic_event|personal|other`), `start_date`, `end_date`, `reason`, optional `course_offering_id`, `class_session_id`, `attachment_name`, `attachment_reference`, or multipart `attachment` file (`pdf,jpg,jpeg,png,doc,docx`, max 5 MB stored privately on disk `local`).
 - **Example `curl`:**
   ```bash
   curl -X POST -H "Authorization: Bearer demo-student-wei-token" -H "Content-Type: application/json" -H "Accept: application/json" \
@@ -136,9 +136,19 @@ To eliminate pattern collision with Module 1's Chain of Responsibility, multi-st
     "http://127.0.0.1:8000/api/leaves"
   ```
 
-#### 3. `GET /api/leaves/{leaveRequest}`
+#### 3. `GET /api/leaves/options`
+- **Controller:** `LeaveRequestApiController@options`
+- **Middleware:** `attendchain.api` (`Gate::authorize('viewAny', LeaveRequest::class)`).
+- **Purpose:** Returns `leave_types`, enrolled `course_offerings`, and `academic_terms` for the leave submission form.
+
+#### 4. `GET /api/leaves/{leaveRequest}`
 - **Controller:** `LeaveRequestApiController@show`
 - **Middleware:** `attendchain.api` (`Gate::authorize('view', $leaveRequest)` BOLA check).
+
+#### 5. `GET /api/leaves/{leaveRequest}/attachment`
+- **Controller:** `LeaveRequestApiController@downloadAttachment`
+- **Middleware:** `attendchain.api` (`Gate::authorize('view', $leaveRequest)` strict BOLA check).
+- **Purpose:** Streams the uploaded private attachment inline (image/PDF preview or download) without exposing `storage/app/private` publicly.
 
 #### 4. `POST /api/leaves/{leaveRequest}/approve`
 - **Controller:** `LeaveRequestApiController@approve`
@@ -156,7 +166,7 @@ To eliminate pattern collision with Module 1's Chain of Responsibility, multi-st
 
 #### 7. `GET /api/leaves/analytics-trends`
 - **Controller:** `LeaveRequestApiController@analyticsTrends`
-- **Middleware:** `attendchain.api:allow_internal_service`, `attendchain.role:faculty_admin,tutor,internal_service`
+- **Middleware:** `attendchain.api:allow_internal_service`, `attendchain.role:faculty_admin,internal_service`
 - **Purpose:** Consumed by Module 4 (`CompositeLeaveDataGateway::getLeaveAndReplacementTrends`).
 
 #### 8. `GET /api/leaves/student/{student}`
@@ -194,7 +204,12 @@ To eliminate pattern collision with Module 1's Chain of Responsibility, multi-st
 - **Middleware:** `attendchain.api`, `attendchain.role:tutor,faculty_admin`
 - **Body Fields:** `class_session_id`, `proposed_venue_id`, `proposed_date` (Monday–Saturday), `proposed_start_time` (`08:00`–`20:00`), `proposed_end_time`, `reason`, optional `strict_conflict_check`.
 
-#### 14. `GET /api/replacements/{replacementRequest}`
+#### 14. `GET /api/replacements/options`
+- **Controller:** `ClassReplacementApiController@options`
+- **Middleware:** `attendchain.api` (`Gate::authorize('viewAny', ClassReplacementRequest::class)`).
+- **Purpose:** Returns eligible `ClassSession` records for the tutor and campus `Venue` list for the replacement request form.
+
+#### 15. `GET /api/replacements/{replacementRequest}`
 - **Controller:** `ClassReplacementApiController@show`
 - **Middleware:** `attendchain.api` (`Gate::authorize('view', $replacementRequest)`).
 

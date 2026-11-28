@@ -29,6 +29,7 @@ class LeaveQuotaResource extends JsonResource
         $utilizationPct = $effectiveLimit > 0
             ? round((($used + $pending) / $effectiveLimit) * 100, 2)
             : 0.0;
+        $categoryPools = $this->categoryPoolSummary();
 
         return [
             'id' => $this->id,
@@ -49,6 +50,12 @@ class LeaveQuotaResource extends JsonResource
             'used_days' => $used,
             'pending_days' => $pending,
             'remaining_days' => $remaining,
+            'medical_used_days' => $categoryPools['medical_used_days'],
+            'medical_pending_days' => $categoryPools['medical_pending_days'],
+            'medical_remaining_days' => $categoryPools['medical_remaining_days'],
+            'emergency_used_days' => $categoryPools['emergency_used_days'],
+            'emergency_pending_days' => $categoryPools['emergency_pending_days'],
+            'emergency_remaining_days' => $categoryPools['emergency_remaining_days'],
             'utilization_percentage' => $utilizationPct,
             'is_active' => (bool) $this->is_active,
             'remarks' => $this->remarks,

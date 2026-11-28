@@ -13,6 +13,7 @@ use App\Models\LeaveRequest;
 use App\Patterns\State\RequestStateContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * @mixin LeaveRequest
@@ -60,6 +61,11 @@ class LeaveRequestResource extends JsonResource
             'reason' => $this->reason,
             'attachment_name' => $this->attachment_name,
             'attachment_reference' => $this->attachment_reference,
+            'has_attachment_file' => is_string($this->attachment_reference)
+                && str_starts_with($this->attachment_reference, 'leave-attachments/')
+                && ! str_contains($this->attachment_reference, '..')
+                && Storage::disk('local')->exists($this->attachment_reference),
+            'attachment_mime' => is_array($this->metadata) ? ($this->metadata['attachment']['mime_type'] ?? null) : null,
             'status' => $this->status,
             'available_transitions' => $stateContext->availableTransitions(),
             'reviewed_by_user_id' => $this->reviewed_by_user_id,

@@ -50,6 +50,7 @@ class AttendChainModule3Seeder extends Seeder
             ['email' => 'tutor.lim@tarc.edu.my'],
             ['name' => 'Ms. Lim Siew Mei (Tutor)', 'password' => $password]
         );
+        $tutorLimUser->forceFill(['role' => 'tutor', 'status' => 'active'])->save();
 
         $focs = Faculty::query()->where('code', 'FOCS')->firstOrFail();
         $term = AcademicTerm::query()->where('code', '2026-10')->firstOrFail();
@@ -98,8 +99,8 @@ class AttendChainModule3Seeder extends Seeder
                 'annual_limit' => 10,
                 'medical_limit' => 14,
                 'emergency_limit' => 5,
-                'used_days' => 2,
-                'pending_days' => 1,
+                'used_days' => 0,
+                'pending_days' => 0,
                 'carry_forward_days' => 0,
                 'is_active' => true,
                 'remarks' => 'Standard quota ledger for Lim Jia Wei',
@@ -308,6 +309,19 @@ class AttendChainModule3Seeder extends Seeder
             ['email' => 'student.wong@tarc.edu.my'],
             ['name' => 'Wong Kar Yan', 'password' => $password]
         );
+
+        foreach ([
+            [$adminUser, 'admin'],
+            [$parentLim, 'parent'],
+            [$parentTan, 'parent'],
+            [$tutorUser, 'tutor'],
+            [$studentUser1, 'student'],
+            [$studentUser2, 'student'],
+            [$studentUser3, 'student'],
+            [$studentUser4, 'student'],
+        ] as [$user, $role]) {
+            $user->forceFill(['role' => $role, 'status' => 'active'])->save();
+        }
 
         $focs = Faculty::query()->firstOrCreate(
             ['code' => 'FOCS'],
