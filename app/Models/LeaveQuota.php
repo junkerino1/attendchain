@@ -81,6 +81,68 @@ class LeaveQuota extends Model
     }
 
     /**
+     * Compute independent medical and compassionate (emergency) quota consumption for this ledger.
+     *
+     * @return array{
+     *     medical_used_days: int,
+     *     medical_pending_days: int,
+     *     medical_remaining_days: int,
+     *     emergency_used_days: int,
+     *     emergency_pending_days: int,
+     *     emergency_remaining_days: int
+     * }
+     */
+    public function categoryPoolSummary(): array
+    {
+        $medicalLimit = (int) $this->medical_limit;
+        $emergencyLimit = (int) $this->emergency_limit;
+
+        if ($this->student_id === null) {
+            return [
+                'medical_used_days' => 0,
+                'medical_pending_days' => 0,
+                'medical_remaining_days' => $medicalLimit,
+                'emergency_used_days' => 0,
+                'emergency_pending_days' => 0,
+                'emergency_remaining_days' => $emergencyLimit,
+            ];
+        }
+
+        $rows = LeaveRequest::query()
+            ->where('student_id', $this->student_id)
+            ->when($this->academic_term_id !== null, fn (Builder $q) => $q->where('academic_term_id', $this->academic_term_id))
+            ->whereIn('leave_type', [LeaveRequest::TYPE_MEDICAL, LeaveRequest::TYPE_COMPASSIONATE])
+            ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_PENDING])
+            ->get(['leave_type', 'status', 'total_days']);
+
+        $medicalUsed = (int) $rows
+            ->where('leave_type', LeaveRequest::TYPE_MEDICAL)
+            ->where('status', LeaveRequest::STATUS_APPROVED)
+            ->sum('total_days');
+        $medicalPending = (int) $rows
+            ->where('leave_type', LeaveRequest::TYPE_MEDICAL)
+            ->where('status', LeaveRequest::STATUS_PENDING)
+            ->sum('total_days');
+        $emergencyUsed = (int) $rows
+            ->where('leave_type', LeaveRequest::TYPE_COMPASSIONATE)
+            ->where('status', LeaveRequest::STATUS_APPROVED)
+            ->sum('total_days');
+        $emergencyPending = (int) $rows
+            ->where('leave_type', LeaveRequest::TYPE_COMPASSIONATE)
+            ->where('status', LeaveRequest::STATUS_PENDING)
+            ->sum('total_days');
+
+        return [
+            'medical_used_days' => $medicalUsed,
+            'medical_pending_days' => $medicalPending,
+            'medical_remaining_days' => max(0, $medicalLimit - $medicalUsed - $medicalPending),
+            'emergency_used_days' => $emergencyUsed,
+            'emergency_pending_days' => $emergencyPending,
+            'emergency_remaining_days' => max(0, $emergencyLimit - $emergencyUsed - $emergencyPending),
+        ];
+    }
+
+    /**
      * Resolve or initialize the effective LeaveQuota Eloquent record for a student and term,
      * inheriting limits from the active term policy or config defaults when first created.
      */

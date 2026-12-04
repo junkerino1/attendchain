@@ -15,6 +15,8 @@ use App\Http\Requests\Leave\LeaveIndexRequest;
 use App\Http\Requests\Leave\ReviewLeaveRequest;
 use App\Http\Requests\Leave\StoreLeaveRequest;
 use App\Http\Resources\LeaveRequestResource;
+use App\Models\AcademicTerm;
+use App\Models\CourseOffering;
 use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
@@ -25,6 +27,8 @@ use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class LeaveRequestApiController extends Controller
 {
@@ -106,7 +110,11 @@ class LeaveRequestApiController extends Controller
 
         Gate::authorize('create', [LeaveRequest::class, $targetStudent]);
 
-        $leaveRequest = $this->leaveService->submitLeaveApplication($user, $validated);
+        $leaveRequest = $this->leaveService->submitLeaveApplication(
+            $user,
+            $validated,
+            $request->file('attachment')
+        );
 
         return response()->json([
             'status' => 'ok',
@@ -124,6 +132,42 @@ class LeaveRequestApiController extends Controller
             'status' => 'ok',
             'data' => new LeaveRequestResource($leaveRequest),
         ]);
+    }
+
+    /**
+     * Serve the uploaded supporting attachment file inline after enforcing LeaveRequestPolicy::view (BOLA check).
+     */
+    public function downloadAttachment(LeaveRequest $leaveRequest): BinaryFileResponse|JsonResponse
+    {
+        Gate::authorize('view', $leaveRequest);
+
+        $path = (string) ($leaveRequest->attachment_reference ?? '');
+        if (
+            $path === ''
+            || ! str_starts_with($path, 'leave-attachments/')
+            || str_contains($path, '..')
+            || ! Storage::disk('local')->exists($path)
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'No uploaded supporting attachment file exists for this leave application.',
+            ], 404);
+        }
+
+        $safeName = basename((string) ($leaveRequest->attachment_name ?: $path));
+        $absolutePath = Storage::disk('local')->path($path);
+        $mimeType = is_array($leaveRequest->metadata)
+            ? ($leaveRequest->metadata['attachment']['mime_type'] ?? null)
+            : null;
+
+        $headers = [
+            'Content-Disposition' => 'inline; filename="' . str_replace('"', '', $safeName) . '"',
+        ];
+        if (is_string($mimeType) && $mimeType !== '') {
+            $headers['Content-Type'] = $mimeType;
+        }
+
+        return response()->file($absolutePath, $headers);
     }
 
     public function approve(ReviewLeaveRequest $request, LeaveRequest $leaveRequest): JsonResponse
@@ -220,5 +264,70 @@ class LeaveRequestApiController extends Controller
         $overview = $this->leaveService->getStudentLeaveOverview($student, $termId);
 
         return response()->json(array_merge(['status' => 'ok'], $overview));
+    }
+
+    /**
+     * Form options for Student/Admin leave submission (enrolled offerings, terms, leave categories).
+     */
+    public function options(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', LeaveRequest::class);
+
+        $user = $request->user();
+        $role = $this->userAccessGateway->resolveRole($user);
+
+        $student = $role === 'student'
+            ? Student::query()->with('user:id,name,email')->where('user_id', $user->id)->first()
+            : null;
+
+        $offeringsQuery = CourseOffering::query()->with(['course:id,code,name', 'academicTerm:id,code']);
+
+        if ($student !== null) {
+            $enrolledIds = $student->academicGroups()
+                ->with('classes:id,course_offering_id')
+                ->get()
+                ->flatMap(fn ($group) => $group->classes->pluck('course_offering_id'))
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($enrolledIds !== []) {
+                $offeringsQuery->whereIn('id', $enrolledIds);
+            } else {
+                $offeringsQuery->whereRaw('1 = 0');
+            }
+        }
+
+        $offerings = $offeringsQuery->orderBy('offering_code')->get()->map(fn (CourseOffering $offering): array => [
+            'id' => $offering->id,
+            'offering_code' => $offering->offering_code,
+            'course_code' => $offering->course?->code ?? '',
+            'course_name' => $offering->course?->name ?? '',
+            'academic_term_id' => $offering->academic_term_id,
+            'academic_term_code' => $offering->academicTerm?->code ?? '',
+        ])->values()->all();
+
+        $terms = AcademicTerm::query()
+            ->orderByDesc('start_date')
+            ->get(['id', 'code', 'start_date', 'end_date']);
+
+        $leaveTypes = collect(LeaveRequest::allowedLeaveTypes())->map(fn (string $type): array => [
+            'value' => $type,
+            'label' => LeaveRequest::humanReadableType($type),
+        ])->values()->all();
+
+        return response()->json([
+            'status' => 'ok',
+            'data' => [
+                'student' => $student !== null ? [
+                    'id' => $student->id,
+                    'student_number' => $student->student_number,
+                    'name' => $student->name,
+                ] : null,
+                'leave_types' => $leaveTypes,
+                'course_offerings' => $offerings,
+                'academic_terms' => $terms,
+            ],
+        ]);
     }
 }

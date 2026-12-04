@@ -581,6 +581,19 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            '/api/leaves/options' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get form options for leave submission',
+                    'description' => 'Returns leave category options, enrolled course offerings, and academic terms for the authenticated student or admin.',
+                    'security' => $sec,
+                    'responses' => [
+                        '200' => $this->jsonResponse('Leave submission form options', 'LeaveFormOptionsResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                    ],
+                ],
+            ],
             '/api/leaves/{leaveRequest}' => [
                 'get' => [
                     'tags' => [$tag],
@@ -592,6 +605,23 @@ class AttendChainOpenApiBuilder
                     ],
                     'responses' => [
                         '200' => $this->jsonResponse('Leave application details', 'LeaveRequestSingleResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                    ],
+                ],
+            ],
+            '/api/leaves/{leaveRequest}/attachment' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'View or download supporting attachment file',
+                    'description' => 'Streams the uploaded supporting photo/PDF inline after verifying `LeaveRequestPolicy::view` (strict BOLA/IDOR enforcement).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('leaveRequest', 'integer', 'Leave request ID', 1),
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Inline file stream (PDF/image/document)'],
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
@@ -662,7 +692,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get live leave & replacement analytics trends (Module 4 integration)',
-                    'description' => 'Aggregates Eloquent `LeaveRequest`, `LeaveQuota`, and `ClassReplacementRequest` metrics (`source: eloquent_module3`) consumed by Module 4 `CompositeLeaveDataGateway`. Allowed roles: `faculty_admin`, `tutor`, `internal_service`.',
+                    'description' => 'Aggregates Eloquent `LeaveRequest`, `LeaveQuota`, and `ClassReplacementRequest` metrics (`source: eloquent_module3`) consumed by Module 4 `CompositeLeaveDataGateway`. Allowed roles: `faculty_admin`, `internal_service`.',
                     'security' => $sec,
                     'parameters' => $this->analyticsFilterParameters(false),
                     'responses' => [
@@ -799,6 +829,19 @@ class AttendChainOpenApiBuilder
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
                         '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+            '/api/replacements/options' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get form options for class-replacement submission',
+                    'description' => 'Returns eligible scheduled/completed `ClassSession` records for the authenticated tutor (or all classes for `faculty_admin`) and available campus venues.',
+                    'security' => $sec,
+                    'responses' => [
+                        '200' => $this->jsonResponse('Class replacement form options', 'ReplacementFormOptionsResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
                     ],
                 ],
             ],
@@ -1515,6 +1558,7 @@ class AttendChainOpenApiBuilder
                     ],
                     'attachment_name' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'mc_dec08.pdf'],
                     'attachment_reference' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'leaves/202612/mc_dec08.pdf'],
+                    'attachment' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded file (`pdf,jpg,jpeg,png,doc,docx`, max 5 MB)'],
                 ],
             ],
             'LeaveRequestItem' => [
@@ -1538,6 +1582,8 @@ class AttendChainOpenApiBuilder
                     'reason' => ['type' => 'string'],
                     'attachment_name' => ['type' => 'string', 'nullable' => true],
                     'attachment_reference' => ['type' => 'string', 'nullable' => true],
+                    'has_attachment_file' => ['type' => 'boolean', 'example' => true],
+                    'attachment_mime' => ['type' => 'string', 'nullable' => true, 'example' => 'image/jpeg'],
                     'status' => ['type' => 'string', 'enum' => LeaveRequest::allowedStatuses()],
                     'available_transitions' => ['type' => 'array', 'items' => ['type' => 'string']],
                     'reviewed_by_user_id' => ['type' => 'integer', 'nullable' => true],
@@ -1749,6 +1795,20 @@ class AttendChainOpenApiBuilder
                     ],
                     'links' => ['type' => 'object'],
                     'meta' => ['type' => 'object'],
+                ],
+            ],
+            'LeaveFormOptionsResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['type' => 'object'],
+                ],
+            ],
+            'ReplacementFormOptionsResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['type' => 'object'],
                 ],
             ],
         ];
