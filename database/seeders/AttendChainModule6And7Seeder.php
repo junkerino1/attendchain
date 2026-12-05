@@ -257,9 +257,14 @@ class AttendChainModule6And7Seeder extends Seeder
         }
 
         $hasAuditVerifications = Schema::hasTable('audit_verifications');
-        $useEmbeddedEngine = class_exists(EmbeddedHashChainEngine::class)
-            && (string) config('audit_user.blockchain.driver', 'embedded') === 'embedded';
-        $embeddedEngine = $useEmbeddedEngine ? new EmbeddedHashChainEngine() : null;
+        $configuredDriver = strtolower((string) config('audit_user.blockchain.driver', 'embedded'));
+        $httpLedger = in_array($configuredDriver, ['http', 'local_api'], true)
+            && class_exists(\App\Patterns\Adapter\Blockchain\LocalBlockchainApiAdapter::class)
+                ? app(\App\Patterns\Adapter\Blockchain\LocalBlockchainApiAdapter::class)
+                : null;
+        $embeddedEngine = class_exists(EmbeddedHashChainEngine::class)
+            ? new EmbeddedHashChainEngine()
+            : null;
 
         $seedEvents = [
             [
@@ -402,20 +407,42 @@ class AttendChainModule6And7Seeder extends Seeder
                 previousHash: $previousPayloadHash,
             );
 
-            if ($embeddedEngine !== null) {
-                $block = $embeddedEngine->appendBlockEntry($payloadHash, [
-                    'module' => $event['module'],
-                    'event_type' => $event['event_type'],
-                    'actor_id' => (int) $actor->id,
-                    'actor_role' => $event['actor_role'],
-                    'previous_hash' => $previousPayloadHash,
-                    'request_id' => $event['request_id'],
-                    'emitted_at' => $timestampIso,
-                ]);
+            $anchorMeta = [
+                'module' => $event['module'],
+                'event_type' => $event['event_type'],
+                'actor_id' => (int) $actor->id,
+                'actor_role' => $event['actor_role'],
+                'previous_hash' => $previousPayloadHash,
+                'request_id' => $event['request_id'],
+                'emitted_at' => $timestampIso,
+            ];
+
+            $blockchainTxHash = null;
+            $blockchainBlockIndex = null;
+            $blockchainProvider = null;
+
+            if ($httpLedger !== null) {
+                try {
+                    $receipt = $httpLedger->anchorHash($payloadHash, $anchorMeta);
+                    if ($receipt->anchored && $receipt->txHash !== '') {
+                        $blockchainTxHash = $receipt->txHash;
+                        $blockchainBlockIndex = $receipt->blockIndex;
+                        $blockchainProvider = $receipt->provider;
+                    }
+                } catch (\Throwable) {
+                    // Node.js blockchain offline during seed; fall back to embedded ledger so rows stay verifiable.
+                    $httpLedger = null;
+                }
+            }
+
+            if ($blockchainTxHash === null && $embeddedEngine !== null) {
+                $block = $embeddedEngine->appendBlockEntry($payloadHash, $anchorMeta);
                 $blockchainTxHash = (string) $block['block_hash'];
                 $blockchainBlockIndex = (int) $block['index'];
                 $blockchainProvider = 'embedded_hash_chain';
-            } else {
+            }
+
+            if ($blockchainTxHash === null) {
                 $blockchainBlockIndex = $index + 1;
                 $blockchainTxHash = $this->computeLocalNodeBlockHash(
                     blockIndex: $blockchainBlockIndex,

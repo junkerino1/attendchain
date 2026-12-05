@@ -132,6 +132,6 @@ class SwaggerDocumentationTest extends TestCase
             }
         }
 
-        $this->assertSame(64, $registeredOperations);
+        $this->assertSame(70, $registeredOperations);
     }
 }

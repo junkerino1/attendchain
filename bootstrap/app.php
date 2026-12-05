@@ -9,6 +9,7 @@
 use App\Http\Middleware\AuthenticateAttendChainApi;
 use App\Http\Middleware\EnsureAttendChainRole;
 use App\Http\Middleware\ApiEnvelope;
+use App\Http\Middleware\RecordAuditEventMiddleware;
 use App\Http\Middleware\StandardApiResponseMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -28,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'attendchain.api' => AuthenticateAttendChainApi::class,
             'attendchain.role' => EnsureAttendChainRole::class,
             'standard.api' => StandardApiResponseMiddleware::class,
+            'audit.auto' => RecordAuditEventMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

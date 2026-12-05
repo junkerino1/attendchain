@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Models\AuditVerification;
 use App\Models\Log;
 use App\Models\NotificationRecord;
 use App\Models\User;
+use App\Patterns\Adapter\Blockchain\Adaptees\EmbeddedHashChainEngine;
 use App\Services\Audit\AuditHashChainService;
 use Database\Seeders\AttendChainModule6And7Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -26,6 +29,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -54,8 +58,10 @@ class Module6BlockchainAuditApiTest extends TestCase
             'audit_user.ai.driver' => 'rule_based',
             'audit_user.security.hmac_secret' => '',
             'audit_user.security.replay_window_seconds' => 300,
+            'audit_user.security.strict_ifa_tracking' => false,
             'audit_user.integration.notification_http_enabled' => false,
             'audit_user.integration.notification_base_url' => 'http://127.0.0.1:8000',
+            'audit_user.integration.allowed_hosts' => ['127.0.0.1', 'localhost'],
             'audit_user.rate_limits.audit_read' => 60,
             'audit_user.rate_limits.audit_write' => 20,
             'audit_user.rate_limits.audit_verify' => 15,
@@ -513,5 +519,412 @@ class Module6BlockchainAuditApiTest extends TestCase
         $this->assertIsArray($third->json('data'));
         $this->assertArrayHasKey('retry_after', $third->json('data'));
         $this->assertIsNumeric($third->json('data.retry_after'));
+    }
+
+    public function test_verify_chain_resolves_cross_provider_adapters_without_false_positives(): void
+    {
+        // Start from a clean chain with 1 embedded log + 1 HTTP Node.js blockchain log
+        AuditVerification::query()->delete();
+        Log::query()->delete();
+        (new EmbeddedHashChainEngine($this->tempLedgerPath))->resetLedger();
+
+        // 1. Anchor first log on embedded_hash_chain
+        config(['audit_user.blockchain.driver' => 'embedded']);
+
+        $embeddedResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'users',
+                'event_type' => 'embedded_event',
+                'action' => 'Anchored on embedded hash chain',
+                'payload' => ['step' => 1],
+                'request_id' => 'm6-cross-001',
+            ]);
+        $this->assertStandardApiEnvelope($embeddedResp, 201);
+        $this->assertSame('embedded_hash_chain', $embeddedResp->json('data.blockchain_provider'));
+
+        // 2. Switch active driver to 'http' (local_blockchain_api) and mock Node.js blockchain
+        $remoteBlockHash = hash('sha256', 'node-blockchain-block-1');
+        $capturedRemoteDigest = '';
+
+        config([
+            'audit_user.blockchain.driver' => 'http',
+            'audit_user.blockchain.base_url' => 'http://127.0.0.1:8545',
+            'audit_user.blockchain.api_key' => 'test-node-chain-key',
+            'audit_user.blockchain.allowed_hosts' => ['127.0.0.1', 'localhost'],
+        ]);
+
+        // Flush Laravel's per-route cached controller instance so the new driver binding is resolved
+        foreach (Route::getRoutes() as $route) {
+            $route->flushController();
+        }
+
+        Http::fake([
+            'http://127.0.0.1:8545/api/v1/chain/mine' => function (HttpClientRequest $request) use ($remoteBlockHash, &$capturedRemoteDigest) {
+                $capturedRemoteDigest = (string) ($request['record_digest'] ?? '');
+
+                return Http::response([
+                    'status' => 201,
+                    'data' => [
+                        'block' => [
+                            'index' => 1,
+                            'block_hash' => $remoteBlockHash,
+                            'previous_block_hash' => str_repeat('0', 64),
+                            'record_digest' => $capturedRemoteDigest,
+                            'mined_at' => '2026-12-05T15:00:00Z',
+                        ],
+                    ],
+                ], 201);
+            },
+            'http://127.0.0.1:8545/api/v1/chain/blocks/'.$remoteBlockHash => function () use ($remoteBlockHash, &$capturedRemoteDigest) {
+                return Http::response([
+                    'status' => 200,
+                    'data' => [
+                        'block' => [
+                            'index' => 1,
+                            'block_hash' => $remoteBlockHash,
+                            'record_digest' => $capturedRemoteDigest,
+                        ],
+                    ],
+                ], 200);
+            },
+            'http://127.0.0.1:8545/api/v1/chain/validate' => Http::response([
+                'status' => 200,
+                'data' => [
+                    'valid' => true,
+                    'block_count' => 2,
+                    'head_hash' => $remoteBlockHash,
+                    'broken_indices' => [],
+                    'errors' => [],
+                ],
+            ], 200),
+        ]);
+
+        $httpResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'attendance',
+                'event_type' => 'node_chain_event',
+                'action' => 'Anchored on local Node.js blockchain API',
+                'payload' => ['step' => 2],
+                'request_id' => 'm6-cross-002',
+            ]);
+        $this->assertStandardApiEnvelope($httpResp, 201);
+        $this->assertSame('local_blockchain_api', $httpResp->json('data.blockchain_provider'));
+        $this->assertSame($remoteBlockHash, $httpResp->json('data.blockchain_tx_hash'));
+
+        // 3. Full-chain verification resolves each log's original provider adapter cleanly
+        $chainResp = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/audit-logs/verify-chain');
+
+        $this->assertStandardApiEnvelope($chainResp, 200);
+        $this->assertTrue($chainResp->json('data.is_valid'));
+        $this->assertSame(2, $chainResp->json('data.total_logs_checked'));
+        $this->assertSame(2, $chainResp->json('data.valid_logs_count'));
+        $this->assertSame(0, $chainResp->json('data.tampered_logs_count'));
+        $this->assertSame([], $chainResp->json('data.tampered_log_ids'));
+
+        $providerLedgers = (array) $chainResp->json('data.provider_ledgers');
+        $this->assertArrayHasKey('embedded_hash_chain', $providerLedgers);
+        $this->assertArrayHasKey('local_blockchain_api', $providerLedgers);
+        $this->assertTrue((bool) ($providerLedgers['embedded_hash_chain']['valid'] ?? false));
+        $this->assertTrue((bool) ($providerLedgers['local_blockchain_api']['valid'] ?? false));
+    }
+
+    public function test_verify_chain_sends_single_consolidated_alert_per_admin_without_alert_storm(): void
+    {
+        Mail::fake();
+        NotificationRecord::query()->delete();
+
+        $primaryAdmin = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+
+        // Add a second active admin to confirm 1 consolidated alert per active admin
+        $secondAdmin = User::query()->create([
+            'name' => 'Second Faculty Admin',
+            'email' => 'admin.two@tarc.edu.my',
+            'password' => 'SecretPass123!',
+        ]);
+        $secondAdmin->forceFill([
+            'role' => UserRole::Admin,
+            'status' => UserStatus::Active,
+        ])->save();
+
+        // Tamper 3 separate seeded logs directly in DB (leave payload_hash untouched so only those 3 break)
+        $tamperedLogs = Log::query()->orderBy('id')->limit(3)->get();
+        $this->assertCount(3, $tamperedLogs);
+
+        $tamperedIds = [];
+        foreach ($tamperedLogs as $index => $log) {
+            $tamperedIds[] = (int) $log->id;
+            DB::table('logs')
+                ->where('id', $log->id)
+                ->update(['action' => 'TAMPERED LOG ENTRY #'.($index + 1)]);
+        }
+
+        $chainResp = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/audit-logs/verify-chain');
+
+        $this->assertStandardApiEnvelope($chainResp, 200);
+        $this->assertFalse($chainResp->json('data.is_valid'));
+        $this->assertSame(3, $chainResp->json('data.tampered_logs_count'));
+        $this->assertSame($tamperedIds, $chainResp->json('data.tampered_log_ids'));
+
+        // Strictly ONE consolidated NotificationRecord per active admin (NOT 3 per admin!)
+        $primaryAlerts = NotificationRecord::query()
+            ->where('recipient_user_id', $primaryAdmin->id)
+            ->get();
+        $secondAlerts = NotificationRecord::query()
+            ->where('recipient_user_id', $secondAdmin->id)
+            ->get();
+
+        $this->assertCount(1, $primaryAlerts);
+        $this->assertCount(1, $secondAlerts);
+
+        $alert = $primaryAlerts->first();
+        $alertMeta = (array) $alert->metadata;
+        $this->assertSame('audit_chain_integrity_violation', $alertMeta['domain_event_type'] ?? null);
+        $this->assertSame(3, $alertMeta['tampered_logs_count'] ?? null);
+        // Module 5's NotificationSanitizer keeps scalar metadata and strips array values;
+        // verify all 3 tampered log IDs appear in the consolidated alert message body.
+        foreach ($tamperedIds as $tamperedId) {
+            $this->assertStringContainsString('#'.$tamperedId, (string) $alert->message);
+        }
+    }
+
+    public function test_unanchored_log_distinction_and_reanchor_endpoint_lifecycle(): void
+    {
+        Mail::fake();
+        NotificationRecord::query()->delete();
+
+        // 1. Record audit log with anchor_on_blockchain = false -> verification_status is 'unanchored'
+        $createResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'leave',
+                'event_type' => 'leave_draft_saved',
+                'action' => 'Saved unanchored draft audit record',
+                'payload' => ['draft_id' => 91],
+                'request_id' => 'm6-unanchored-001',
+                'anchor_on_blockchain' => false,
+                'generate_ai_summary' => true,
+            ]);
+
+        $this->assertStandardApiEnvelope($createResp, 201);
+        $logId = (int) $createResp->json('data.id');
+        $this->assertSame(Log::VERIFICATION_UNANCHORED, $createResp->json('data.verification_status'));
+        $this->assertNull($createResp->json('data.blockchain_tx_hash'));
+
+        // 2. Verifying an unanchored log returns is_valid = false, keeps status 'unanchored' (NOT 'tampered'), and emits 0 admin alerts
+        $verifyResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson("/api/audit-logs/{$logId}/verify");
+
+        $this->assertStandardApiEnvelope($verifyResp, 200);
+        $this->assertFalse($verifyResp->json('data.is_valid'));
+        $this->assertSame('Audit Log Unanchored', $verifyResp->json('title'));
+        $this->assertSame(Log::VERIFICATION_UNANCHORED, $verifyResp->json('data.audit_log.verification_status'));
+        $this->assertSame(Log::VERIFICATION_UNANCHORED, Log::query()->findOrFail($logId)->verification_status);
+        $this->assertSame(0, NotificationRecord::query()->count());
+
+        // Non-admin cannot anchor logs (403)
+        $forbiddenAnchor = $this->withToken($this->tokenFor('student-wei'))
+            ->postJson("/api/audit-logs/{$logId}/anchor");
+        $this->assertStandardApiEnvelope($forbiddenAnchor, 403);
+
+        // 3. Admin anchors the unanchored log -> 200, status becomes 'verified', persists valid AuditVerification
+        $anchorResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson("/api/audit-logs/{$logId}/anchor");
+
+        $this->assertStandardApiEnvelope($anchorResp, 200);
+        $this->assertSame('Audit Log Anchored', $anchorResp->json('title'));
+        $this->assertSame(Log::VERIFICATION_VERIFIED, $anchorResp->json('data.verification_status'));
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', (string) $anchorResp->json('data.blockchain_tx_hash'));
+        $this->assertSame('embedded_hash_chain', $anchorResp->json('data.blockchain_provider'));
+
+        $this->assertDatabaseHas('audit_verifications', [
+            'log_id' => $logId,
+            'is_valid' => true,
+            'blockchain_match' => true,
+            'previous_hash_valid' => true,
+        ]);
+
+        // 4. Re-calling /anchor on an already-anchored log returns 409 Conflict
+        $reanchorConflict = $this->withToken($this->tokenFor('admin'))
+            ->postJson("/api/audit-logs/{$logId}/anchor");
+        $this->assertStandardApiEnvelope($reanchorConflict, 409);
+        $this->assertSame('Audit Log Cannot Be Anchored', $reanchorConflict->json('title'));
+
+        // 5. Tampering with an unanchored log locally then calling /anchor returns 409 Conflict
+        $unanchoredTwo = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'leave',
+                'event_type' => 'leave_draft_tamper_test',
+                'action' => 'Original unanchored action text',
+                'request_id' => 'm6-unanchored-002',
+                'anchor_on_blockchain' => false,
+            ]);
+        $this->assertStandardApiEnvelope($unanchoredTwo, 201);
+        $tamperedUnanchoredId = (int) $unanchoredTwo->json('data.id');
+
+        DB::table('logs')
+            ->where('id', $tamperedUnanchoredId)
+            ->update(['action' => 'Tampered before blockchain anchoring']);
+
+        $tamperedAnchorResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson("/api/audit-logs/{$tamperedUnanchoredId}/anchor");
+        $this->assertStandardApiEnvelope($tamperedAnchorResp, 409);
+        $this->assertNull(Log::query()->findOrFail($tamperedUnanchoredId)->blockchain_tx_hash);
+    }
+
+    public function test_audit_log_stats_endpoint_returns_aggregated_metrics_and_enforces_rbac(): void
+    {
+        // Non-admin receives 403
+        $forbidden = $this->withToken($this->tokenFor('tutor-ong'))
+            ->getJson('/api/audit-logs/stats');
+        $this->assertStandardApiEnvelope($forbidden, 403);
+
+        // Add one unanchored log so 'unanchored' count is explicitly non-zero
+        $unanchored = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'analytics',
+                'event_type' => 'report_viewed',
+                'action' => 'Viewed attendance overview report',
+                'request_id' => 'm6-stats-unanchored-001',
+                'anchor_on_blockchain' => false,
+            ]);
+        $this->assertStandardApiEnvelope($unanchored, 201);
+
+        $statsResp = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/audit-logs/stats');
+
+        $this->assertStandardApiEnvelope($statsResp, 200);
+        $data = $statsResp->json('data');
+
+        $this->assertSame(Log::query()->count(), (int) $data['total_logs']);
+        $this->assertIsArray($data['by_verification_status']);
+        $this->assertArrayHasKey(Log::VERIFICATION_UNANCHORED, $data['by_verification_status']);
+        $this->assertSame(1, (int) $data['by_verification_status'][Log::VERIFICATION_UNANCHORED]);
+        $this->assertGreaterThanOrEqual(5, (int) $data['by_verification_status'][Log::VERIFICATION_VERIFIED]);
+
+        $this->assertIsArray($data['by_module']);
+        $this->assertArrayHasKey('users', $data['by_module']);
+        $this->assertArrayHasKey('analytics', $data['by_module']);
+
+        $this->assertIsArray($data['by_blockchain_provider']);
+        $this->assertArrayHasKey('embedded_hash_chain', $data['by_blockchain_provider']);
+        $this->assertArrayHasKey('unanchored', $data['by_blockchain_provider']);
+
+        $this->assertSame('embedded', $data['active_blockchain_driver']);
+        $this->assertIsArray($data['ledger_integrity']);
+        $this->assertTrue((bool) ($data['ledger_integrity']['valid'] ?? false));
+    }
+
+    public function test_audit_log_csv_export_streams_valid_csv_neutralizes_formula_injection_and_enforces_rbac(): void
+    {
+        // Non-admin receives 403 in standard envelope
+        $forbidden = $this->withToken($this->tokenFor('student-wei'))
+            ->getJson('/api/audit-logs/export');
+        $this->assertStandardApiEnvelope($forbidden, 403);
+
+        // Insert logs containing dangerous spreadsheet formula prefixes
+        $formulaEqual = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'security',
+                'event_type' => 'csv_injection_probe',
+                'action' => '=CMD()',
+                'request_id' => 'm6-csv-eq-001',
+            ]);
+        $this->assertStandardApiEnvelope($formulaEqual, 201);
+
+        $formulaPlus = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'security',
+                'event_type' => 'csv_injection_probe',
+                'action' => '+1+1',
+                'request_id' => 'm6-csv-plus-001',
+            ]);
+        $this->assertStandardApiEnvelope($formulaPlus, 201);
+
+        $exportResp = $this->withToken($this->tokenFor('admin'))
+            ->withHeaders(['X-Request-Id' => 'm6-export-req-001'])
+            ->get('/api/audit-logs/export?module=security');
+
+        $exportResp->assertStatus(200);
+        $exportResp->assertHeader('Content-Type', 'text/csv; charset=UTF-8');
+        $exportResp->assertHeader('X-Request-Id', 'm6-export-req-001');
+
+        $csv = $exportResp->streamedContent();
+        $this->assertNotSame('', trim($csv));
+
+        $stream = fopen('php://temp', 'r+b');
+        $this->assertNotFalse($stream);
+        fwrite($stream, $csv);
+        rewind($stream);
+
+        $rows = [];
+        while (($row = fgetcsv($stream, 0, ',', '"', '')) !== false) {
+            $rows[] = $row;
+        }
+        fclose($stream);
+
+        // Header + 2 formula probe rows
+        $this->assertCount(3, $rows);
+        $header = $rows[0];
+        $actionColIndex = array_search('action', $header, true);
+        $requestIdColIndex = array_search('request_id', $header, true);
+        $this->assertNotFalse($actionColIndex);
+        $this->assertNotFalse($requestIdColIndex);
+
+        $actionsByRequestId = [];
+        foreach (array_slice($rows, 1) as $dataRow) {
+            $actionsByRequestId[$dataRow[$requestIdColIndex]] = $dataRow[$actionColIndex];
+        }
+
+        $this->assertSame("'=CMD()", $actionsByRequestId['m6-csv-eq-001'] ?? null);
+        $this->assertSame("'+1+1", $actionsByRequestId['m6-csv-plus-001'] ?? null);
+    }
+
+    public function test_strict_ifa_tracking_mode_requires_request_id_or_timestamp(): void
+    {
+        config(['audit_user.security.strict_ifa_tracking' => true]);
+
+        // Missing request_id, X-Request-Id, and timestamp -> 422 in standard envelope
+        $missingResp = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'attendance',
+                'event_type' => 'strict_ifa_probe',
+                'action' => 'Attempt without tracking fields',
+            ]);
+        $this->assertStandardApiEnvelope($missingResp, 422);
+        $this->assertSame('Missing IFA Tracking Field', $missingResp->json('title'));
+        $this->assertArrayHasKey('request_id', (array) $missingResp->json('data.errors'));
+
+        // Supplying timestamp -> 201
+        $withTimestamp = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'attendance',
+                'event_type' => 'strict_ifa_probe',
+                'action' => 'Recorded with explicit timestamp',
+                'timestamp' => '2026-12-05T15:10:00Z',
+            ]);
+        $this->assertStandardApiEnvelope($withTimestamp, 201);
+
+        // Supplying request_id -> 201
+        $withRequestId = $this->withToken($this->tokenFor('admin'))
+            ->postJson('/api/audit-logs', [
+                'module' => 'attendance',
+                'event_type' => 'strict_ifa_probe',
+                'action' => 'Recorded with explicit request_id',
+                'request_id' => 'm6-strict-ifa-001',
+            ]);
+        $this->assertStandardApiEnvelope($withRequestId, 201);
+        $this->assertSame('m6-strict-ifa-001', $withRequestId->json('data.request_id'));
+
+        // Supplying X-Request-Id header -> 201
+        $withHeader = $this->withToken($this->tokenFor('admin'))
+            ->withHeaders(['X-Request-Id' => 'm6-strict-ifa-hdr-001'])
+            ->postJson('/api/audit-logs', [
+                'module' => 'attendance',
+                'event_type' => 'strict_ifa_probe',
+                'action' => 'Recorded with X-Request-Id header',
+            ]);
+        $this->assertStandardApiEnvelope($withHeader, 201);
+        $this->assertSame('m6-strict-ifa-hdr-001', $withHeader->json('data.request_id'));
     }
 }

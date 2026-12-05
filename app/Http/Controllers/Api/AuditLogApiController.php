@@ -21,12 +21,21 @@ use App\Models\User;
 use App\Patterns\Facade\AuditManagementFacade;
 use App\Services\Audit\AuditHashChainService;
 use App\Support\StandardApiResponse;
+use BackedEnum;
+use DomainException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log as SystemLog;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class AuditLogApiController extends Controller
 {
+    private const MAX_EXPORT_ROWS = 5000;
+    private const EXPORT_CHUNK_SIZE = 250;
+
     public function __construct(
         private readonly AuditManagementFacade $auditFacade,
         private readonly AuditHashChainService $hashChainService,
@@ -44,17 +53,11 @@ class AuditLogApiController extends Controller
         $validated = $request->validated();
         $perPage = (int) ($validated['per_page'] ?? 20);
 
-        $paginator = Log::query()
+        $paginator = $this->buildFilteredQuery($validated)
             ->with([
                 'user:id,name,email,role,status',
                 'latestVerification.verifiedBy:id,name,email',
             ])
-            ->forModule($validated['module'] ?? null)
-            ->forEventType($validated['event_type'] ?? null)
-            ->withVerificationStatus($validated['verification_status'] ?? null)
-            ->forActor(isset($validated['user_id']) ? (int) $validated['user_id'] : null)
-            ->inDateRange($validated['date_from'] ?? null, $validated['date_to'] ?? null)
-            ->search($validated['search'] ?? null)
             ->orderByDesc('id')
             ->paginate($perPage);
 
@@ -72,6 +75,139 @@ class AuditLogApiController extends Controller
                 ],
             ],
         );
+    }
+
+    /**
+     * Retrieve aggregated audit log, verification, and blockchain ledger statistics (Faculty Admin only).
+     */
+    public function stats(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Log::class);
+
+        $stats = $this->auditFacade->getAuditStats();
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Audit Statistics Retrieved',
+            desc: 'Aggregated blockchain audit log and ledger integrity statistics retrieved successfully.',
+            data: $stats,
+        );
+    }
+
+    /**
+     * Stream filtered audit logs as UTF-8 CSV with CSV formula injection neutralization (Faculty Admin only).
+     */
+    public function export(AuditLogIndexRequest $request): StreamedResponse
+    {
+        Gate::authorize('export', Log::class);
+
+        $validated = $request->validated();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+        $filename = 'attendchain-audit-logs-'.now()->utc()->format('Ymd-His').'.csv';
+
+        $columns = [
+            'id',
+            'request_id',
+            'timestamp',
+            'actor_id',
+            'actor_name',
+            'actor_email',
+            'actor_role',
+            'module',
+            'event_type',
+            'action',
+            'verification_status',
+            'payload_hash',
+            'previous_hash',
+            'blockchain_provider',
+            'blockchain_block_index',
+            'blockchain_tx_hash',
+            'ai_provider',
+            'ai_summary_status',
+            'summarize_message',
+            'ip',
+        ];
+
+        return response()->stream(function () use ($validated, $columns): void {
+            $handle = fopen('php://output', 'wb');
+            if ($handle === false) {
+                return;
+            }
+
+            try {
+                fputcsv($handle, $columns, ',', '"', '');
+
+                $exported = 0;
+                $lastId = null;
+
+                while ($exported < self::MAX_EXPORT_ROWS) {
+                    $batchSize = min(self::EXPORT_CHUNK_SIZE, self::MAX_EXPORT_ROWS - $exported);
+
+                    $query = $this->buildFilteredQuery($validated)
+                        ->with('user:id,name,email,role');
+
+                    if ($lastId !== null) {
+                        $query->where('id', '<', $lastId);
+                    }
+
+                    $rows = $query
+                        ->orderByDesc('id')
+                        ->limit($batchSize)
+                        ->get();
+
+                    if ($rows->isEmpty()) {
+                        break;
+                    }
+
+                    /** @var Log $log */
+                    foreach ($rows as $log) {
+                        $actorRole = $log->actor_role;
+                        if ($actorRole === null || $actorRole === '') {
+                            $userRole = $log->user?->role;
+                            $actorRole = $userRole instanceof BackedEnum ? $userRole->value : (string) ($userRole ?? '');
+                        }
+
+                        fputcsv($handle, [
+                            $this->sanitizeCsvCell($log->id),
+                            $this->sanitizeCsvCell($log->request_id),
+                            $this->sanitizeCsvCell($log->timestamp?->utc()->format('Y-m-d\TH:i:s\Z')),
+                            $this->sanitizeCsvCell($log->user_id),
+                            $this->sanitizeCsvCell($log->user?->name),
+                            $this->sanitizeCsvCell($log->user?->email),
+                            $this->sanitizeCsvCell($actorRole),
+                            $this->sanitizeCsvCell($log->module),
+                            $this->sanitizeCsvCell($log->event_type),
+                            $this->sanitizeCsvCell($log->action),
+                            $this->sanitizeCsvCell($log->verification_status),
+                            $this->sanitizeCsvCell($log->payload_hash),
+                            $this->sanitizeCsvCell($log->previous_hash),
+                            $this->sanitizeCsvCell($log->blockchain_provider),
+                            $this->sanitizeCsvCell($log->blockchain_block_index),
+                            $this->sanitizeCsvCell($log->blockchain_tx_hash),
+                            $this->sanitizeCsvCell($log->ai_provider),
+                            $this->sanitizeCsvCell($log->ai_summary_status),
+                            $this->sanitizeCsvCell($log->summarize_message),
+                            $this->sanitizeCsvCell($log->ip),
+                        ], ',', '"', '');
+
+                        $exported++;
+                        $lastId = (int) $log->id;
+                    }
+
+                    if ($rows->count() < $batchSize) {
+                        break;
+                    }
+                }
+            } finally {
+                fclose($handle);
+            }
+        }, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'X-Request-Id' => $requestId,
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**
@@ -120,6 +256,20 @@ class AuditLogApiController extends Controller
                     desc: 'HMAC signature verification or replay timestamp window validation failed.',
                 );
             }
+        }
+
+        if ((bool) config('audit_user.security.strict_ifa_tracking', false) && ! $this->hasClientTrackingField($request)) {
+            return StandardApiResponse::error(
+                request: $request,
+                status: 422,
+                title: 'Missing IFA Tracking Field',
+                desc: 'Strict IFA mode requires a request_id (or X-Request-Id header) or timestamp field.',
+                data: [
+                    'errors' => [
+                        'request_id' => ['Provide request_id or timestamp for IFA request tracking.'],
+                    ],
+                ],
+            );
         }
 
         $validated = $request->validated();
@@ -196,22 +346,83 @@ class AuditLogApiController extends Controller
         ]);
 
         $isValid = (bool) $verification->is_valid;
+        $isUnanchored = ! $isValid && $updatedLog?->verification_status === Log::VERIFICATION_UNANCHORED;
+
+        $title = match (true) {
+            $isValid => 'Audit Log Verified',
+            $isUnanchored => 'Audit Log Unanchored',
+            default => 'Audit Log Tampering Detected',
+        };
+
+        $desc = match (true) {
+            $isValid => sprintf('Audit log #%d passed hash-chain and blockchain proof verification.', (int) $log->id),
+            $isUnanchored => sprintf(
+                'Audit log #%d passed local hash-chain verification but is not yet anchored on a blockchain ledger.',
+                (int) $log->id
+            ),
+            default => sprintf(
+                'Audit log #%d failed integrity verification: %s',
+                (int) $log->id,
+                (string) ($verification->discrepancy_reason ?? 'Cryptographic hash mismatch.')
+            ),
+        };
 
         return StandardApiResponse::ok(
             request: $request,
-            title: $isValid ? 'Audit Log Verified' : 'Audit Log Tampering Detected',
-            desc: $isValid
-                ? sprintf('Audit log #%d passed hash-chain and blockchain proof verification.', (int) $log->id)
-                : sprintf(
-                    'Audit log #%d failed integrity verification: %s',
-                    (int) $log->id,
-                    (string) ($verification->discrepancy_reason ?? 'Cryptographic hash mismatch.')
-                ),
+            title: $title,
+            desc: $desc,
             data: [
                 'is_valid' => $isValid,
                 'verification' => (new AuditVerificationResource($verification))->resolve($request),
                 'audit_log' => (new AuditLogResource($updatedLog))->resolve($request),
             ],
+        );
+    }
+
+    /**
+     * Anchor an unanchored audit log onto the active blockchain ledger (Faculty Admin only).
+     */
+    public function anchor(Request $request, Log $log): JsonResponse
+    {
+        Gate::authorize('anchor', $log);
+
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        try {
+            $anchoredLog = $this->auditFacade->reanchorLog($log, $request->user(), $requestId);
+        } catch (DomainException $exception) {
+            return StandardApiResponse::error(
+                request: $request,
+                status: 409,
+                title: 'Audit Log Cannot Be Anchored',
+                desc: $exception->getMessage(),
+                data: ['log_id' => (int) $log->id],
+            );
+        } catch (Throwable $exception) {
+            SystemLog::warning('AuditLogApiController re-anchor failed', [
+                'log_id' => (int) $log->id,
+                'request_id' => $requestId,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return StandardApiResponse::error(
+                request: $request,
+                status: 502,
+                title: 'Blockchain Anchor Failed',
+                desc: 'Unable to anchor audit log onto the active blockchain ledger. Please try again later.',
+                data: ['log_id' => (int) $log->id],
+            );
+        }
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Audit Log Anchored',
+            desc: sprintf(
+                'Audit log #%d anchored to blockchain ledger (%s) successfully.',
+                (int) $anchoredLog->id,
+                (string) ($anchoredLog->blockchain_provider ?? 'unknown')
+            ),
+            data: (new AuditLogResource($anchoredLog))->resolve($request),
         );
     }
 
@@ -225,13 +436,26 @@ class AuditLogApiController extends Controller
         $requestId = StandardApiResponse::resolveRequestId($request);
         $report = $this->auditFacade->verifyFullChain($request->user(), $requestId);
         $isValid = (bool) ($report['is_valid'] ?? false);
+        $hasTampering = (int) ($report['tampered_logs_count'] ?? 0) > 0;
+        $hasUnanchored = (int) ($report['unanchored_logs_count'] ?? 0) > 0;
+        $activeLedgerValid = (bool) ($report['ledger_integrity']['valid'] ?? false);
+
+        $title = match (true) {
+            $isValid => 'Audit Chain Verified',
+            ! $hasTampering && $hasUnanchored && $activeLedgerValid => 'Audit Chain Contains Unanchored Logs',
+            default => 'Audit Chain Integrity Violation Detected',
+        };
+
+        $desc = match (true) {
+            $isValid => 'All chained audit log records and blockchain ledger blocks passed integrity checks.',
+            ! $hasTampering && $hasUnanchored && $activeLedgerValid => 'Local hash chain is intact, but one or more audit logs are not yet anchored on a blockchain ledger.',
+            default => 'Integrity violations were detected across one or more audit logs or blockchain blocks.',
+        };
 
         return StandardApiResponse::ok(
             request: $request,
-            title: $isValid ? 'Audit Chain Verified' : 'Audit Chain Integrity Violation Detected',
-            desc: $isValid
-                ? 'All chained audit log records and blockchain ledger blocks passed integrity checks.'
-                : 'Integrity violations were detected across one or more audit logs or blockchain blocks.',
+            title: $title,
+            desc: $desc,
             data: $report,
         );
     }
@@ -251,5 +475,77 @@ class AuditLogApiController extends Controller
             desc: sprintf('Audit log #%d narrative summary regenerated successfully.', (int) $log->id),
             data: (new AuditLogResource($updatedLog))->resolve($request),
         );
+    }
+
+    /**
+     * Build a filtered Log Eloquent query shared by index() and export().
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function buildFilteredQuery(array $validated): Builder
+    {
+        return Log::query()
+            ->forModule($validated['module'] ?? null)
+            ->forEventType($validated['event_type'] ?? null)
+            ->withVerificationStatus($validated['verification_status'] ?? null)
+            ->forActor(isset($validated['user_id']) ? (int) $validated['user_id'] : null)
+            ->inDateRange($validated['date_from'] ?? null, $validated['date_to'] ?? null)
+            ->search($validated['search'] ?? null);
+    }
+
+    /**
+     * Confirm whether the client explicitly supplied an IFA request tracking field.
+     */
+    private function hasClientTrackingField(Request $request): bool
+    {
+        $candidates = [
+            $request->header('X-Request-Id'),
+            $request->input('request_id'),
+            $request->input('timestamp'),
+            $request->input('timeStamp'),
+        ];
+
+        foreach ($candidates as $value) {
+            if (is_string($value) && trim($value) !== '') {
+                return true;
+            }
+
+            if (is_int($value) || is_float($value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Neutralize spreadsheet CSV formula injection by prefixing risky leading characters with "'".
+     */
+    private function sanitizeCsvCell(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        $string = (string) $value;
+        if ($string === '') {
+            return '';
+        }
+
+        $triggerChars = ['=', '+', '-', '@', "\t", "\r"];
+        if (in_array($string[0], $triggerChars, true)) {
+            return "'".$string;
+        }
+
+        $trimmedLeft = ltrim($string, ' ');
+        if ($trimmedLeft !== '' && in_array($trimmedLeft[0], $triggerChars, true)) {
+            return "'".$string;
+        }
+
+        return $string;
     }
 }

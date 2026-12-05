@@ -33,6 +33,7 @@ return [
         'hmac_secret' => env('ATTENDCHAIN_AUDIT_HMAC_SECRET', ''),
         'replay_window_seconds' => (int) env('ATTENDCHAIN_AUDIT_REPLAY_WINDOW', 300),
         'parent_invite_ttl_minutes' => (int) env('ATTENDCHAIN_PARENT_INVITE_TTL_MINUTES', 60),
+        'strict_ifa_tracking' => (bool) env('ATTENDCHAIN_STRICT_IFA_TRACKING', false),
     ],
 
     'integration' => [
@@ -40,6 +41,11 @@ return [
         'notification_base_url' => env('ATTENDCHAIN_MODULE5_URL', 'http://127.0.0.1:8000'),
         'catalog_http_enabled' => (bool) env('ATTENDCHAIN_MODULE1_HTTP_ENABLED', false),
         'catalog_base_url' => env('ATTENDCHAIN_MODULE1_URL', 'http://127.0.0.1:8000'),
+        'catalog_bearer_token' => env('ATTENDCHAIN_MODULE1_BEARER_TOKEN', ''),
+        'allowed_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS', '127.0.0.1,localhost'))
+        ))),
     ],
 
     'rate_limits' => [

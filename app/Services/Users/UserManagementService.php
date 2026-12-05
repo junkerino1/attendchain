@@ -99,7 +99,8 @@ class UserManagementService
         array $payload,
         ?string $ip = null,
         ?string $ua = null,
-        ?string $requestId = null
+        ?string $requestId = null,
+        ?string $callerBearerToken = null
     ): ProvisionedUserAccount {
         $role = $this->normalizeRoleFilter((string) ($payload['role'] ?? ''));
         if ($role === null) {
@@ -108,7 +109,7 @@ class UserManagementService
             ]);
         }
 
-        $this->verifyAcademicCatalogReferences($role, $payload, $requestId);
+        $this->verifyAcademicCatalogReferences($role, $payload, $requestId, $callerBearerToken);
 
         $creator = $this->resolveCreator($role);
         $provisioned = $creator->provision($payload);
@@ -390,6 +391,104 @@ class UserManagementService
         ];
     }
 
+    /**
+     * Generate a CSPRNG 64-hex personal API bearer token, persisting only its SHA-256 hash
+     * and recording the rotation event in Module 6 without ever logging the plaintext secret.
+     *
+     * @return array<string, mixed>
+     */
+    public function rotateApiToken(
+        User $user,
+        ?string $ip = null,
+        ?string $ua = null,
+        ?string $requestId = null
+    ): array {
+        $rawPrevious = $user->getRawOriginal('api_token_hash');
+        $hadPrevious = $rawPrevious !== null && $rawPrevious !== '';
+
+        $plainToken = bin2hex(random_bytes(32));
+        $tokenPrefix = substr($plainToken, 0, 8);
+        $maskedPrefix = $tokenPrefix.'...';
+
+        $user->forceFill([
+            'api_token_hash' => hash('sha256', $plainToken),
+        ])->save();
+
+        $rotatedAt = now()->utc();
+
+        $auditLog = $this->auditFacade->recordAuditEvent(
+            actor: $user,
+            module: 'users',
+            eventType: 'api_token_rotated',
+            action: sprintf('Rotated API bearer token for %s', $user->email),
+            payload: [
+                'user_id' => $user->id,
+                'token_prefix' => $tokenPrefix,
+                'masked_prefix' => $maskedPrefix,
+                'replaced_existing' => $hadPrevious,
+            ],
+            ipAddress: $ip,
+            userAgent: $ua,
+            requestId: $requestId,
+            anchorOnBlockchain: true,
+            generateAiSummary: true,
+        );
+
+        return [
+            'user_id' => (int) $user->id,
+            'token_type' => 'Bearer',
+            'access_token' => $plainToken,
+            'token_prefix' => $tokenPrefix,
+            'rotated_at' => $rotatedAt->format('Y-m-d\TH:i:s\Z'),
+            'audit_log_id' => (int) $auditLog->id,
+        ];
+    }
+
+    /**
+     * Revoke the user's active opaque API bearer token hash and record the event in Module 6.
+     *
+     * @return array<string, mixed>
+     */
+    public function revokeApiToken(
+        User $user,
+        ?string $ip = null,
+        ?string $ua = null,
+        ?string $requestId = null
+    ): array {
+        $rawTokenHash = $user->getRawOriginal('api_token_hash');
+        $hadToken = $rawTokenHash !== null && $rawTokenHash !== '';
+
+        $user->forceFill([
+            'api_token_hash' => null,
+        ])->save();
+
+        $revokedAt = now()->utc();
+
+        $auditLog = $this->auditFacade->recordAuditEvent(
+            actor: $user,
+            module: 'users',
+            eventType: 'api_token_revoked',
+            action: sprintf('Revoked API bearer token for %s', $user->email),
+            payload: [
+                'user_id' => $user->id,
+                'had_active_token' => $hadToken,
+            ],
+            ipAddress: $ip,
+            userAgent: $ua,
+            requestId: $requestId,
+            anchorOnBlockchain: true,
+            generateAiSummary: true,
+        );
+
+        return [
+            'user_id' => (int) $user->id,
+            'revoked' => true,
+            'had_active_token' => $hadToken,
+            'revoked_at' => $revokedAt->format('Y-m-d\TH:i:s\Z'),
+            'audit_log_id' => (int) $auditLog->id,
+        ];
+    }
+
     private function resolveCreator(UserRole $role): AbstractUserAccountCreator
     {
         return match ($role) {
@@ -415,11 +514,15 @@ class UserManagementService
      *
      * @param  array<string, mixed>  $payload
      */
-    private function verifyAcademicCatalogReferences(UserRole $role, array $payload, ?string $requestId): void
-    {
+    private function verifyAcademicCatalogReferences(
+        UserRole $role,
+        array $payload,
+        ?string $requestId,
+        ?string $callerBearerToken = null
+    ): void {
         if ($role === UserRole::Student) {
             $cohortId = filter_var($payload['cohort_id'] ?? null, FILTER_VALIDATE_INT);
-            if ($cohortId === false || $cohortId <= 0 || $this->catalogClient->verifyCohortExists((int) $cohortId, $requestId) === null) {
+            if ($cohortId === false || $cohortId <= 0 || $this->catalogClient->verifyCohortExists((int) $cohortId, $requestId, $callerBearerToken) === null) {
                 throw ValidationException::withMessages([
                     'cohort_id' => ['Selected cohort was not found in the academic catalog.'],
                 ]);
@@ -428,7 +531,7 @@ class UserManagementService
 
         if ($role === UserRole::Tutor) {
             $facultyId = filter_var($payload['faculty_id'] ?? null, FILTER_VALIDATE_INT);
-            if ($facultyId === false || $facultyId <= 0 || $this->catalogClient->verifyFacultyExists((int) $facultyId, $requestId) === null) {
+            if ($facultyId === false || $facultyId <= 0 || $this->catalogClient->verifyFacultyExists((int) $facultyId, $requestId, $callerBearerToken) === null) {
                 throw ValidationException::withMessages([
                     'faculty_id' => ['Selected faculty was not found in the academic catalog.'],
                 ]);
@@ -437,7 +540,7 @@ class UserManagementService
 
         if ($role === UserRole::Admin && isset($payload['faculty_id']) && $payload['faculty_id'] !== '') {
             $facultyId = filter_var($payload['faculty_id'], FILTER_VALIDATE_INT);
-            if ($facultyId === false || $facultyId <= 0 || $this->catalogClient->verifyFacultyExists((int) $facultyId, $requestId) === null) {
+            if ($facultyId === false || $facultyId <= 0 || $this->catalogClient->verifyFacultyExists((int) $facultyId, $requestId, $callerBearerToken) === null) {
                 throw ValidationException::withMessages([
                     'faculty_id' => ['Selected faculty was not found in the academic catalog.'],
                 ]);

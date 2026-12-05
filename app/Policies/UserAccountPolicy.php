@@ -9,6 +9,7 @@
 namespace App\Policies;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
+use App\Models\ParentLinkInvitation;
 use App\Models\Student;
 use App\Models\User;
 
@@ -66,6 +67,21 @@ class UserAccountPolicy
     public function acceptParentInvitation(User $actor): bool
     {
         return $this->userAccessGateway->resolveRole($actor) === 'parent';
+    }
+
+    public function revokeParentInvitation(User $actor, ParentLinkInvitation $invitation): bool
+    {
+        if ($this->isAdmin($actor)) {
+            return true;
+        }
+
+        if ($invitation->created_by_user_id !== null && (int) $invitation->created_by_user_id === (int) $actor->id) {
+            return true;
+        }
+
+        return $this->userAccessGateway->resolveRole($actor) === 'student'
+            && $actor->student !== null
+            && (int) $actor->student->id === (int) $invitation->student_id;
     }
 
     public function revokeParentLink(User $actor, Student $student, ?User $parentUser = null): bool

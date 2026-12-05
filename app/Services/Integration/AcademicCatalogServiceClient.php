@@ -4,7 +4,8 @@
  * Author: Leong Kai Sheng
  * Module: Module 7 - User Module & Parent-Student Linking (Web Service Consumption #2)
  * Description: REST Web Service client consuming Module 1 academic catalog endpoints (/api/faculty and /api/programme)
- *              with Bearer auth, X-Request-Id, timestamp, timeouts/retries, and local Eloquent fallback.
+ *              with strict SSRF allowlist validation, Bearer auth forwarding, X-Request-Id, timestamp,
+ *              timeouts/retries, and local Eloquent fallback.
  */
 
 namespace App\Services\Integration;
@@ -16,6 +17,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log as FrameworkLog;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 class AcademicCatalogServiceClient
@@ -32,10 +34,10 @@ class AcademicCatalogServiceClient
      *
      * @return list<array<string, mixed>>
      */
-    public function listFaculties(?string $requestId = null): array
+    public function listFaculties(?string $requestId = null, ?string $callerBearerToken = null): array
     {
         if ($this->isHttpEnabled()) {
-            $remote = $this->fetchFacultiesViaHttp($requestId);
+            $remote = $this->fetchFacultiesViaHttp($requestId, $callerBearerToken);
             if ($remote !== null) {
                 $this->lastSource = 'module1_http';
 
@@ -64,14 +66,14 @@ class AcademicCatalogServiceClient
      *
      * @return array<string, mixed>|null
      */
-    public function verifyFacultyExists(int $facultyId, ?string $requestId = null): ?array
+    public function verifyFacultyExists(int $facultyId, ?string $requestId = null, ?string $callerBearerToken = null): ?array
     {
         if ($facultyId <= 0) {
             return null;
         }
 
         if ($this->isHttpEnabled()) {
-            $remoteFaculties = $this->fetchFacultiesViaHttp($requestId);
+            $remoteFaculties = $this->fetchFacultiesViaHttp($requestId, $callerBearerToken);
             if ($remoteFaculties !== null) {
                 $this->lastSource = 'module1_http';
 
@@ -105,14 +107,14 @@ class AcademicCatalogServiceClient
      *
      * @return array<string, mixed>|null
      */
-    public function verifyCohortExists(int $cohortId, ?string $requestId = null): ?array
+    public function verifyCohortExists(int $cohortId, ?string $requestId = null, ?string $callerBearerToken = null): ?array
     {
         if ($cohortId <= 0) {
             return null;
         }
 
         if ($this->isHttpEnabled()) {
-            $remoteProgrammes = $this->fetchProgrammesViaHttp($requestId);
+            $remoteProgrammes = $this->fetchProgrammesViaHttp($requestId, $callerBearerToken);
             if ($remoteProgrammes !== null) {
                 $this->lastSource = 'module1_http';
 
@@ -165,6 +167,55 @@ class AcademicCatalogServiceClient
         ];
     }
 
+    /**
+     * Reject non-HTTP(S) schemes, embedded URL credentials, and hosts outside the SSRF allowlist.
+     *
+     * @throws RuntimeException
+     */
+    public function assertSafeCatalogUrl(string $url): void
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts)) {
+            throw new RuntimeException('Malformed academic catalog service URL.');
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            throw new RuntimeException('Academic catalog endpoint scheme is not permitted.');
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new RuntimeException('Credentials in academic catalog endpoint URL are not permitted.');
+        }
+
+        $host = strtolower(trim((string) ($parts['host'] ?? '')));
+        $allowedHosts = array_values(array_filter(
+            array_map(
+                static fn (mixed $item): string => strtolower(trim((string) $item)),
+                (array) config('audit_user.integration.allowed_hosts', ['127.0.0.1', 'localhost'])
+            ),
+            static fn (string $item): bool => $item !== ''
+        ));
+
+        if ($host === '' || ! in_array($host, $allowedHosts, true)) {
+            throw new RuntimeException(sprintf('Academic catalog endpoint host "%s" is blocked by SSRF allowlist.', $host));
+        }
+    }
+
+    /**
+     * Check whether the provided academic catalog endpoint URL passes strict SSRF validation.
+     */
+    public function isAllowedUrl(string $url): bool
+    {
+        try {
+            $this->assertSafeCatalogUrl($url);
+
+            return true;
+        } catch (RuntimeException) {
+            return false;
+        }
+    }
+
     private function isHttpEnabled(): bool
     {
         return (bool) config('audit_user.integration.catalog_http_enabled', false);
@@ -173,9 +224,9 @@ class AcademicCatalogServiceClient
     /**
      * @return list<array<string, mixed>>|null
      */
-    private function fetchFacultiesViaHttp(?string $requestId): ?array
+    private function fetchFacultiesViaHttp(?string $requestId, ?string $callerBearerToken = null): ?array
     {
-        $payload = $this->getJson('/api/faculty', $requestId);
+        $payload = $this->getJson('/api/faculty', $requestId, $callerBearerToken);
         if ($payload === null) {
             return null;
         }
@@ -205,9 +256,9 @@ class AcademicCatalogServiceClient
     /**
      * @return list<array<string, mixed>>|null
      */
-    private function fetchProgrammesViaHttp(?string $requestId): ?array
+    private function fetchProgrammesViaHttp(?string $requestId, ?string $callerBearerToken = null): ?array
     {
-        $payload = $this->getJson('/api/programme', $requestId);
+        $payload = $this->getJson('/api/programme', $requestId, $callerBearerToken);
         if ($payload === null) {
             return null;
         }
@@ -223,7 +274,7 @@ class AcademicCatalogServiceClient
     /**
      * @return array<string, mixed>|null
      */
-    private function getJson(string $path, ?string $requestId): ?array
+    private function getJson(string $path, ?string $requestId, ?string $callerBearerToken = null): ?array
     {
         $baseUrl = rtrim((string) config('audit_user.integration.catalog_base_url', 'http://127.0.0.1:8000'), '/');
         if ($baseUrl === '') {
@@ -235,7 +286,9 @@ class AcademicCatalogServiceClient
         $timestamp = now()->utc()->format('Y-m-d\TH:i:s\Z');
 
         try {
-            $response = $this->buildClient($correlationId, $timestamp)->get($url, [
+            $this->assertSafeCatalogUrl($url);
+
+            $response = $this->buildClient($correlationId, $timestamp, $callerBearerToken)->get($url, [
                 'timestamp' => $timestamp,
             ]);
 
@@ -252,7 +305,7 @@ class AcademicCatalogServiceClient
             ]);
         } catch (Throwable $exception) {
             FrameworkLog::warning('AcademicCatalogServiceClient HTTP error, falling back to Eloquent.', [
-                'url' => $url,
+                'url' => $this->redactUrlCredentials($url),
                 'request_id' => $correlationId,
                 'error' => $exception->getMessage(),
             ]);
@@ -261,12 +314,19 @@ class AcademicCatalogServiceClient
         return null;
     }
 
-    private function buildClient(string $requestId, string $timestamp): PendingRequest
+    private function buildClient(string $requestId, string $timestamp, ?string $callerBearerToken = null): PendingRequest
     {
         $timeout = (int) config('attendchain.integration.http_timeout_seconds', 5);
         $retries = (int) config('attendchain.integration.http_retry_times', 2);
-        $token = (string) (config('audit_user.integration.catalog_bearer_token')
-            ?: config('attendchain.integration.internal_api_token', ''));
+
+        if ($callerBearerToken !== null && trim($callerBearerToken) !== '') {
+            $token = trim($callerBearerToken);
+        } else {
+            $configuredCatalogToken = trim((string) config('audit_user.integration.catalog_bearer_token', ''));
+            $token = $configuredCatalogToken !== ''
+                ? $configuredCatalogToken
+                : trim((string) config('attendchain.integration.internal_api_token', ''));
+        }
 
         $client = Http::acceptJson()
             ->withHeaders([
@@ -281,5 +341,20 @@ class AcademicCatalogServiceClient
         }
 
         return $client;
+    }
+
+    private function redactUrlCredentials(string $url): string
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts) || (! isset($parts['user']) && ! isset($parts['pass']))) {
+            return $url;
+        }
+
+        $scheme = isset($parts['scheme']) ? $parts['scheme'].'://' : '';
+        $host = $parts['host'] ?? '';
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $path = $parts['path'] ?? '';
+
+        return $scheme.'[REDACTED]@'.$host.$port.$path;
     }
 }

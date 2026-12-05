@@ -958,7 +958,7 @@ class AttendChainOpenApiBuilder
                         $requestIdHeader,
                         $this->queryParam('module', 'string', 'Filter by source module (e.g. `users`, `attendance`, `leave`, `timetables`)', false),
                         $this->queryParam('event_type', 'string', 'Filter by event type (e.g. `user_provisioned`, `user_login`)', false),
-                        $this->queryParam('verification_status', 'string', 'Filter by cryptographic verification status', false, null, Log::VERIFICATION_STATUSES),
+                        $this->queryParam('verification_status', 'string', 'Filter by cryptographic verification status (`pending`, `verified`, `tampered`, `unanchored`, `failed`)', false, null, Log::VERIFICATION_STATUSES),
                         $this->queryParam('user_id', 'integer', 'Filter by actor user ID', false),
                         $this->queryParam('date_from', 'string', 'Filter logs on or after date (`YYYY-MM-DD`)', false, null, null, 'date'),
                         $this->queryParam('date_to', 'string', 'Filter logs on or before date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
@@ -978,7 +978,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Record a redacted, SHA-256 chained, blockchain-anchored & AI-summarized audit log',
-                    'description' => 'Sanitizes PII/secrets and prompt-injection directives via `AuditPayloadRedactor`, computes canonical SHA-256 hash chain via `AuditHashChainService`, anchors digest through `BlockchainLedgerInterface` (Object Adapter), and summarizes via `AiLogSummarizerInterface`. Accepts authenticated users (`faculty_admin`, `tutor`, `student`, `parent`) or `internal_service` token (requires `actor_user_id`). Enforces optional HMAC-SHA256 replay defense (`X-Audit-Signature`, `X-Audit-Timestamp`) when `ATTENDCHAIN_AUDIT_HMAC_SECRET` is configured and idempotent `request_id` uniqueness (`409 Conflict`). Rate limit: `module6-audit-write` (20 req/min).',
+                    'description' => 'Sanitizes PII/secrets and prompt-injection directives via `AuditPayloadRedactor`, computes canonical SHA-256 hash chain inside a short row-locked transaction (`latestPreviousHash(lockForUpdate: true)`) via `AuditHashChainService`, anchors digest outside the DB lock through `BlockchainLedgerInterface` (Object Adapter), and summarizes via `AiLogSummarizerInterface`. Logs created with `anchor_on_blockchain: false` are stored as `unanchored` (not `tampered`). Accepts authenticated users (`faculty_admin`, `tutor`, `student`, `parent`) or `internal_service` token (requires `actor_user_id`). Enforces optional HMAC-SHA256 replay defense (`X-Audit-Signature`, `X-Audit-Timestamp`) when `ATTENDCHAIN_AUDIT_HMAC_SECRET` is configured, optional strict IFA tracking (`ATTENDCHAIN_STRICT_IFA_TRACKING=true` requires client-supplied `request_id` / `X-Request-Id` or `timestamp`, returning `422` if omitted), and idempotent `request_id` uniqueness (`409 Conflict`). Rate limit: `module6-audit-write` (20 req/min).',
                     'security' => $sec,
                     'parameters' => [
                         $requestIdHeader,
@@ -1007,11 +1007,65 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            '/api/audit-logs/stats' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get aggregated audit log KPIs and live blockchain ledger integrity',
+                    'description' => 'Computes pure Eloquent aggregated KPI summary across all audit logs: total logs, counts grouped by `verification_status` (including `unanchored`), `module`, `blockchain_provider`, and `ai_summary_status`, total `AuditVerification` checks, `latest_log_at`, active blockchain/AI adapter drivers & providers, and live `ledger_integrity`. Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Aggregated audit KPIs and ledger integrity snapshot (`StandardApiEnvelope`)', 'AuditStatsEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/export' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Export filtered audit logs as streamed UTF-8 CSV',
+                    'description' => 'Streams up to 5,000 filtered audit log rows (`chunk = 250`) as downloadable `text/csv; charset=UTF-8` with spreadsheet CSV formula-injection neutralization (prefixes risky leading `=`, `+`, `-`, `@`, tab, or CR characters with `\'`). Supports the same query filters as `GET /api/audit-logs`. Returns `Content-Disposition: attachment`, `Cache-Control: no-store, no-cache, must-revalidate`, `X-Content-Type-Options: nosniff`, and echoed `X-Request-Id`. Restricted to `faculty_admin` (`AuditLogPolicy::export`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('module', 'string', 'Filter by source module (e.g. `users`, `attendance`, `leave`, `timetables`)', false),
+                        $this->queryParam('event_type', 'string', 'Filter by event type (e.g. `user_provisioned`, `user_login`)', false),
+                        $this->queryParam('verification_status', 'string', 'Filter by cryptographic verification status (`pending`, `verified`, `tampered`, `unanchored`, `failed`)', false, null, Log::VERIFICATION_STATUSES),
+                        $this->queryParam('user_id', 'integer', 'Filter by actor user ID', false),
+                        $this->queryParam('date_from', 'string', 'Filter logs on or after date (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('date_to', 'string', 'Filter logs on or before date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
+                        $this->queryParam('search', 'string', 'Search across action, summary, module, event_type, request_id, and hashes', false),
+                        $this->queryParam('per_page', 'integer', 'Optional shared filter param (1-100; export caps total rows at 5,000)', false, 20),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => [
+                            'description' => 'Streamed UTF-8 CSV download (`text/csv; charset=UTF-8`, formula-injection sanitized, up to 5,000 rows)',
+                            'content' => [
+                                'text/csv' => [
+                                    'schema' => ['type' => 'string', 'format' => 'binary'],
+                                ],
+                            ],
+                        ],
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
             '/api/audit-logs/verify-chain' => [
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Verify full audit hash chain and underlying blockchain ledger integrity',
-                    'description' => 'Iterates through all chained `Log` records in chronological order, recomputing SHA-256 payload digests, validating `previous_hash` links, and auditing the active `BlockchainLedgerInterface` ledger (`LocalBlockchainApiAdapter` or `EmbeddedHashChainAdapter`). Dispatches critical tampering alerts to admins via Module 5 if violations occur. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
+                    'description' => 'Iterates through all chained `Log` records in chronological order, recomputing SHA-256 payload digests, validating `previous_hash` links, resolving the original `BlockchainLedgerInterface` adapter per log provider (`provider_ledgers`), separating `unanchored` logs from `tampered` logs, and emitting at most ONE consolidated critical admin alert via Module 5 (`notifyAdminsOfChainAuditFailure`) if tampering or ledger failure occurs. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
                     'security' => $sec,
                     'parameters' => [
                         $requestIdHeader,
@@ -1049,7 +1103,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Verify cryptographic hash-chain and blockchain proof for a single audit log',
-                    'description' => 'Recomputes the canonical SHA-256 digest of the target `Log`, validates its `previous_hash` chain link, verifies the anchored digest on the blockchain ledger, persists an `AuditVerification` record, and alerts all active admins via Module 5 if tampering is detected. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
+                    'description' => 'Recomputes the canonical SHA-256 digest of the target `Log`, validates its `previous_hash` chain link, verifies the anchored digest against the matching per-provider `BlockchainLedgerInterface` adapter, and persists an `AuditVerification` record. Logs whose local hash-chain is intact without a `blockchain_tx_hash` are classified as `unanchored` (no false tampering alert); genuine tampering sets `tampered` and alerts active admins via Module 5. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('log', 'integer', 'Audit log record ID to verify', 1),
@@ -1063,6 +1117,27 @@ class AttendChainOpenApiBuilder
                         '404' => $this->errorRef('StandardNotFound'),
                         '422' => $this->errorRef('StandardValidationError'),
                         '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/{log}/anchor' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Re-anchor an unanchored, pending, or failed audit log onto the active blockchain ledger',
+                    'description' => 'Confirms the target `Log` is not already anchored and passes local SHA-256 `payload_hash` and `previous_hash` chain-link verification (`409 Conflict` if already anchored or tampered), anchors its digest via the active `BlockchainLedgerInterface` adapter (`502 Bad Gateway` if ledger unavailable), updates anchor metadata without mutating hashed fields, and persists a verified `AuditVerification` row. Restricted to `faculty_admin` (`AuditLogPolicy::anchor`). Rate limit: `module6-audit-write` (20 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('log', 'integer', 'Unanchored audit log record ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Audit log anchored and verified (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                        '502' => $this->errorRef('StandardBadGateway'),
                     ],
                 ],
             ],
@@ -1115,6 +1190,32 @@ class AttendChainOpenApiBuilder
                     'parameters' => [$requestIdHeader],
                     'responses' => [
                         '200' => $this->jsonResponse('Authenticated user profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/me/token' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Rotate or issue a one-time personal API Bearer token',
+                    'description' => 'Generates a CSPRNG 64-character hex API Bearer token (`bin2hex(random_bytes(32))`), persists ONLY its SHA-256 digest in `users.api_token_hash` (immediately invalidating any prior opaque token), anchors an `api_token_rotated` audit event in Module 6 containing only the 8-char prefix (never plaintext), and returns `Cache-Control: no-store`. The `access_token` is displayed once. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '201' => $this->jsonResponse('One-time personal API Bearer token issued (`StandardApiEnvelope`, `Cache-Control: no-store`)', 'RotateApiTokenEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+                'delete' => [
+                    'tags' => [$tag],
+                    'summary' => 'Revoke active personal API Bearer token (logout)',
+                    'description' => 'Clears `users.api_token_hash` to immediately revoke the authenticated user\'s opaque API Bearer token, anchors an `api_token_revoked` audit event in Module 6, and returns `Cache-Control: no-store`. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Personal API Bearer token revoked (`StandardApiEnvelope`, `Cache-Control: no-store`)', 'RevokeApiTokenEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
@@ -1216,6 +1317,27 @@ class AttendChainOpenApiBuilder
                         '403' => $this->errorRef('StandardForbidden'),
                         '404' => $this->errorRef('StandardNotFound'),
                         '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/invitations/{invitation}' => [
+                'delete' => [
+                    'tags' => [$tag],
+                    'summary' => 'Revoke a pending parent-student link invitation',
+                    'description' => 'Acquires a row lock (`lockForUpdate`) inside a database transaction to transition a `pending` invitation to `revoked` and anchors a `parent_link_invitation_revoked` audit log in Module 6. Returns `409 Conflict` if already accepted or revoked, and `410 Gone` if already expired. Enforces `UserAccountPolicy::revokeParentInvitation` (`faculty_admin`, invitation creator, or target `student`). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('invitation', 'integer', 'Parent link invitation ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Parent link invitation revoked (`StandardApiEnvelope`)', 'RevokeParentInvitationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '410' => $this->errorRef('StandardGone'),
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
@@ -1660,6 +1782,22 @@ class AttendChainOpenApiBuilder
                             'ip_addr' => '127.0.0.1',
                             'timestamp' => '2026-12-05T08:00:00Z',
                             'data' => ['retry_after' => 60],
+                        ],
+                    ],
+                ],
+            ],
+            'StandardBadGateway' => [
+                'description' => 'Upstream blockchain ledger provider failed or is unreachable (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 502,
+                            'title' => 'Blockchain Anchor Failed',
+                            'desc' => 'Unable to anchor audit log onto the active blockchain ledger. Please try again later.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => ['log_id' => 1],
                         ],
                     ],
                 ],
@@ -2456,9 +2594,9 @@ class AttendChainOpenApiBuilder
                         'description' => 'Structured event payload (automatically redacted for secrets/PII and prompt-injection directives by `AuditPayloadRedactor`).',
                         'example' => ['offering_code' => 'BMIT3173-202610', 'present_count' => 28, 'absent_count' => 2],
                     ],
-                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'IFA idempotency & correlation ID (duplicate returns 409 Conflict).', 'example' => 'req-audit-20261205-001'],
-                    'timestamp' => ['type' => 'string', 'nullable' => true, 'maxLength' => 40, 'format' => 'date-time', 'description' => 'IFA UTC request timestamp (also used for HMAC replay window when X-Audit-Timestamp omitted).', 'example' => '2026-12-05T08:00:00Z'],
-                    'anchor_on_blockchain' => ['type' => 'boolean', 'default' => true, 'example' => true],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'IFA idempotency & correlation ID (duplicate returns 409 Conflict). When `ATTENDCHAIN_STRICT_IFA_TRACKING=true`, clients must supply `request_id` (or `X-Request-Id` header) or `timestamp` (else 422).', 'example' => 'req-audit-20261205-001'],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'maxLength' => 40, 'format' => 'date-time', 'description' => 'IFA UTC request timestamp (also used for HMAC replay window when X-Audit-Timestamp omitted, and satisfies `ATTENDCHAIN_STRICT_IFA_TRACKING=true`).', 'example' => '2026-12-05T08:00:00Z'],
+                    'anchor_on_blockchain' => ['type' => 'boolean', 'default' => true, 'description' => 'When `false`, persists the hash-chained log with `verification_status = unanchored` (eligible for later anchoring via `POST /api/audit-logs/{log}/anchor`).', 'example' => true],
                     'generate_ai_summary' => ['type' => 'boolean', 'default' => true, 'example' => true],
                 ],
             ],
@@ -2576,6 +2714,64 @@ class AttendChainOpenApiBuilder
                     ],
                 ]
             ),
+            'LedgerIntegritySummary' => [
+                'type' => 'object',
+                'properties' => [
+                    'valid' => ['type' => 'boolean', 'example' => true],
+                    'block_count' => ['type' => 'integer', 'example' => 6],
+                    'head_hash' => ['type' => 'string', 'nullable' => true],
+                    'broken_indices' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                    'errors' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'provider' => ['type' => 'string', 'example' => 'embedded_hash_chain'],
+                ],
+            ],
+            'AuditStatsEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Statistics Retrieved',
+                'Aggregated blockchain audit log and ledger integrity statistics retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'total_logs' => ['type' => 'integer', 'example' => 5],
+                        'by_verification_status' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'verified' => ['type' => 'integer', 'example' => 5],
+                                'tampered' => ['type' => 'integer', 'example' => 0],
+                                'unanchored' => ['type' => 'integer', 'example' => 0],
+                                'pending' => ['type' => 'integer', 'example' => 0],
+                                'failed' => ['type' => 'integer', 'example' => 0],
+                            ],
+                        ],
+                        'by_module' => [
+                            'type' => 'object',
+                            'additionalProperties' => ['type' => 'integer'],
+                            'example' => ['attendance' => 1, 'leave' => 1, 'timetables' => 1, 'users' => 2],
+                        ],
+                        'by_blockchain_provider' => [
+                            'type' => 'object',
+                            'additionalProperties' => ['type' => 'integer'],
+                            'example' => ['embedded_hash_chain' => 5],
+                        ],
+                        'by_ai_summary_status' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'generated' => ['type' => 'integer', 'example' => 5],
+                                'fallback' => ['type' => 'integer', 'example' => 0],
+                                'pending' => ['type' => 'integer', 'example' => 0],
+                                'failed' => ['type' => 'integer', 'example' => 0],
+                            ],
+                        ],
+                        'total_verifications' => ['type' => 'integer', 'example' => 5],
+                        'latest_log_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                        'active_blockchain_driver' => ['type' => 'string', 'example' => 'embedded'],
+                        'active_blockchain_provider' => ['type' => 'string', 'example' => 'embedded_hash_chain'],
+                        'active_ai_driver' => ['type' => 'string', 'example' => 'rule_based'],
+                        'active_ai_provider' => ['type' => 'string', 'example' => 'rule_based'],
+                        'ledger_integrity' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
+                    ],
+                ]
+            ),
             'AuditChainVerificationEnvelopeResponse' => $this->standardEnvelopeSchema(
                 200,
                 'Audit Chain Verified',
@@ -2588,16 +2784,13 @@ class AttendChainOpenApiBuilder
                         'valid_logs_count' => ['type' => 'integer', 'example' => 5],
                         'tampered_logs_count' => ['type' => 'integer', 'example' => 0],
                         'tampered_log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
-                        'ledger_integrity' => [
+                        'unanchored_logs_count' => ['type' => 'integer', 'example' => 0],
+                        'unanchored_log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                        'ledger_integrity' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
+                        'provider_ledgers' => [
                             'type' => 'object',
-                            'properties' => [
-                                'valid' => ['type' => 'boolean', 'example' => true],
-                                'block_count' => ['type' => 'integer', 'example' => 6],
-                                'head_hash' => ['type' => 'string', 'nullable' => true],
-                                'broken_indices' => ['type' => 'array', 'items' => ['type' => 'integer']],
-                                'errors' => ['type' => 'array', 'items' => ['type' => 'string']],
-                                'provider' => ['type' => 'string', 'example' => 'embedded_hash_chain'],
-                            ],
+                            'description' => 'Integrity validation results keyed by blockchain provider name for every ledger referenced by anchored logs.',
+                            'additionalProperties' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
                         ],
                         'verified_at' => ['type' => 'string', 'format' => 'date-time'],
                         'request_id' => ['type' => 'string', 'example' => 'req-chain-audit-001'],
@@ -2852,6 +3045,43 @@ class AttendChainOpenApiBuilder
                         'parent_user_id' => ['type' => 'integer', 'example' => 4],
                         'linked' => ['type' => 'boolean', 'example' => true],
                         'notifications' => ['type' => 'object'],
+                    ],
+                ]
+            ),
+            'RevokeParentInvitationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Invitation Revoked',
+                'Parent link invitation has been revoked and recorded in the audit ledger.',
+                ['$ref' => '#/components/schemas/ParentLinkInvitationItem']
+            ),
+            'RotateApiTokenEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'API Token Rotated',
+                'Personal API bearer token rotated. Record the access_token now; it is displayed only once.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'token_type' => ['type' => 'string', 'example' => 'Bearer'],
+                        'access_token' => ['type' => 'string', 'description' => 'One-time 64-character CSPRNG hex token (only SHA-256 hash stored server-side).', 'example' => '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'],
+                        'token_prefix' => ['type' => 'string', 'example' => '9f86d081'],
+                        'rotated_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'audit_log_id' => ['type' => 'integer', 'example' => 10],
+                    ],
+                ]
+            ),
+            'RevokeApiTokenEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'API Token Revoked',
+                'Personal API bearer token revoked and recorded in the audit ledger.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'revoked' => ['type' => 'boolean', 'example' => true],
+                        'had_active_token' => ['type' => 'boolean', 'example' => true],
+                        'revoked_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'audit_log_id' => ['type' => 'integer', 'example' => 11],
                     ],
                 ]
             ),

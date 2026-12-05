@@ -176,6 +176,102 @@ class NotificationServiceClient
     }
 
     /**
+     * Send ONE consolidated security alert per active Admin user when full-chain auditing
+     * detects tampered logs or blockchain ledger integrity failures (preventing alert storms).
+     *
+     * @param  array<int, int>  $tamperedLogIds
+     * @param  array<string, mixed>  $ledgerIntegrity
+     */
+    public function notifyAdminsOfChainAuditFailure(
+        array $tamperedLogIds,
+        array $ledgerIntegrity,
+        int $totalChecked,
+        ?string $requestId = null
+    ): int {
+        $admins = User::query()
+            ->where('role', UserRole::Admin->value)
+            ->where('status', UserStatus::Active->value)
+            ->get();
+
+        $normalizedIds = array_values(array_unique(array_map(
+            static fn (mixed $id): int => (int) $id,
+            $tamperedLogIds
+        )));
+        $tamperedCount = count($normalizedIds);
+        $displayedIds = array_slice($normalizedIds, 0, 25);
+        $remainingCount = max(0, $tamperedCount - count($displayedIds));
+
+        $idsText = $displayedIds !== []
+            ? '#'.implode(', #', $displayedIds).($remainingCount > 0 ? sprintf(' (+%d more)', $remainingCount) : '')
+            : 'none';
+
+        $ledgerValid = (bool) ($ledgerIntegrity['valid'] ?? false);
+        $ledgerProvider = (string) ($ledgerIntegrity['provider'] ?? 'unknown');
+        $ledgerErrors = is_array($ledgerIntegrity['errors'] ?? null)
+            ? array_values(array_map('strval', $ledgerIntegrity['errors']))
+            : [];
+
+        $subject = $tamperedCount > 0
+            ? sprintf(
+                'Security Alert: Audit Chain Integrity Violation (%d Tampered Log%s)',
+                $tamperedCount,
+                $tamperedCount === 1 ? '' : 's'
+            )
+            : 'Security Alert: Blockchain Ledger Integrity Violation Detected';
+
+        $ledgerStatusText = $ledgerValid
+            ? sprintf('Ledger (%s) integrity check passed.', $ledgerProvider)
+            : sprintf(
+                'Ledger (%s) integrity check failed%s.',
+                $ledgerProvider,
+                $ledgerErrors !== []
+                    ? ': '.mb_substr(implode('; ', array_slice($ledgerErrors, 0, 5)), 0, 500)
+                    : ''
+            );
+
+        $message = sprintf(
+            'Full audit chain verification checked %d log(s) and detected %d tampered log(s) (IDs: %s). %s',
+            $totalChecked,
+            $tamperedCount,
+            $idsText,
+            $ledgerStatusText
+        );
+
+        $metadata = [
+            'domain_event_type' => 'audit_chain_integrity_violation',
+            'total_logs_checked' => $totalChecked,
+            'tampered_logs_count' => $tamperedCount,
+            'tampered_log_ids' => array_slice($normalizedIds, 0, 100),
+            'tampered_log_ids_truncated' => $tamperedCount > 100,
+            'ledger_valid' => $ledgerValid,
+            'ledger_provider' => $ledgerProvider,
+            'ledger_errors' => array_slice($ledgerErrors, 0, 10),
+            'severity' => 'critical',
+        ];
+
+        $notifiedCount = 0;
+
+        foreach ($admins as $admin) {
+            $result = $this->dispatchNotification(
+                recipientUserId: (int) $admin->id,
+                eventType: 'audit_chain_integrity_violation',
+                subject: $subject,
+                message: $message,
+                metadata: $metadata,
+                studentId: null,
+                requestId: $requestId,
+                channel: NotificationRecord::CHANNEL_BOTH,
+            );
+
+            if (($result['dispatched'] ?? false) === true) {
+                $notifiedCount++;
+            }
+        }
+
+        return $notifiedCount;
+    }
+
+    /**
      * @param  array<string, mixed>  $metadata
      * @return array<string, mixed>
      */
@@ -323,7 +419,10 @@ class NotificationServiceClient
         }
     }
 
-    private function assertSafeNotificationUrl(string $url): void
+    /**
+     * Validate notification endpoint URL against allowed schemes, credential rules, and SSRF host allowlist.
+     */
+    public function assertSafeNotificationUrl(string $url): void
     {
         $parts = parse_url($url);
         if (! is_array($parts)) {
@@ -337,6 +436,18 @@ class NotificationServiceClient
 
         if (isset($parts['user']) || isset($parts['pass'])) {
             throw new RuntimeException('Credentials in notification endpoint URL are not permitted.');
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $allowedHosts = array_values(array_filter(array_map(
+            static fn (mixed $item): string => strtolower(trim((string) $item)),
+            (array) config('audit_user.integration.allowed_hosts', ['127.0.0.1', 'localhost'])
+        ), static fn (string $item): bool => $item !== ''));
+
+        if ($host === '' || ! in_array($host, $allowedHosts, true)) {
+            throw new RuntimeException(
+                sprintf('Notification endpoint host "%s" is blocked by SSRF allowlist.', $host)
+            );
         }
     }
 }

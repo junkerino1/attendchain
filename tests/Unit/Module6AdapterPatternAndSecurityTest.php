@@ -37,6 +37,8 @@ use App\Patterns\Adapter\Blockchain\Adaptees\EmbeddedHashChainEngine;
 use App\Patterns\Adapter\Blockchain\Adaptees\LocalBlockchainHttpClient;
 use App\Patterns\Adapter\Blockchain\EmbeddedHashChainAdapter;
 use App\Patterns\Adapter\Blockchain\LocalBlockchainApiAdapter;
+use App\Http\Middleware\RecordAuditEventMiddleware;
+use App\Patterns\Facade\AuditManagementFacade;
 use App\Patterns\FactoryMethod\UserProvisioning\AbstractUserAccountCreator;
 use App\Patterns\FactoryMethod\UserProvisioning\AdminAccountCreator;
 use App\Patterns\FactoryMethod\UserProvisioning\ParentAccountCreator;
@@ -48,12 +50,16 @@ use App\Patterns\FactoryMethod\UserProvisioning\StudentAccountCreator;
 use App\Patterns\FactoryMethod\UserProvisioning\TutorAccountCreator;
 use App\Services\Audit\AuditHashChainService;
 use App\Services\Audit\AuditPayloadRedactor;
+use App\Services\Integration\AcademicCatalogServiceClient;
+use App\Services\Integration\NotificationServiceClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use ReflectionMethod;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 class Module6AdapterPatternAndSecurityTest extends TestCase
@@ -84,6 +90,7 @@ class Module6AdapterPatternAndSecurityTest extends TestCase
             'audit_user.ai.allowed_hosts' => ['generativelanguage.googleapis.com', '127.0.0.1', 'localhost'],
             'audit_user.security.hmac_secret' => '',
             'audit_user.security.replay_window_seconds' => 300,
+            'audit_user.integration.allowed_hosts' => ['127.0.0.1', 'localhost'],
         ]);
     }
 
@@ -674,5 +681,166 @@ class Module6AdapterPatternAndSecurityTest extends TestCase
         $this->assertSame('ADM-5001', $adminResult->user->admin?->staff_number);
         $this->assertSame($faculty->id, $adminResult->user->admin?->faculty_id);
         $this->assertInstanceOf(User::class, $adminResult->user);
+    }
+
+    public function test_ssrf_allowlist_blocks_unauthorized_hosts_in_catalog_and_notification_clients(): void
+    {
+        config(['audit_user.integration.allowed_hosts' => ['127.0.0.1', 'localhost']]);
+
+        $catalogClient = app(AcademicCatalogServiceClient::class);
+        $notificationClient = app(NotificationServiceClient::class);
+
+        $blockedUrls = [
+            'http://169.254.169.254/latest/meta-data/',
+            'http://evil.example/api/internal',
+            'https://attacker.tarc.evil.com/api/faculty',
+            'http://user:pass@127.0.0.1:8000/api/faculty',
+            'file:///etc/passwd',
+            'ftp://localhost:8000/api/faculty',
+        ];
+
+        foreach ($blockedUrls as $blockedUrl) {
+            try {
+                $catalogClient->assertSafeCatalogUrl($blockedUrl);
+                $this->fail("Expected AcademicCatalogServiceClient to block SSRF URL: {$blockedUrl}");
+            } catch (RuntimeException $exception) {
+                $this->assertNotEmpty($exception->getMessage());
+            }
+
+            $this->assertFalse($catalogClient->isAllowedUrl($blockedUrl));
+
+            try {
+                $notificationClient->assertSafeNotificationUrl($blockedUrl);
+                $this->fail("Expected NotificationServiceClient to block SSRF URL: {$blockedUrl}");
+            } catch (RuntimeException $exception) {
+                $this->assertNotEmpty($exception->getMessage());
+            }
+        }
+
+        // Allowlisted internal hosts pass cleanly
+        $catalogClient->assertSafeCatalogUrl('http://127.0.0.1:8001/api/faculty');
+        $catalogClient->assertSafeCatalogUrl('http://localhost:8000/api/programme');
+        $this->assertTrue($catalogClient->isAllowedUrl('http://127.0.0.1:8001/api/faculty'));
+
+        $notificationClient->assertSafeNotificationUrl('http://127.0.0.1:8000/api/notifications/dispatch');
+        $notificationClient->assertSafeNotificationUrl('https://localhost:8443/api/notifications/dispatch');
+        $this->addToAssertionCount(1);
+    }
+
+    public function test_record_audit_event_middleware_logs_2xx_mutations_redacts_secrets_and_never_breaks_primary_response(): void
+    {
+        $actor = User::query()->create([
+            'name' => 'Middleware Actor',
+            'email' => 'mw.actor@tarc.edu.my',
+            'password' => 'SecretPass123!',
+        ]);
+        $actor->forceFill([
+            'role' => UserRole::Admin,
+            'status' => UserStatus::Active,
+        ])->save();
+
+        $middleware = new RecordAuditEventMiddleware(app(AuditManagementFacade::class));
+
+        // 1. Authenticated 2xx POST, PATCH, and DELETE record redacted audit events
+        foreach ([
+            ['POST', '/api/leaves', 201, 'leave_created'],
+            ['PATCH', '/api/leaves/10', 200, 'leave_updated'],
+            ['DELETE', '/api/leaves/10', 200, 'leave_deleted'],
+        ] as [$method, $uri, $statusCode, $eventType]) {
+            $request = Request::create($uri, $method, [
+                'leave_type' => 'medical',
+                'password' => 'plain-secret-password',
+                'password_confirmation' => 'plain-secret-password',
+                'token' => 'secret-api-token',
+                'credential' => 'oauth-id-token',
+                'invite_code' => 'ATT-SECRET123456',
+                'nested' => [
+                    'safe_reason' => 'Clinic consultation',
+                    'password' => 'nested-password',
+                    'token' => 'nested-token',
+                    'invite_code' => 'ATT-NESTED999999',
+                ],
+            ]);
+            $request->headers->set('X-Request-Id', 'mw-req-'.strtolower($method));
+            $request->setUserResolver(static fn (): User => $actor);
+
+            $response = $middleware->handle(
+                $request,
+                static fn (): Response => response()->json(['ok' => true], $statusCode),
+                'leaves',
+                $eventType,
+            );
+
+            $this->assertSame($statusCode, $response->getStatusCode());
+
+            $recorded = Log::query()
+                ->where('module', 'leaves')
+                ->where('event_type', $eventType)
+                ->orderByDesc('id')
+                ->first();
+
+            $this->assertNotNull($recorded);
+            $this->assertSame($actor->id, (int) $recorded->user_id);
+            $this->assertSame($method, $recorded->action_payload['method'] ?? null);
+            $this->assertSame($statusCode, $recorded->action_payload['status_code'] ?? null);
+
+            $inputs = (array) ($recorded->action_payload['inputs'] ?? []);
+            $this->assertSame('medical', $inputs['leave_type'] ?? null);
+            $this->assertArrayNotHasKey('password', $inputs);
+            $this->assertArrayNotHasKey('password_confirmation', $inputs);
+            $this->assertArrayNotHasKey('token', $inputs);
+            $this->assertArrayNotHasKey('credential', $inputs);
+            $this->assertArrayNotHasKey('invite_code', $inputs);
+            $this->assertSame('Clinic consultation', $inputs['nested']['safe_reason'] ?? null);
+            $this->assertArrayNotHasKey('password', (array) ($inputs['nested'] ?? []));
+            $this->assertArrayNotHasKey('token', (array) ($inputs['nested'] ?? []));
+            $this->assertArrayNotHasKey('invite_code', (array) ($inputs['nested'] ?? []));
+        }
+
+        $countBeforeIgnored = Log::query()->count();
+
+        // 2. Ignores GET (200), 4xx (422), 5xx (500), and unauthenticated POST (200)
+        $ignoredCases = [
+            ['GET', '/api/leaves', 200, $actor],
+            ['POST', '/api/leaves', 422, $actor],
+            ['DELETE', '/api/leaves/99', 500, $actor],
+            ['POST', '/api/leaves', 201, null],
+        ];
+
+        foreach ($ignoredCases as [$method, $uri, $statusCode, $user]) {
+            $req = Request::create($uri, $method, ['note' => 'ignored']);
+            $req->setUserResolver(static fn (): ?User => $user);
+
+            $res = $middleware->handle(
+                $req,
+                static fn (): Response => response()->json(['status' => $statusCode], $statusCode),
+                'leaves',
+                'should_not_log',
+            );
+
+            $this->assertSame($statusCode, $res->getStatusCode());
+        }
+
+        $this->assertSame($countBeforeIgnored, Log::query()->count());
+
+        // 3. Never fails the primary HTTP response when AuditManagementFacade throws
+        $failingFacade = $this->createMock(AuditManagementFacade::class);
+        $failingFacade->expects($this->once())
+            ->method('recordAuditEvent')
+            ->willThrowException(new RuntimeException('Simulated blockchain storage outage'));
+
+        $resilientMiddleware = new RecordAuditEventMiddleware($failingFacade);
+        $req = Request::create('/api/leaves', 'POST', ['leave_type' => 'annual']);
+        $req->setUserResolver(static fn (): User => $actor);
+
+        $primaryResponse = $resilientMiddleware->handle(
+            $req,
+            static fn (): Response => response()->json(['created' => true, 'id' => 42], 201),
+            'leaves',
+            'leave_created',
+        );
+
+        $this->assertSame(201, $primaryResponse->getStatusCode());
+        $this->assertStringContainsString('"id":42', (string) $primaryResponse->getContent());
     }
 }

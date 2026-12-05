@@ -65,6 +65,8 @@ class Module7UserAndParentLinkApiTest extends TestCase
             'audit_user.integration.notification_base_url' => 'http://127.0.0.1:8000',
             'audit_user.integration.catalog_http_enabled' => false,
             'audit_user.integration.catalog_base_url' => 'http://127.0.0.1:8001',
+            'audit_user.integration.catalog_bearer_token' => '',
+            'audit_user.integration.allowed_hosts' => ['127.0.0.1', 'localhost'],
             'audit_user.rate_limits.user_read' => 60,
             'audit_user.rate_limits.user_write' => 15,
             'audit_user.rate_limits.parent_invite' => 10,
@@ -278,7 +280,9 @@ class Module7UserAndParentLinkApiTest extends TestCase
             ], 200),
         ]);
 
-        $response = $this->withToken($this->tokenFor('admin'))->postJson('/api/users', [
+        $adminToken = $this->tokenFor('admin');
+
+        $response = $this->withToken($adminToken)->postJson('/api/users', [
             'name' => 'Dr. Catalog Verified Tutor',
             'email' => 'tutor.catalog@tarc.edu.my',
             'role' => 'tutor',
@@ -288,12 +292,13 @@ class Module7UserAndParentLinkApiTest extends TestCase
 
         $this->assertStandardApiEnvelope($response, 201);
 
-        Http::assertSent(function (HttpClientRequest $request): bool {
+        // Bug #5: forwards the authenticated admin caller's Bearer token to Module 1 (AuthenticateApiUser)
+        Http::assertSent(function (HttpClientRequest $request) use ($adminToken): bool {
             return $request->method() === 'GET'
                 && str_starts_with($request->url(), 'http://127.0.0.1:8001/api/faculty')
                 && $request->hasHeader('X-Request-Id')
                 && $request->hasHeader('X-Timestamp')
-                && $request->hasHeader('Authorization', 'Bearer '.$this->internalToken);
+                && $request->hasHeader('Authorization', 'Bearer '.$adminToken);
         });
 
         $latestAudit = Log::query()
@@ -301,6 +306,27 @@ class Module7UserAndParentLinkApiTest extends TestCase
             ->orderByDesc('id')
             ->firstOrFail();
         $this->assertSame('module1_http', $latestAudit->action_payload['catalog_source'] ?? null);
+
+        // Fallback to configured catalog_bearer_token when request uses session auth (no caller Bearer token)
+        config(['audit_user.integration.catalog_bearer_token' => 'configured-module1-catalog-token']);
+        $adminUser = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+
+        $this->flushHeaders();
+        Auth::forgetGuards();
+        $sessionResp = $this->actingAs($adminUser)->postJson('/api/users', [
+            'name' => 'Dr. Catalog Fallback Tutor',
+            'email' => 'tutor.catalog.fallback@tarc.edu.my',
+            'role' => 'tutor',
+            'staff_number' => 'STF-3100',
+            'faculty_id' => $faculty->id,
+        ]);
+        $this->assertStandardApiEnvelope($sessionResp, 201);
+
+        Http::assertSent(function (HttpClientRequest $request): bool {
+            return $request->method() === 'GET'
+                && str_starts_with($request->url(), 'http://127.0.0.1:8001/api/faculty')
+                && $request->hasHeader('Authorization', 'Bearer configured-module1-catalog-token');
+        });
     }
 
     public function test_user_profile_bola_and_mass_assignment_protection(): void
@@ -655,5 +681,167 @@ class Module7UserAndParentLinkApiTest extends TestCase
         $this->assertIsArray($third->json('data'));
         $this->assertArrayHasKey('retry_after', $third->json('data'));
         $this->assertIsNumeric($third->json('data.retry_after'));
+    }
+
+    public function test_parent_link_invitation_revocation_lifecycle_and_authorization(): void
+    {
+        Mail::fake();
+
+        $studentTanUser = User::query()->where('email', 'student.tan@tarc.edu.my')->firstOrFail();
+        $adminUser = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+
+        // 1. Student Tan creates a pending invitation
+        $createOwn = $this->withToken($this->tokenFor('student-tan'))
+            ->postJson('/api/users/parent-links/invitations', ['ttl_minutes' => 60]);
+        $this->assertStandardApiEnvelope($createOwn, 201);
+        $ownInviteId = (int) $createOwn->json('data.invitation.id');
+        $ownInviteCode = (string) $createOwn->json('data.invite_code');
+
+        // 2. Another student (Student Wei) cannot revoke Student Tan's invitation -> 403
+        $otherStudentRevoke = $this->withToken($this->tokenFor('student-wei'))
+            ->deleteJson("/api/users/parent-links/invitations/{$ownInviteId}");
+        $this->assertStandardApiEnvelope($otherStudentRevoke, 403);
+
+        // 3. Student Tan revokes own pending invitation -> 200, status revoked, revoked_at set, audit logged
+        $revokeOwn = $this->withToken($this->tokenFor('student-tan'))
+            ->deleteJson("/api/users/parent-links/invitations/{$ownInviteId}");
+        $this->assertStandardApiEnvelope($revokeOwn, 200);
+        $this->assertSame('Parent Link Invitation Revoked', $revokeOwn->json('title'));
+        $this->assertSame(ParentLinkInvitation::STATUS_REVOKED, $revokeOwn->json('data.status'));
+        $this->assertNotNull($revokeOwn->json('data.revoked_at'));
+
+        $freshOwn = ParentLinkInvitation::query()->findOrFail($ownInviteId);
+        $this->assertSame(ParentLinkInvitation::STATUS_REVOKED, $freshOwn->status);
+        $this->assertNotNull($freshOwn->revoked_at);
+
+        $this->assertDatabaseHas('logs', [
+            'module' => 'users',
+            'event_type' => 'parent_link_invitation_revoked',
+            'user_id' => $studentTanUser->id,
+        ]);
+
+        // Parent subsequently trying to redeem the revoked invitation receives 409
+        $redeemRevoked = $this->withToken($this->tokenFor('parent-lim'))
+            ->postJson('/api/users/parent-links/accept', ['invite_code' => $ownInviteCode]);
+        $this->assertStandardApiEnvelope($redeemRevoked, 409);
+
+        // Re-revoking an already-revoked invitation returns 409
+        $revokeAgain = $this->withToken($this->tokenFor('student-tan'))
+            ->deleteJson("/api/users/parent-links/invitations/{$ownInviteId}");
+        $this->assertStandardApiEnvelope($revokeAgain, 409);
+
+        // 4. Faculty Admin can revoke a student's pending invitation -> 200
+        $createForAdmin = $this->withToken($this->tokenFor('student-tan'))
+            ->postJson('/api/users/parent-links/invitations');
+        $this->assertStandardApiEnvelope($createForAdmin, 201);
+        $adminTargetId = (int) $createForAdmin->json('data.invitation.id');
+
+        $adminRevoke = $this->withToken($this->tokenFor('admin'))
+            ->deleteJson("/api/users/parent-links/invitations/{$adminTargetId}");
+        $this->assertStandardApiEnvelope($adminRevoke, 200);
+        $this->assertSame(ParentLinkInvitation::STATUS_REVOKED, $adminRevoke->json('data.status'));
+        $this->assertDatabaseHas('logs', [
+            'module' => 'users',
+            'event_type' => 'parent_link_invitation_revoked',
+            'user_id' => $adminUser->id,
+        ]);
+
+        // 5. Revoking an already-accepted invitation returns 409
+        $createAccepted = $this->withToken($this->tokenFor('student-tan'))
+            ->postJson('/api/users/parent-links/invitations');
+        $this->assertStandardApiEnvelope($createAccepted, 201);
+        $acceptedId = (int) $createAccepted->json('data.invitation.id');
+        $acceptedCode = (string) $createAccepted->json('data.invite_code');
+
+        $acceptResp = $this->withToken($this->tokenFor('parent-lim'))
+            ->postJson('/api/users/parent-links/accept', ['invite_code' => $acceptedCode]);
+        $this->assertStandardApiEnvelope($acceptResp, 200);
+
+        $revokeAccepted = $this->withToken($this->tokenFor('student-tan'))
+            ->deleteJson("/api/users/parent-links/invitations/{$acceptedId}");
+        $this->assertStandardApiEnvelope($revokeAccepted, 409);
+
+        // 6. Revoking an expired invitation returns 410
+        $createExpired = $this->withToken($this->tokenFor('student-tan'))
+            ->postJson('/api/users/parent-links/invitations');
+        $this->assertStandardApiEnvelope($createExpired, 201);
+        $expiredId = (int) $createExpired->json('data.invitation.id');
+
+        ParentLinkInvitation::query()
+            ->where('id', $expiredId)
+            ->update(['expires_at' => now()->subMinutes(15)]);
+
+        $revokeExpired = $this->withToken($this->tokenFor('student-tan'))
+            ->deleteJson("/api/users/parent-links/invitations/{$expiredId}");
+        $this->assertStandardApiEnvelope($revokeExpired, 410);
+        $this->assertSame(
+            ParentLinkInvitation::STATUS_EXPIRED,
+            ParentLinkInvitation::query()->findOrFail($expiredId)->status
+        );
+    }
+
+    public function test_personal_api_token_rotation_and_revocation_endpoints(): void
+    {
+        $studentWei = User::query()->where('email', 'student.wei@tarc.edu.my')->firstOrFail();
+        $originalToken = $this->tokenFor('student-wei');
+
+        // 1. POST /api/users/me/token rotates token, returns 201 with 64-hex access_token & Cache-Control: no-store
+        $rotateResp = $this->withToken($originalToken)
+            ->postJson('/api/users/me/token');
+
+        $this->assertStandardApiEnvelope($rotateResp, 201);
+        $this->assertSame('API Token Rotated', $rotateResp->json('title'));
+        $this->assertStringContainsString('no-store', (string) $rotateResp->headers->get('Cache-Control'));
+
+        $newToken = (string) $rotateResp->json('data.access_token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $newToken);
+        $this->assertNotSame($originalToken, $newToken);
+        $this->assertSame('Bearer', $rotateResp->json('data.token_type'));
+
+        // Database stores ONLY SHA-256 hash — never plaintext token
+        $rawHashInDb = (string) DB::table('users')->where('id', $studentWei->id)->value('api_token_hash');
+        $this->assertSame(hash('sha256', $newToken), $rawHashInDb);
+        $this->assertNotSame($newToken, $rawHashInDb);
+
+        // Audit log records api_token_rotated without leaking plaintext token
+        $rotateAuditId = (int) $rotateResp->json('data.audit_log_id');
+        $rotateAudit = Log::query()->findOrFail($rotateAuditId);
+        $this->assertSame('api_token_rotated', $rotateAudit->event_type);
+        $this->assertStringNotContainsString($newToken, (string) $rotateAudit->action);
+        $this->assertStringNotContainsString($newToken, (string) $rotateAudit->summarize_message);
+        $this->assertStringNotContainsString($newToken, (string) json_encode($rotateAudit->action_payload));
+
+        // Old token stops working (401)
+        Auth::forgetGuards();
+        $oldTokenResp = $this->withToken($originalToken)->getJson('/api/users/me');
+        $this->assertStandardApiEnvelope($oldTokenResp, 401);
+
+        // New token works on GET /api/users/me (200)
+        Auth::forgetGuards();
+        $newTokenResp = $this->withToken($newToken)->getJson('/api/users/me');
+        $this->assertStandardApiEnvelope($newTokenResp, 200);
+        $this->assertSame($studentWei->id, $newTokenResp->json('data.id'));
+
+        // 2. DELETE /api/users/me/token clears api_token_hash and logs api_token_revoked
+        Auth::forgetGuards();
+        $revokeResp = $this->withToken($newToken)->deleteJson('/api/users/me/token');
+        $this->assertStandardApiEnvelope($revokeResp, 200);
+        $this->assertSame('API Token Revoked', $revokeResp->json('title'));
+        $this->assertTrue($revokeResp->json('data.revoked'));
+        $this->assertTrue($revokeResp->json('data.had_active_token'));
+        $this->assertStringContainsString('no-store', (string) $revokeResp->headers->get('Cache-Control'));
+
+        $this->assertNull(DB::table('users')->where('id', $studentWei->id)->value('api_token_hash'));
+
+        $this->assertDatabaseHas('logs', [
+            'module' => 'users',
+            'event_type' => 'api_token_revoked',
+            'user_id' => $studentWei->id,
+        ]);
+
+        // Subsequent request with the revoked token returns 401
+        Auth::forgetGuards();
+        $afterRevokeResp = $this->withToken($newToken)->getJson('/api/users/me');
+        $this->assertStandardApiEnvelope($afterRevokeResp, 401);
     }
 }

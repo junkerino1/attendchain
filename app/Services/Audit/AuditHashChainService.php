@@ -118,13 +118,20 @@ class AuditHashChainService
 
     /**
      * Fetch the latest chained payload_hash from the logs table or genesis hash if empty.
+     * When executed inside an active DB transaction, pass $lockForUpdate = true to serialize
+     * concurrent chain appends and prevent hash-chain forks.
      */
-    public function latestPreviousHash(): string
+    public function latestPreviousHash(bool $lockForUpdate = false): string
     {
-        $latest = Log::query()
+        $query = Log::query()
             ->whereNotNull('payload_hash')
-            ->orderByDesc('id')
-            ->value('payload_hash');
+            ->orderByDesc('id');
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        $latest = $query->value('payload_hash');
 
         return is_string($latest) && $latest !== ''
             ? $latest

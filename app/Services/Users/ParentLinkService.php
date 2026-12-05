@@ -259,6 +259,86 @@ class ParentLinkService
     }
 
     /**
+     * Revoke an active parent-student link invitation inside a row-locked transaction and audit via Module 6.
+     */
+    public function revokeInvitation(
+        User $actor,
+        ParentLinkInvitation $invitation,
+        ?string $ip = null,
+        ?string $ua = null,
+        ?string $requestId = null
+    ): ParentLinkInvitation {
+        $outcome = DB::transaction(static function () use ($invitation): array {
+            /** @var ParentLinkInvitation $locked */
+            $locked = ParentLinkInvitation::query()
+                ->whereKey($invitation->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status === ParentLinkInvitation::STATUS_REVOKED || $locked->revoked_at !== null) {
+                throw new DomainException('This invitation has already been revoked.', 409);
+            }
+
+            if ($locked->status === ParentLinkInvitation::STATUS_ACCEPTED || $locked->accepted_at !== null) {
+                throw new DomainException('Cannot revoke an invitation that has already been redeemed.', 409);
+            }
+
+            if ($locked->status === ParentLinkInvitation::STATUS_EXPIRED || $locked->isExpired()) {
+                if ($locked->status !== ParentLinkInvitation::STATUS_EXPIRED) {
+                    $locked->update(['status' => ParentLinkInvitation::STATUS_EXPIRED]);
+                }
+
+                return ['expired' => true, 'invitation' => $locked];
+            }
+
+            if ($locked->status !== ParentLinkInvitation::STATUS_PENDING) {
+                throw new DomainException('This invitation is no longer active.', 409);
+            }
+
+            $locked->update([
+                'status' => ParentLinkInvitation::STATUS_REVOKED,
+                'revoked_at' => now(),
+            ]);
+
+            return ['expired' => false, 'invitation' => $locked];
+        });
+
+        if ($outcome['expired'] === true) {
+            throw new DomainException('This invitation has already expired.', 410);
+        }
+
+        /** @var ParentLinkInvitation $revoked */
+        $revoked = $outcome['invitation']->fresh(['student.user', 'creator']) ?? $outcome['invitation'];
+        $studentLabel = $revoked->student?->student_number ?? ('#'.(int) $revoked->student_id);
+
+        $this->auditFacade->recordAuditEvent(
+            actor: $actor,
+            module: 'users',
+            eventType: 'parent_link_invitation_revoked',
+            action: sprintf(
+                'Revoked parent link invitation (%s****) for student %s',
+                $revoked->code_prefix,
+                $studentLabel
+            ),
+            payload: [
+                'invitation_id' => (int) $revoked->id,
+                'student_id' => (int) $revoked->student_id,
+                'student_number' => $revoked->student?->student_number,
+                'code_prefix' => $revoked->code_prefix,
+                'revoked_by_user_id' => (int) $actor->id,
+                'revoked_at' => $revoked->revoked_at?->toIso8601String(),
+            ],
+            ipAddress: $ip,
+            userAgent: $ua,
+            requestId: $requestId,
+            anchorOnBlockchain: true,
+            generateAiSummary: true,
+        );
+
+        return $revoked;
+    }
+
+    /**
      * Revoke an active parent-student link from parent_student and record the action in Module 6.
      */
     public function revokeLink(

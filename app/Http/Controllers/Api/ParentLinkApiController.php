@@ -14,6 +14,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Users\AcceptParentInvitationRequest;
 use App\Http\Requests\Users\CreateParentInvitationRequest;
 use App\Http\Resources\ParentLinkInvitationResource;
+use App\Models\ParentLinkInvitation;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\Users\ParentLinkService;
@@ -222,6 +223,43 @@ class ParentLinkApiController extends Controller
                 'linked' => true,
                 'notifications' => $result['notifications'],
             ],
+        );
+    }
+
+    public function revokeInvitation(Request $request, ParentLinkInvitation $invitation): JsonResponse
+    {
+        Gate::authorize('revokeParentInvitation', [User::class, $invitation]);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        try {
+            $revoked = $this->parentLinkService->revokeInvitation(
+                actor: $actor,
+                invitation: $invitation,
+                ip: $request->ip(),
+                ua: $request->userAgent(),
+                requestId: $requestId,
+            );
+        } catch (DomainException $exception) {
+            $status = in_array((int) $exception->getCode(), [403, 404, 409, 410], true)
+                ? (int) $exception->getCode()
+                : 409;
+
+            return StandardApiResponse::error(
+                request: $request,
+                status: $status,
+                title: 'Invitation Revocation Failed',
+                desc: $exception->getMessage(),
+            );
+        }
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Parent Link Invitation Revoked',
+            desc: 'Parent link invitation has been revoked and recorded in the audit ledger.',
+            data: (new ParentLinkInvitationResource($revoked))->resolve($request),
         );
     }
 

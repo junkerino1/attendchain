@@ -92,6 +92,7 @@ class UserManagementApiController extends Controller
             ip: $request->ip(),
             ua: $request->userAgent(),
             requestId: $requestId,
+            callerBearerToken: $request->bearerToken(),
         );
 
         return StandardApiResponse::created(
@@ -267,6 +268,54 @@ class UserManagementApiController extends Controller
             title: 'User Role Resolved',
             desc: 'Canonical and raw user role metadata resolved successfully.',
             data: $payload,
+        );
+    }
+
+    public function rotateToken(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        $result = $this->userManagementService->rotateApiToken(
+            user: $user,
+            ip: $request->ip(),
+            ua: $request->userAgent(),
+            requestId: $requestId,
+        );
+
+        return StandardApiResponse::created(
+            request: $request,
+            title: 'API Token Rotated',
+            desc: 'Personal API bearer token rotated. Record the access_token now; it is displayed only once.',
+            data: $result,
+            headers: [
+                'Cache-Control' => 'no-store',
+            ],
+        );
+    }
+
+    public function revokeToken(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        $result = $this->userManagementService->revokeApiToken(
+            user: $user,
+            ip: $request->ip(),
+            ua: $request->userAgent(),
+            requestId: $requestId,
+        );
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'API Token Revoked',
+            desc: 'Personal API bearer token revoked and recorded in the audit ledger.',
+            data: $result,
+            headers: [
+                'Cache-Control' => 'no-store',
+            ],
         );
     }
 }

@@ -50,6 +50,16 @@ class AuditLogPolicy
         return $this->isFacultyAdmin($user);
     }
 
+    public function anchor(User $user, Log $log): bool
+    {
+        return $this->isFacultyAdmin($user);
+    }
+
+    public function export(User $user): bool
+    {
+        return $this->isFacultyAdmin($user);
+    }
+
     private function isFacultyAdmin(User $user): bool
     {
         return $this->userAccessGateway->resolveRole($user) === 'faculty_admin';

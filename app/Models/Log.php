@@ -21,12 +21,14 @@ class Log extends Model
     public const VERIFICATION_PENDING = 'pending';
     public const VERIFICATION_VERIFIED = 'verified';
     public const VERIFICATION_TAMPERED = 'tampered';
+    public const VERIFICATION_UNANCHORED = 'unanchored';
     public const VERIFICATION_FAILED = 'failed';
 
     public const VERIFICATION_STATUSES = [
         self::VERIFICATION_PENDING,
         self::VERIFICATION_VERIFIED,
         self::VERIFICATION_TAMPERED,
+        self::VERIFICATION_UNANCHORED,
         self::VERIFICATION_FAILED,
     ];
 
@@ -151,7 +153,8 @@ class Log extends Model
             return $query;
         }
 
-        $term = '%'.trim($search).'%';
+        $escaped = addcslashes(trim($search), '%_\\');
+        $term = '%'.$escaped.'%';
 
         return $query->where(function (Builder $builder) use ($term): void {
             $builder->where('action', 'like', $term)

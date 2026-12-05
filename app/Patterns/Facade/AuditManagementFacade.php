@@ -16,12 +16,17 @@ use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AuditVerification;
 use App\Models\Log;
 use App\Models\User;
+use App\Patterns\Adapter\Blockchain\EmbeddedHashChainAdapter;
+use App\Patterns\Adapter\Blockchain\LocalBlockchainApiAdapter;
 use App\Services\Audit\AuditHashChainService;
 use App\Services\Audit\AuditPayloadRedactor;
 use App\Services\Integration\NotificationServiceClient;
+use DomainException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log as SystemLog;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 class AuditManagementFacade
@@ -57,11 +62,6 @@ class AuditManagementFacade
             ? mb_substr(trim($requestId), 0, 64)
             : (string) Str::uuid();
 
-        // Ensure multi-event internal workflows sharing an HTTP X-Request-Id never collide on the unique column.
-        if (Log::query()->where('request_id', $resolvedRequestId)->exists()) {
-            $resolvedRequestId = mb_substr($resolvedRequestId, 0, 55).'-'.Str::lower(Str::random(8));
-        }
-
         $cleanModule = $this->redactor->sanitizeText($module, 60, false);
         if ($cleanModule === '') {
             $cleanModule = 'system';
@@ -88,23 +88,44 @@ class AuditManagementFacade
             1000
         );
 
+        $fallbackSummary = sprintf(
+            '[%s | %s] %s',
+            $cleanModule,
+            $cleanEventType,
+            $cleanAction
+        );
+        $activeBlockchainProvider = $this->blockchainLedger->providerName();
+        $initialVerificationStatus = $anchorOnBlockchain
+            ? Log::VERIFICATION_PENDING
+            : Log::VERIFICATION_UNANCHORED;
+
+        // Keep DB transaction short and row-locked (no external HTTP/AI calls inside lock)
+        // so concurrent writes serialize cleanly without forking the hash chain.
         /** @var Log $log */
         $log = DB::transaction(function () use (
             $actor,
-            $resolvedRequestId,
+            &$resolvedRequestId,
             $cleanModule,
             $cleanEventType,
             $cleanAction,
             $redactedPayload,
+            $fallbackSummary,
             $actorRole,
             $eventTime,
             $eventTimeIso,
             $cleanIp,
             $cleanUa,
+            $activeBlockchainProvider,
             $anchorOnBlockchain,
-            $generateAiSummary
+            $initialVerificationStatus
         ): Log {
-            $previousHash = $this->hashChainService->latestPreviousHash();
+            $previousHash = $this->hashChainService->latestPreviousHash(lockForUpdate: true);
+
+            // Ensure multi-event internal workflows sharing an HTTP X-Request-Id never collide on the unique column.
+            if (Log::query()->where('request_id', $resolvedRequestId)->exists()) {
+                $resolvedRequestId = mb_substr($resolvedRequestId, 0, 55).'-'.Str::lower(Str::random(8));
+            }
+
             $payloadHash = $this->hashChainService->computePayloadHash(
                 userId: (int) $actor->id,
                 module: $cleanModule,
@@ -115,79 +136,6 @@ class AuditManagementFacade
                 previousHash: $previousHash,
             );
 
-            $blockchainTxHash = null;
-            $blockchainBlockIndex = null;
-            $blockchainProvider = $this->blockchainLedger->providerName();
-            $verificationStatus = Log::VERIFICATION_PENDING;
-            $verifiedAt = null;
-
-            if ($anchorOnBlockchain) {
-                try {
-                    $receipt = $this->blockchainLedger->anchorHash($payloadHash, [
-                        'module' => $cleanModule,
-                        'event_type' => $cleanEventType,
-                        'actor_id' => (int) $actor->id,
-                        'actor_role' => $actorRole,
-                        'previous_hash' => $previousHash,
-                        'request_id' => $resolvedRequestId,
-                        'emitted_at' => $eventTimeIso,
-                    ]);
-
-                    $blockchainTxHash = $receipt->txHash;
-                    $blockchainBlockIndex = $receipt->blockIndex;
-                    $blockchainProvider = $receipt->provider;
-                    $verificationStatus = $receipt->anchored ? Log::VERIFICATION_VERIFIED : Log::VERIFICATION_PENDING;
-                    $verifiedAt = $receipt->anchored ? now()->utc() : null;
-                } catch (Throwable $exception) {
-                    SystemLog::warning('AuditManagementFacade blockchain anchor failed', [
-                        'request_id' => $resolvedRequestId,
-                        'provider' => $blockchainProvider,
-                        'error' => $exception->getMessage(),
-                    ]);
-                    $verificationStatus = Log::VERIFICATION_FAILED;
-                }
-            }
-
-            $summaryMessage = sprintf(
-                '[%s | %s] %s',
-                $cleanModule,
-                $cleanEventType,
-                $cleanAction
-            );
-            $aiProvider = null;
-            $aiSummaryStatus = Log::AI_STATUS_PENDING;
-
-            if ($generateAiSummary) {
-                $summaryInput = $this->buildSummaryInput(
-                    actor: $actor,
-                    actorRole: $actorRole,
-                    module: $cleanModule,
-                    eventType: $cleanEventType,
-                    action: $cleanAction,
-                    redactedPayload: $redactedPayload,
-                    timestampIso: $eventTimeIso,
-                    requestId: $resolvedRequestId,
-                );
-
-                try {
-                    $aiResult = $this->aiSummarizer->summarize(
-                        $summaryInput,
-                        (string) ($blockchainTxHash ?? $payloadHash)
-                    );
-                    $summaryMessage = $aiResult->summary;
-                    $aiProvider = $aiResult->provider;
-                    $aiSummaryStatus = $aiResult->status;
-                } catch (Throwable $exception) {
-                    SystemLog::warning('AuditManagementFacade AI summary failed', [
-                        'request_id' => $resolvedRequestId,
-                        'provider' => $this->aiSummarizer->providerName(),
-                        'error' => $exception->getMessage(),
-                    ]);
-                    $aiProvider = $this->aiSummarizer->providerName();
-                    $aiSummaryStatus = Log::AI_STATUS_FAILED;
-                }
-            }
-
             return Log::query()->create([
                 'user_id' => (int) $actor->id,
                 'request_id' => $resolvedRequestId,
@@ -196,33 +144,108 @@ class AuditManagementFacade
                 'actor_role' => $actorRole,
                 'action' => $cleanAction,
                 'action_payload' => $redactedPayload,
-                'summarize_message' => $summaryMessage,
+                'summarize_message' => $fallbackSummary,
                 'ip' => $cleanIp,
                 'ua' => $cleanUa,
                 'timestamp' => $eventTime,
                 'payload_hash' => $payloadHash,
                 'previous_hash' => $previousHash,
-                'blockchain_tx_hash' => $blockchainTxHash,
-                'blockchain_block_index' => $blockchainBlockIndex,
-                'blockchain_provider' => $blockchainProvider,
-                'verification_status' => $verificationStatus,
-                'verified_at' => $verifiedAt,
-                'ai_provider' => $aiProvider,
-                'ai_summary_status' => $aiSummaryStatus,
+                'blockchain_tx_hash' => null,
+                'blockchain_block_index' => null,
+                'blockchain_provider' => $anchorOnBlockchain ? $activeBlockchainProvider : null,
+                'verification_status' => $initialVerificationStatus,
+                'verified_at' => null,
+                'ai_provider' => null,
+                'ai_summary_status' => Log::AI_STATUS_PENDING,
             ]);
         });
+
+        // Execute blockchain anchoring and AI summarization AFTER DB lock release.
+        $metadataUpdates = [];
+        $blockchainTxHash = null;
+
+        if ($anchorOnBlockchain) {
+            try {
+                $receipt = $this->blockchainLedger->anchorHash((string) $log->payload_hash, [
+                    'module' => $cleanModule,
+                    'event_type' => $cleanEventType,
+                    'actor_id' => (int) $actor->id,
+                    'actor_role' => $actorRole,
+                    'previous_hash' => (string) $log->previous_hash,
+                    'request_id' => $resolvedRequestId,
+                    'emitted_at' => $eventTimeIso,
+                ]);
+
+                $blockchainTxHash = $receipt->txHash;
+                $metadataUpdates['blockchain_tx_hash'] = $receipt->txHash;
+                $metadataUpdates['blockchain_block_index'] = $receipt->blockIndex;
+                $metadataUpdates['blockchain_provider'] = $receipt->provider;
+                $metadataUpdates['verification_status'] = $receipt->anchored
+                    ? Log::VERIFICATION_VERIFIED
+                    : Log::VERIFICATION_PENDING;
+                $metadataUpdates['verified_at'] = $receipt->anchored ? now()->utc() : null;
+            } catch (Throwable $exception) {
+                SystemLog::warning('AuditManagementFacade blockchain anchor failed', [
+                    'log_id' => (int) $log->id,
+                    'request_id' => $resolvedRequestId,
+                    'provider' => $activeBlockchainProvider,
+                    'error' => $exception->getMessage(),
+                ]);
+                $metadataUpdates['blockchain_provider'] = $activeBlockchainProvider;
+                $metadataUpdates['verification_status'] = Log::VERIFICATION_FAILED;
+            }
+        }
+
+        if ($generateAiSummary) {
+            $summaryInput = $this->buildSummaryInput(
+                actor: $actor,
+                actorRole: $actorRole,
+                module: $cleanModule,
+                eventType: $cleanEventType,
+                action: $cleanAction,
+                redactedPayload: $redactedPayload,
+                timestampIso: $eventTimeIso,
+                requestId: $resolvedRequestId,
+            );
+
+            try {
+                $aiResult = $this->aiSummarizer->summarize(
+                    $summaryInput,
+                    (string) ($blockchainTxHash ?? $log->payload_hash)
+                );
+                $metadataUpdates['summarize_message'] = $aiResult->summary;
+                $metadataUpdates['ai_provider'] = $aiResult->provider;
+                $metadataUpdates['ai_summary_status'] = $aiResult->status;
+            } catch (Throwable $exception) {
+                SystemLog::warning('AuditManagementFacade AI summary failed', [
+                    'log_id' => (int) $log->id,
+                    'request_id' => $resolvedRequestId,
+                    'provider' => $this->aiSummarizer->providerName(),
+                    'error' => $exception->getMessage(),
+                ]);
+                $metadataUpdates['ai_provider'] = $this->aiSummarizer->providerName();
+                $metadataUpdates['ai_summary_status'] = Log::AI_STATUS_FAILED;
+            }
+        }
+
+        if ($metadataUpdates !== []) {
+            // Only update anchor & AI metadata columns — never mutate hashed audit fields.
+            $log->forceFill($metadataUpdates)->save();
+        }
 
         return $log->load('user');
     }
 
     /**
-     * Recompute an audit log's hash, validate previous-hash chaining and blockchain anchor,
-     * persist an AuditVerification record, and alert Admins if tampering is detected.
+     * Recompute an audit log's hash, validate previous-hash chaining and blockchain anchor
+     * against the ledger adapter that originally anchored it, persist an AuditVerification
+     * record, and optionally alert Admins when genuine tampering is detected.
      */
     public function verifyLog(
         Log $log,
         ?User $verifier = null,
-        ?string $requestId = null
+        ?string $requestId = null,
+        bool $notifyOnFailure = true
     ): AuditVerification {
         $resolvedRequestId = ($requestId !== null && trim($requestId) !== '')
             ? mb_substr(trim($requestId), 0, 64)
@@ -234,19 +257,28 @@ class AuditManagementFacade
         $expectedPreviousHash = $this->hashChainService->resolveExpectedPreviousHash($log);
         $previousHashValid = $this->hashChainService->hashesEqual($expectedPreviousHash, $log->previous_hash);
 
+        $hasTxHash = $log->blockchain_tx_hash !== null && trim($log->blockchain_tx_hash) !== '';
         $blockchainMatch = false;
         $blockchainHash = $log->blockchain_tx_hash;
         $blockchainProvider = $log->blockchain_provider ?: $this->blockchainLedger->providerName();
         $blockchainReason = null;
 
-        if ($log->blockchain_tx_hash === null || trim($log->blockchain_tx_hash) === '') {
+        if (! $hasTxHash) {
             $blockchainReason = 'Audit log does not have an anchored blockchain transaction hash.';
         } else {
-            $bcResult = $this->blockchainLedger->verifyHash($log->blockchain_tx_hash, $computedHash);
-            $blockchainMatch = $bcResult->matched;
-            $blockchainHash = $bcResult->txHash ?: $log->blockchain_tx_hash;
-            $blockchainProvider = $bcResult->provider;
-            $blockchainReason = $bcResult->reason;
+            $ledger = $this->resolveLedgerForLog($log);
+
+            try {
+                $bcResult = $ledger->verifyHash((string) $log->blockchain_tx_hash, $computedHash);
+                $blockchainMatch = $bcResult->matched;
+                $blockchainHash = $bcResult->txHash ?: $log->blockchain_tx_hash;
+                $blockchainProvider = $bcResult->provider;
+                $blockchainReason = $bcResult->reason;
+            } catch (Throwable $exception) {
+                $blockchainMatch = false;
+                $blockchainProvider = $ledger->providerName();
+                $blockchainReason = 'Blockchain verification error: '.$exception->getMessage();
+            }
         }
 
         $discrepancies = [];
@@ -260,9 +292,16 @@ class AuditManagementFacade
             $discrepancies[] = $blockchainReason ?: 'Blockchain ledger digest does not match recomputed payload hash.';
         }
 
+        $isUnanchoredOnly = $storedHashMatches && $previousHashValid && ! $hasTxHash;
         $isValid = $storedHashMatches && $previousHashValid && $blockchainMatch;
         $discrepancyReason = $isValid ? null : implode(' ', $discrepancies);
         $verifiedAt = now()->utc();
+
+        $verificationStatus = match (true) {
+            $isValid => Log::VERIFICATION_VERIFIED,
+            $isUnanchoredOnly => Log::VERIFICATION_UNANCHORED,
+            default => Log::VERIFICATION_TAMPERED,
+        };
 
         $verification = AuditVerification::query()->create([
             'log_id' => (int) $log->id,
@@ -280,11 +319,11 @@ class AuditManagementFacade
 
         // Only update verification metadata columns — never mutate hashed audit fields.
         $log->forceFill([
-            'verification_status' => $isValid ? Log::VERIFICATION_VERIFIED : Log::VERIFICATION_TAMPERED,
+            'verification_status' => $verificationStatus,
             'verified_at' => $verifiedAt,
         ])->save();
 
-        if (! $isValid) {
+        if (! $isValid && ! $isUnanchoredOnly && $notifyOnFailure) {
             $this->notificationClient->notifyAdminsOfTampering($log, $verification, $resolvedRequestId);
         }
 
@@ -292,7 +331,100 @@ class AuditManagementFacade
     }
 
     /**
-     * Verify every chained audit log in chronological order alongside full blockchain ledger integrity.
+     * Anchor an unanchored audit log onto the currently active blockchain ledger after
+     * confirming its local SHA-256 payload hash and previous-hash link are intact.
+     *
+     * @throws DomainException When already anchored or local hash-chain integrity check fails (409).
+     */
+    public function reanchorLog(
+        Log $log,
+        ?User $actor = null,
+        ?string $requestId = null
+    ): Log {
+        if ($log->blockchain_tx_hash !== null && trim($log->blockchain_tx_hash) !== '') {
+            throw new DomainException('Audit log is already anchored to a blockchain ledger.', 409);
+        }
+
+        if ($log->payload_hash === null || trim($log->payload_hash) === '') {
+            throw new DomainException(
+                'Cannot anchor an audit log whose local hash-chain integrity check failed.',
+                409
+            );
+        }
+
+        $computedHash = $this->hashChainService->computeHashForLog($log);
+        $storedHashMatches = $this->hashChainService->hashesEqual($log->payload_hash, $computedHash);
+        $expectedPreviousHash = $this->hashChainService->resolveExpectedPreviousHash($log);
+        $previousHashValid = $this->hashChainService->hashesEqual($expectedPreviousHash, $log->previous_hash);
+
+        if (! $storedHashMatches || ! $previousHashValid) {
+            throw new DomainException(
+                'Cannot anchor an audit log whose local hash-chain integrity check failed.',
+                409
+            );
+        }
+
+        $resolvedRequestId = ($requestId !== null && trim($requestId) !== '')
+            ? mb_substr(trim($requestId), 0, 64)
+            : (string) Str::uuid();
+
+        $emittedAt = $log->timestamp !== null
+            ? $log->timestamp->utc()->format('Y-m-d\TH:i:s\Z')
+            : now()->utc()->format('Y-m-d\TH:i:s\Z');
+
+        $receipt = $this->blockchainLedger->anchorHash((string) $log->payload_hash, [
+            'module' => (string) ($log->module ?? 'system'),
+            'event_type' => (string) ($log->event_type ?? 'general'),
+            'actor_id' => (int) $log->user_id,
+            'actor_role' => (string) ($log->actor_role ?? 'unknown'),
+            'previous_hash' => (string) ($log->previous_hash ?: AuditHashChainService::GENESIS_PREVIOUS_HASH),
+            'request_id' => $resolvedRequestId,
+            'original_request_id' => $log->request_id,
+            'log_id' => (int) $log->id,
+            'reanchored' => true,
+            'emitted_at' => $emittedAt,
+        ]);
+
+        if (! $receipt->anchored || trim($receipt->txHash) === '') {
+            throw new RuntimeException('Blockchain ledger did not return a confirmed anchor receipt.');
+        }
+
+        $verifiedAt = now()->utc();
+
+        DB::transaction(function () use ($log, $actor, $resolvedRequestId, $computedHash, $receipt, $verifiedAt): void {
+            // Only update anchoring & verification metadata — never mutate hashed audit fields.
+            $log->forceFill([
+                'blockchain_tx_hash' => $receipt->txHash,
+                'blockchain_block_index' => $receipt->blockIndex,
+                'blockchain_provider' => $receipt->provider,
+                'verification_status' => Log::VERIFICATION_VERIFIED,
+                'verified_at' => $verifiedAt,
+            ])->save();
+
+            AuditVerification::query()->create([
+                'log_id' => (int) $log->id,
+                'verified_by_user_id' => $actor?->id,
+                'request_id' => $resolvedRequestId,
+                'computed_hash' => $computedHash,
+                'blockchain_hash' => $receipt->txHash,
+                'previous_hash_valid' => true,
+                'blockchain_match' => true,
+                'is_valid' => true,
+                'discrepancy_reason' => null,
+                'provider' => $receipt->provider,
+                'verified_at' => $verifiedAt,
+            ]);
+        });
+
+        /** @var Log $fresh */
+        $fresh = $log->fresh(['user', 'latestVerification.verifiedBy']) ?? $log;
+
+        return $fresh;
+    }
+
+    /**
+     * Verify every chained audit log in chronological order alongside active and referenced
+     * provider blockchain ledgers, emitting at most ONE consolidated admin alert per run.
      *
      * @return array<string, mixed>
      */
@@ -302,6 +434,7 @@ class AuditManagementFacade
             ? mb_substr(trim($requestId), 0, 64)
             : (string) Str::uuid();
 
+        $activeProvider = $this->blockchainLedger->providerName();
         $ledgerIntegrity = $this->blockchainLedger->verifyChainIntegrity();
 
         $logs = Log::query()
@@ -309,30 +442,199 @@ class AuditManagementFacade
             ->orderBy('id')
             ->get();
 
+        $providerLedgers = [
+            $activeProvider => $ledgerIntegrity,
+        ];
+
+        $anchoredProviders = $logs
+            ->filter(static fn (Log $log): bool => $log->blockchain_tx_hash !== null && trim($log->blockchain_tx_hash) !== '')
+            ->map(static fn (Log $log): string => trim((string) ($log->blockchain_provider ?: $activeProvider)))
+            ->filter(static fn (string $provider): bool => $provider !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        foreach ($anchoredProviders as $provider) {
+            if (! array_key_exists($provider, $providerLedgers)) {
+                $providerLedgers[$provider] = $this->resolveLedgerForProvider($provider)->verifyChainIntegrity();
+            }
+        }
+
         $validCount = 0;
         $tamperedLogIds = [];
+        $unanchoredLogIds = [];
 
         foreach ($logs as $log) {
-            $verification = $this->verifyLog($log, $verifier, $resolvedRequestId);
+            $verification = $this->verifyLog($log, $verifier, $resolvedRequestId, notifyOnFailure: false);
             if ($verification->is_valid) {
                 $validCount++;
+            } elseif ($log->verification_status === Log::VERIFICATION_UNANCHORED) {
+                $unanchoredLogIds[] = (int) $log->id;
             } else {
                 $tamperedLogIds[] = (int) $log->id;
             }
         }
 
-        $ledgerValid = (bool) ($ledgerIntegrity['valid'] ?? false);
+        if ($anchoredProviders === []) {
+            $ledgerValid = (bool) ($ledgerIntegrity['valid'] ?? false);
+        } else {
+            $ledgerValid = true;
+            foreach ($anchoredProviders as $provider) {
+                if (! (bool) ($providerLedgers[$provider]['valid'] ?? false)) {
+                    $ledgerValid = false;
+                    break;
+                }
+            }
+        }
+
+        if ($tamperedLogIds !== [] || ! $ledgerValid) {
+            $alertLedgerIntegrity = $ledgerIntegrity;
+            if (! $ledgerValid && (bool) ($ledgerIntegrity['valid'] ?? false)) {
+                foreach ($anchoredProviders as $provider) {
+                    if (! (bool) ($providerLedgers[$provider]['valid'] ?? false)) {
+                        $alertLedgerIntegrity = $providerLedgers[$provider];
+                        break;
+                    }
+                }
+            }
+
+            $this->notificationClient->notifyAdminsOfChainAuditFailure(
+                tamperedLogIds: $tamperedLogIds,
+                ledgerIntegrity: $alertLedgerIntegrity,
+                totalChecked: $logs->count(),
+                requestId: $resolvedRequestId,
+            );
+        }
 
         return [
-            'is_valid' => $tamperedLogIds === [] && $ledgerValid,
+            'is_valid' => $tamperedLogIds === [] && $unanchoredLogIds === [] && $ledgerValid,
             'total_logs_checked' => $logs->count(),
             'valid_logs_count' => $validCount,
             'tampered_logs_count' => count($tamperedLogIds),
             'tampered_log_ids' => $tamperedLogIds,
+            'unanchored_logs_count' => count($unanchoredLogIds),
+            'unanchored_log_ids' => $unanchoredLogIds,
             'ledger_integrity' => $ledgerIntegrity,
+            'provider_ledgers' => $providerLedgers,
             'verified_at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
             'request_id' => $resolvedRequestId,
         ];
+    }
+
+    /**
+     * Compute aggregated audit log, verification, adapter, and blockchain ledger statistics
+     * using pure Eloquent ORM queries (no raw SQL).
+     *
+     * @return array<string, mixed>
+     */
+    public function getAuditStats(): array
+    {
+        $totalLogs = 0;
+        $byVerificationStatus = [
+            Log::VERIFICATION_VERIFIED => 0,
+            Log::VERIFICATION_TAMPERED => 0,
+            Log::VERIFICATION_UNANCHORED => 0,
+            Log::VERIFICATION_PENDING => 0,
+            Log::VERIFICATION_FAILED => 0,
+        ];
+        $byModule = [];
+        $byBlockchainProvider = [];
+        $byAiSummaryStatus = [
+            Log::AI_STATUS_GENERATED => 0,
+            Log::AI_STATUS_FALLBACK => 0,
+            Log::AI_STATUS_PENDING => 0,
+            Log::AI_STATUS_FAILED => 0,
+        ];
+
+        Log::query()
+            ->select([
+                'id',
+                'verification_status',
+                'module',
+                'blockchain_provider',
+                'ai_summary_status',
+            ])
+            ->chunkById(1000, function (Collection $chunk) use (
+                &$totalLogs,
+                &$byVerificationStatus,
+                &$byModule,
+                &$byBlockchainProvider,
+                &$byAiSummaryStatus
+            ): void {
+                /** @var Log $row */
+                foreach ($chunk as $row) {
+                    $totalLogs++;
+
+                    $statusKey = ($row->verification_status !== null && $row->verification_status !== '')
+                        ? (string) $row->verification_status
+                        : Log::VERIFICATION_PENDING;
+                    $byVerificationStatus[$statusKey] = ($byVerificationStatus[$statusKey] ?? 0) + 1;
+
+                    $moduleKey = ($row->module !== null && $row->module !== '')
+                        ? (string) $row->module
+                        : 'unknown';
+                    $byModule[$moduleKey] = ($byModule[$moduleKey] ?? 0) + 1;
+
+                    $providerKey = ($row->blockchain_provider !== null && $row->blockchain_provider !== '')
+                        ? (string) $row->blockchain_provider
+                        : 'unanchored';
+                    $byBlockchainProvider[$providerKey] = ($byBlockchainProvider[$providerKey] ?? 0) + 1;
+
+                    $aiStatusKey = ($row->ai_summary_status !== null && $row->ai_summary_status !== '')
+                        ? (string) $row->ai_summary_status
+                        : Log::AI_STATUS_PENDING;
+                    $byAiSummaryStatus[$aiStatusKey] = ($byAiSummaryStatus[$aiStatusKey] ?? 0) + 1;
+                }
+            });
+
+        ksort($byModule);
+        ksort($byBlockchainProvider);
+
+        $latestLog = Log::query()
+            ->select(['id', 'timestamp'])
+            ->orderByDesc('timestamp')
+            ->orderByDesc('id')
+            ->first();
+
+        return [
+            'total_logs' => $totalLogs,
+            'by_verification_status' => $byVerificationStatus,
+            'by_module' => $byModule,
+            'by_blockchain_provider' => $byBlockchainProvider,
+            'by_ai_summary_status' => $byAiSummaryStatus,
+            'total_verifications' => AuditVerification::query()->count(),
+            'latest_log_at' => $latestLog?->timestamp?->utc()->format('Y-m-d\TH:i:s\Z'),
+            'active_blockchain_driver' => (string) config('audit_user.blockchain.driver', 'embedded'),
+            'active_blockchain_provider' => $this->blockchainLedger->providerName(),
+            'active_ai_driver' => (string) config('audit_user.ai.driver', 'rule_based'),
+            'active_ai_provider' => $this->aiSummarizer->providerName(),
+            'ledger_integrity' => $this->blockchainLedger->verifyChainIntegrity(),
+        ];
+    }
+
+    /**
+     * Resolve the matching Object Adapter for the provider recorded on an audit log row.
+     */
+    private function resolveLedgerForLog(Log $log): BlockchainLedgerInterface
+    {
+        return $this->resolveLedgerForProvider($log->blockchain_provider);
+    }
+
+    private function resolveLedgerForProvider(?string $provider): BlockchainLedgerInterface
+    {
+        if ($provider === 'local_blockchain_api') {
+            return $this->blockchainLedger->providerName() === 'local_blockchain_api'
+                ? $this->blockchainLedger
+                : app(LocalBlockchainApiAdapter::class);
+        }
+
+        if ($provider === 'embedded_hash_chain') {
+            return $this->blockchainLedger->providerName() === 'embedded_hash_chain'
+                ? $this->blockchainLedger
+                : app(EmbeddedHashChainAdapter::class);
+        }
+
+        return $this->blockchainLedger;
     }
 
     /**

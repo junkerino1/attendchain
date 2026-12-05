@@ -14,28 +14,30 @@
 
 **Course:** BMIT3173 Integrative Programming (TAR UMT)  
 **Repository:** `attendchain`  
-**Interactive API Docs:** `/swagger` (OpenAPI 3.0.3 — Tags `10. Blockchain Audit & AI Logging` & `11. User Management & Parent Linking`)
+**Interactive API Docs:** `/swagger` (OpenAPI 3.0.3 — **70 total documented operations**; Tags `10. Blockchain Audit & AI Logging` [9 routes] & `11. User Management & Parent Linking` [16 routes])  
+**Blade Web Portal UI:** `/audit-portal` (`GET /audit-portal` -> `audit.portal`, zero external CDN dependencies)
 
 ---
 
 ## 1. Executive Summary
 
-Modules 6 and 7 deliver AttendChain's tamper-evident audit ledger, AI compliance narration pipeline, role-based user provisioning, and zero-trust parent-student linking subsystem built with strict PHP 8.2+ typing, Eloquent ORM object graphs (zero raw SQL queries), GoF Design Patterns, OWASP-aligned security controls, and standardized RESTful web services.
+Modules 6 and 7 deliver AttendChain's tamper-evident audit ledger, AI compliance narration pipeline, role-based user provisioning, zero-trust parent-student linking subsystem, reusable auto-audit middleware, and self-contained `/audit-portal` Blade Web UI built with strict PHP 8.2+ typing, Eloquent ORM object graphs (zero raw SQL queries), GoF Design Patterns, OWASP-aligned security controls, and standardized RESTful web services.
 
-1. **Module 6 — Blockchain Audit, Logging & AI Management (`/api/audit-logs*`):**
-   - **Tamper-Evident SHA-256 Hash Chaining:** Every audited event is redacted for secrets/PII, canonicalized into deterministic JSON, and hashed with SHA-256 linked to the preceding log's `payload_hash` (forming an append-only cryptographic chain starting from a 64-zero genesis hash).
-   - **Pluggable Blockchain Anchoring & Verification (Object Adapter Pattern):** Anchors each log's SHA-256 payload digest onto either a localhosted 3rd-party Node.js blockchain microservice (`services/blockchain-node/server.mjs`, port `8545`) via `LocalBlockchainApiAdapter`, or a self-contained file-locked JSON hash-chain engine via `EmbeddedHashChainAdapter`.
+1. **Module 6 — Blockchain Audit, Logging & AI Management (`/api/audit-logs*` — 9 REST Endpoints):**
+   - **Tamper-Evident SHA-256 Hash Chaining:** Every audited event is redacted for secrets/PII, canonicalized into deterministic JSON, and hashed with SHA-256 linked to the preceding log's `payload_hash` inside a short row-locked transaction (`lockForUpdate`), forming an append-only cryptographic chain starting from a 64-zero genesis hash.
+   - **Pluggable Blockchain Anchoring & Verification (Object Adapter Pattern):** Anchors each log's SHA-256 payload digest (outside the DB lock) onto either a localhosted 3rd-party Node.js blockchain microservice (`services/blockchain-node/server.mjs`, port `8545`) via `LocalBlockchainApiAdapter`, or a self-contained file-locked JSON hash-chain engine via `EmbeddedHashChainAdapter`. Supports explicit re-anchoring of unanchored/failed logs via `POST /api/audit-logs/{log}/anchor`.
    - **AI Compliance Log Summarization (Object Adapter Pattern):** Transforms redacted JSON payloads and immutable blockchain hash references into plain-English compliance summaries through `GeminiLogSummarizerAdapter` (Google Gemini `generateContent` REST API with prompt-injection delimiter isolation and automatic fallback) or `RuleBasedLogSummarizerAdapter`.
-   - **Real-Time Tamper Detection & Alerting:** Supports single-log verification (`POST /api/audit-logs/{log}/verify`) and full-chain integrity audits (`GET /api/audit-logs/verify-chain`). Any hash discrepancy, broken chain link, or blockchain mismatch persists forensic evidence in `audit_verifications` and automatically dispatches critical security alerts to all active admins via Module 5.
+   - **Real-Time Tamper Detection, KPIs & CSV Export:** Supports single-log verification (`POST /api/audit-logs/{log}/verify`), full-chain integrity audits (`GET /api/audit-logs/verify-chain`, resolving each log's original adapter provider and issuing **one** consolidated admin alert), aggregated KPI statistics (`GET /api/audit-logs/stats`), and streamed UTF-8 CSV exports (`GET /api/audit-logs/export`) with formula-injection neutralization.
+   - **Reusable Auto-Audit Middleware (`audit.auto`):** `RecordAuditEventMiddleware` automatically records redacted, blockchain-anchored audit events after any successful authenticated mutating request (`POST`, `PUT`, `PATCH`, `DELETE`).
 
-2. **Module 7 — User Module & Parent-Student Linking (`/api/users*`):**
-   - **Role-Based Account Provisioning (Factory Method Pattern):** Faculty Admins provision `student`, `tutor`, `parent`, and `admin`/`faculty_admin` accounts via concrete creators (`StudentAccountCreator`, `TutorAccountCreator`, `ParentAccountCreator`, `AdminAccountCreator`), validating foreign `faculty_id`/`cohort_id` references against Module 1's academic catalog before committing transactional profiles and Module 6 audit entries.
-   - **Least-Privilege Profile & Lifecycle Governance:** Strict mass-assignment protection restricts profile updates (`PATCH /api/users/{user}`) exclusively to `name` and `profile_picture_url`, while lifecycle status updates (`PATCH /api/users/{user}/status`) enforce `pending | active | suspended` governance and block admin self-suspension (`409 Conflict`).
+2. **Module 7 — User Module & Parent-Student Linking (`/api/users*` — 16 REST Endpoints):**
+   - **Role-Based Account Provisioning (Factory Method Pattern):** Faculty Admins provision `student`, `tutor`, `parent`, and `admin`/`faculty_admin` accounts via concrete creators (`StudentAccountCreator`, `TutorAccountCreator`, `ParentAccountCreator`, `AdminAccountCreator`), validating foreign `faculty_id`/`cohort_id` references against Module 1's academic catalog (with caller Bearer token forwarding) before committing transactional profiles and Module 6 audit entries.
+   - **Least-Privilege Profile, Lifecycle & Personal API Token Governance:** Strict mass-assignment protection restricts profile updates (`PATCH /api/users/{user}`) exclusively to `name` and `profile_picture_url`, while lifecycle status updates (`PATCH /api/users/{user}/status`) enforce `pending | active | suspended` governance and block admin self-suspension (`409 Conflict`). Authenticated users can rotate (`POST /api/users/me/token`) or revoke (`DELETE /api/users/me/token`) one-time CSPRNG 64-hex API Bearer tokens (`Cache-Control: no-store`).
    - **Login Security Auditing & Canonical Role Resolution:** `POST /api/users/login-audit` updates `last_login_at`, anchors a `user_login` audit record in Module 6, and triggers a Module 5 `login_alert` security notification. `GET /api/users/role` serves canonical role metadata (`faculty_admin`, `student`, `tutor`, `parent`, `guest`) to internal microservices and self/admin callers.
-   - **CSPRNG SHA-256 Parent-Student Linking:** Generates single-use, time-limited invitation codes (`ATT-<12 hex chars>` via `random_bytes(6)`), stores **only** their SHA-256 `code_hash` in `parent_link_invitations`, redeems codes inside a row-locked transaction (`lockForUpdate`), attaches `parent_student` links, audits all transitions in Module 6, and sends confirmation notifications via Module 5.
+   - **CSPRNG SHA-256 Parent-Student Linking:** Generates single-use, time-limited invitation codes (`ATT-<12 hex chars>` via `random_bytes(6)`), stores **only** their SHA-256 `code_hash` in `parent_link_invitations`, supports pending invitation revocation (`DELETE /api/users/parent-links/invitations/{invitation}`), redeems codes inside a row-locked transaction (`lockForUpdate`), attaches `parent_student` links, audits all transitions in Module 6, and sends confirmation notifications via Module 5.
 
-3. **Inter-Module & External Web Service Integration:**
-   - **Exposes 19 RESTful API endpoints** (6 in Module 6 + 13 in Module 7), all wrapped in `StandardApiResponse` (`{status, title, desc, ip_addr, timestamp, data}`) with `X-Request-Id` tracing and per-endpoint rate limiting.
+3. **Inter-Module, External Web Services & Web UI:**
+   - **Exposes 25 RESTful API endpoints** (9 in Module 6 + 16 in Module 7) + **`/audit-portal` Blade Web UI**, all JSON APIs wrapped in `StandardApiResponse` (`{status, title, desc, ip_addr, timestamp, data}`) with `X-Request-Id` tracing and per-endpoint rate limiting.
    - **Consumes 4 Web Services:** (1) Module 5 Notification Dispatch API, (2) Module 1 Academic Catalog API, (3) Localhosted 3rd-Party Blockchain Verification API, and (4) Google Gemini AI Summarization API.
 
 ---
@@ -59,10 +61,10 @@ Rather than manipulating flat tables with raw SQL joins, Modules 6 and 7 model d
 ### 2.3 Eloquent ORM Entity Classes & Object Relationships
 
 - **`App\Models\Log`** (`app/Models/Log.php`)
-  - **Constants:** `VERIFICATION_STATUSES` (`pending`, `verified`, `tampered`, `failed`), `AI_SUMMARY_STATUSES` (`pending`, `generated`, `fallback`, `failed`).
+  - **Constants:** `VERIFICATION_STATUSES` (`pending`, `verified`, `tampered`, `unanchored`, `failed`), `AI_SUMMARY_STATUSES` (`pending`, `generated`, `fallback`, `failed`).
   - **Casts:** `action_payload => array`, `blockchain_block_index => integer`, `timestamp => datetime`, `verified_at => datetime`.
   - **Relationships:** `user(): BelongsTo(User)`, `verifications(): HasMany(AuditVerification)` (ordered newest first), `latestVerification(): HasOne(AuditVerification)` (`latestOfMany('id')`).
-  - **Scopes:** `scopeForModule`, `scopeForEventType`, `scopeWithVerificationStatus`, `scopeForActor`, `scopeInDateRange`, `scopeSearch`.
+  - **Scopes:** `scopeForModule`, `scopeForEventType`, `scopeWithVerificationStatus`, `scopeForActor`, `scopeInDateRange`, `scopeSearch` (escapes SQL `LIKE` wildcards `%`, `_`, `\` via `addcslashes()`).
 
 - **`App\Models\AuditVerification`** (`app/Models/AuditVerification.php`)
   - **Casts:** `previous_hash_valid => boolean`, `blockchain_match => boolean`, `is_valid => boolean`, `verified_at => datetime`.
@@ -250,8 +252,10 @@ classDiagram
         -AuditHashChainService hashChainService
         -NotificationServiceClient notificationClient
         +recordAuditEvent(...) Log
-        +verifyLog(Log, ?User, ?string) AuditVerification
+        +verifyLog(Log, ?User, ?string, bool) AuditVerification
+        +reanchorLog(Log, ?User, ?string) Log
         +verifyFullChain(?User, ?string) array
+        +getAuditStats() array
         +regenerateSummary(Log) Log
     }
 
@@ -343,8 +347,8 @@ classDiagram
 ### 3.2 Supporting Design Patterns
 
 1. **Facade Pattern — `App\Patterns\Facade\AuditManagementFacade`:**
-   - Provides a unified entry point for controllers and Module 7 services (`recordAuditEvent`, `verifyLog`, `verifyFullChain`, `regenerateSummary`), hiding the multi-step subsystem coordination of `AuditPayloadRedactor` -> `AuditHashChainService` -> `DB::transaction` -> `BlockchainLedgerInterface` -> `AiLogSummarizerInterface` -> `NotificationServiceClient`.
-   - Also prevents unique `request_id` collisions when a single HTTP workflow triggers multiple internal audit events by appending a short random suffix if already present.
+   - Provides a unified entry point for controllers, middleware, and Module 7 services (`recordAuditEvent`, `verifyLog`, `reanchorLog`, `verifyFullChain`, `getAuditStats`, `regenerateSummary`), hiding the multi-step subsystem coordination of `AuditPayloadRedactor` -> `AuditHashChainService` -> short row-locked `DB::transaction` -> per-provider `BlockchainLedgerInterface` -> `AiLogSummarizerInterface` -> `NotificationServiceClient`.
+   - Prevents unique `request_id` collisions when a single HTTP workflow triggers multiple internal audit events by appending a short random suffix if already present.
 
 2. **Factory Method Pattern — User Account Provisioning (`App\Patterns\FactoryMethod\UserProvisioning\*`):**
    - **Abstract Creator:** `AbstractUserAccountCreator` defines the invariant provisioning template (`provision(array $payload): ProvisionedUserAccount`): sanitizes `name`/`email`, validates base account fields, calls the Factory Method `createAccountProduct(): RoleAccountProductInterface`, validates role-specific attributes, executes a database transaction creating `User` (with explicit `forceFill` for privileged `role` & `status`), attaches the role profile (`attachProfile`), and returns an immutable `App\DTOs\Users\ProvisionedUserAccount` DTO.
@@ -353,6 +357,20 @@ classDiagram
      - `TutorAccountCreator` -> `Products\TutorAccountProduct` (creates linked `Tutor` with `staff_number` & `faculty_id`)
      - `AdminAccountCreator` -> `Products\AdminAccountProduct` (creates linked `Admin` with `staff_number` & optional `faculty_id`)
      - `ParentAccountCreator` -> `Products\ParentAccountProduct` (optionally attaches initial `student_ids` via `parent_student`)
+
+### 3.3 Reusable Cross-Module Auto-Audit Middleware (`audit.auto`)
+
+- **Class:** `App\Http\Middleware\RecordAuditEventMiddleware` (`app/Http/Middleware/RecordAuditEventMiddleware.php`)
+- **Alias (`bootstrap/app.php`):** `'audit.auto' => RecordAuditEventMiddleware::class`
+- **Usage Example on Any Teammate Route:**
+  ```php
+  Route::middleware(['attendchain.api', 'audit.auto:leave,leave_approved'])
+      ->post('/leaves/{leaveRequest}/approve', [LeaveRequestApiController::class, 'approve']);
+  ```
+- **Behavior & Safety Guarantees:**
+  - Executes the downstream controller first and records an audit event **only** for successful `2xx` responses (`200..299`) on mutating HTTP verbs (`POST`, `PUT`, `PATCH`, `DELETE`) initiated by an authenticated `User`.
+  - Strips sensitive request keys (`password`, `password_confirmation`, `token`, `credential`, `invite_code`) recursively and converts `UploadedFile` instances to safe metadata (`{ uploaded_file, size }`) before forwarding into `AuditManagementFacade::recordAuditEvent()` (which additionally applies `AuditPayloadRedactor`, SHA-256 chaining, blockchain anchoring, and AI summarization).
+  - **Fail-Safe Non-Disruption:** Any logging/anchoring exception inside the middleware is caught and logged via Laravel `Log::warning(...)` so primary business API responses are never disrupted.
 
 ---
 
@@ -387,23 +405,38 @@ classDiagram
   - `GeminiGenerateContentClient` sends an explicit `system_instruction` treating everything inside `<<<AUDIT_EVENT_JSON ... AUDIT_EVENT_JSON>>>` strictly as untrusted passive data, and `GeminiLogSummarizerAdapter` sanitizes returned text (strips control chars, caps at 1000 chars).
 - **Strict SSRF Allowlisting:**
   - `LocalBlockchainHttpClient::assertAllowedEndpoint()` and `GeminiGenerateContentClient::assertAllowedEndpoint()` validate scheme (`http`/`https` only), reject embedded URL credentials (`user:pass@`), and enforce strict host allowlists (`config('audit_user.blockchain.allowed_hosts')` = `['127.0.0.1', 'localhost']`; `config('audit_user.ai.allowed_hosts')` = `['generativelanguage.googleapis.com', '127.0.0.1', 'localhost']`).
+  - Both internal service clients (`NotificationServiceClient::assertSafeNotificationUrl()` and `AcademicCatalogServiceClient::assertSafeCatalogUrl()`) enforce `config('audit_user.integration.allowed_hosts')` (`ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS`, default `127.0.0.1,localhost`) and redact any URL credentials in warning logs (`redactUrlCredentials()`).
 
-### 4.3 CSPRNG SHA-256 Parent Invite Tokens & Transactional Single-Use Locking
-- Codes are generated with PHP CSPRNG `random_bytes(6)` formatted as `ATT-<12 UPPERCASE HEX>` (48 bits cryptographic entropy).
-- **Zero Plaintext Storage:** Only `hash('sha256', $normalizedCode)` (`code_hash`, hidden in `ParentLinkInvitation::$hidden`) and an 8-character `code_prefix` (`ATT-XXXX`) are persisted; plaintext `invite_code` is returned **once** at creation.
-- **Race-Condition Immunity:** `ParentLinkService::acceptInvitation()` wraps redemption in `DB::transaction()` with `->lockForUpdate()` on `parent_link_invitations`, preventing concurrent double-redemption (`409 Conflict`), expired code reuse (`410 Gone`), and unauthorized email redemption (`403 Forbidden` when `parent_email` is bound).
+### 4.3 CSPRNG SHA-256 Parent Invite Tokens, Personal API Tokens & Transactional Locking
+- **Parent Invite Codes:** Generated with PHP CSPRNG `random_bytes(6)` formatted as `ATT-<12 UPPERCASE HEX>` (48 bits cryptographic entropy). Only `hash('sha256', $normalizedCode)` (`code_hash`, hidden in `ParentLinkInvitation::$hidden`) and an 8-character `code_prefix` (`ATT-XXXX`) are persisted; plaintext `invite_code` is returned **once** at creation.
+- **Race-Condition Immunity:** Both `ParentLinkService::acceptInvitation()` and `ParentLinkService::revokeInvitation()` execute inside `DB::transaction()` with `->lockForUpdate()` on `parent_link_invitations`, preventing concurrent double-redemption or conflicting revoke/accept (`409 Conflict`), expired code reuse (`410 Gone`), and unauthorized email redemption (`403 Forbidden` when `parent_email` is bound).
+- **Personal Opaque API Bearer Tokens (`POST /api/users/me/token`, `DELETE /api/users/me/token`):** Generated via `bin2hex(random_bytes(32))` (256 bits CSPRNG entropy). Only `hash('sha256', $plainToken)` is persisted in `users.api_token_hash`; responses include `Cache-Control: no-store`, plaintext `access_token` is displayed once, and audit events log only the 8-character `token_prefix`.
 
-### 4.4 Mass-Assignment Protection, RBAC/BOLA Policies & Mandatory Input Validation
+### 4.4 Mass-Assignment Protection, RBAC/BOLA Policies, CSV Sanitization & Strict IFA Validation
 - **Mass-Assignment Defense:** `User::$fillable` contains only `['name', 'email', 'password', 'profile_picture_url']`. `UpdateUserProfileRequest` strictly allowlists `name` and `profile_picture_url`; submitting `role`, `status`, `google_sub`, or `api_token_hash` on `PATCH /api/users/{user}` has zero effect.
 - **Role & Object-Level Authorization (RBAC / BOLA):**
-  - `AuditLogPolicy`: Only `faculty_admin` may list (`viewAny`), inspect (`view`), verify (`verify`), or regenerate AI summaries (`summarize`). Authenticated users may submit events (`create`), but only `faculty_admin` or `internal_service` may attribute events to another `actor_user_id`.
-  - `UserAccountPolicy`: `viewAny`, `create`, and `updateStatus` are restricted to `faculty_admin`. `view` and `update` permit only `faculty_admin` or the account owner (`$actor->id === $target->id`). `createParentInvitation` allows only `faculty_admin` or a `student` for their own profile; `acceptParentInvitation` allows only `parent`; `revokeParentLink` strictly enforces ownership for `student` and `parent`.
+  - `AuditLogPolicy`: Only `faculty_admin` may list (`viewAny`), inspect (`view`), view KPIs (`viewAny`), export CSV (`export`), verify (`verify`), re-anchor (`anchor`), or regenerate AI summaries (`summarize`). Authenticated users may submit events (`create`), but only `faculty_admin` or `internal_service` may attribute events to another `actor_user_id`.
+  - `UserAccountPolicy`: `viewAny`, `create`, and `updateStatus` are restricted to `faculty_admin`. `view` and `update` permit only `faculty_admin` or the account owner (`$actor->id === $target->id`). `createParentInvitation` allows only `faculty_admin` or a `student` for their own profile; `revokeParentInvitation` allows `faculty_admin`, the invitation creator, or the target `student`; `acceptParentInvitation` allows only `parent`; `revokeParentLink` strictly enforces ownership for `student` and `parent`.
   - Admin self-suspension is blocked in `UserManagementService::updateStatus()` (`409 Conflict`).
+- **CSV Formula Injection Neutralization (`GET /api/audit-logs/export`):** `AuditLogApiController::sanitizeCsvCell()` prefixes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (including after leading spaces) with a single quote `'` so Excel/Sheets cannot execute injected formulas.
+- **Optional Strict IFA Tracking (`ATTENDCHAIN_STRICT_IFA_TRACKING=true`):** When enabled (`config('audit_user.security.strict_ifa_tracking')`), `POST /api/audit-logs` enforces that clients explicitly supply `request_id` (or `X-Request-Id` header) or `timestamp` / `timeStamp`, returning `422 Validation Failed` if omitted.
 - **Dedicated FormRequest Validation:** Every write/filtered endpoint validates inputs via dedicated FormRequests (`StoreAuditLogRequest`, `AuditLogIndexRequest`, `VerifyAuditLogRequest`, `StoreUserRequest`, `UpdateUserProfileRequest`, `UpdateUserStatusRequest`, `UserIndexRequest`, `UserLookupRequest`, `LoginAuditRequest`, `CreateParentInvitationRequest`, `AcceptParentInvitationRequest`).
 
 ### 4.5 Per-Endpoint Rate Limiting & Safe Error Handling
 - Six dedicated named rate limiters registered in `AppServiceProvider::registerModule6And7RateLimiters()`, bucketed by authenticated `user:{id}`, hashed Bearer token (`tok:{sha256_prefix}`), or client IP (`ip:{addr}`).
 - `StandardApiResponseMiddleware` strips framework internals (`exception`, `file`, `line`, `trace`) from all error responses and masks 5xx internals with generic safe descriptions.
+
+### 4.6 Five Critical Production Hardening Fixes Implemented
+
+| # | Hardening Fix | Root Cause Addressed | Code Implementation |
+| --- | --- | --- | --- |
+| 1 | **Per-Provider Adapter Resolution on Verification** | Switching `ATTENDCHAIN_BLOCKCHAIN_DRIVER` (e.g., from `embedded` to `local_api`) previously caused historical logs anchored under the prior driver to fail verification as false-positive tampering. | `AuditManagementFacade::resolveLedgerForLog()` / `resolveLedgerForProvider()` dynamically resolves the `BlockchainLedgerInterface` adapter matching each row's stored `blockchain_provider`. `verifyFullChain()` audits every referenced provider and returns a `provider_ledgers` map. |
+| 2 | **Consolidated Full-Chain Admin Alert** | Running `GET /api/audit-logs/verify-chain` on a compromised chain previously triggered $N$ individual tampering notifications per admin (alert storm). | `verifyLog(..., notifyOnFailure: false)` suppresses per-row alerts inside `verifyFullChain()`, emitting at most **one** consolidated alert per active admin via `NotificationServiceClient::notifyAdminsOfChainAuditFailure()` summarizing `tampered_logs_count`, `tampered_log_ids` (up to 100 in metadata), and `ledger_integrity`. |
+| 3 | **`unanchored` vs. `tampered` Status Distinction + Re-Anchor Endpoint** | Logs recorded with `anchor_on_blockchain: false` (or without a `blockchain_tx_hash` yet) were previously indistinguishable from tampered database rows and could trigger false alerts. | Added `Log::VERIFICATION_UNANCHORED` (`'unanchored'`). When local `payload_hash` and `previous_hash` are intact without a `blockchain_tx_hash`, verification classifies the row as `unanchored` (suppressing tampering alerts). Admins can promote eligible logs via `POST /api/audit-logs/{log}/anchor` (`AuditManagementFacade::reanchorLog()`), returning `409` if already anchored or locally tampered and `502` if the ledger fails. |
+| 4 | **Short Row-Locked DB Transaction (`lockForUpdate()`)** | Holding a database transaction open across slow external blockchain HTTP / Gemini AI calls risked lock contention, timeouts, and concurrent hash-chain forks. | `AuditManagementFacade::recordAuditEvent()` acquires `AuditHashChainService::latestPreviousHash(lockForUpdate: true)` inside a **short** `DB::transaction()` that only computes hashes and inserts the row; blockchain anchoring and AI summarization execute **after** lock release and update only metadata columns. |
+| 5 | **Caller Bearer Forwarding & Internal SSRF Allowlist** | Inter-module HTTP calls to Module 1 (`/api/faculty`, `/api/programme`) lacked caller token forwarding when running with user-scoped JWTs, and internal service clients needed uniform SSRF host allowlisting. | `AcademicCatalogServiceClient` prioritizes `callerBearerToken` (passed from `UserManagementApiController::store()`) before `catalog_bearer_token` / `internal_api_token`. Both `AcademicCatalogServiceClient` and `NotificationServiceClient` enforce `config('audit_user.integration.allowed_hosts')` (`ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS`), block embedded URL credentials, and mask credentials in warning logs via `redactUrlCredentials()`. |
+
+*(Additional defense-in-depth: `Log::scopeSearch()` escapes SQL `LIKE` wildcards `%`, `_`, `\` via `addcslashes()` to prevent wildcard DoS queries.)*
 
 ---
 
@@ -411,7 +444,7 @@ classDiagram
 
 ### 5.1 Unified Standard API Envelope (`StandardApiResponse` / `StandardApiResponseMiddleware`)
 
-All 19 Module 6 (`/api/audit-logs*`) and Module 7 (`/api/users*`) routes bypass the legacy `ApiEnvelope` middleware and use `standard.api` (`App\Http\Middleware\StandardApiResponseMiddleware`), guaranteeing that every success and error JSON response (including `401`, `403`, `404`, `409`, `410`, `422`, `429`, `500`) conforms to:
+All **25** Module 6 (`/api/audit-logs*`) and Module 7 (`/api/users*`) routes bypass the legacy `ApiEnvelope` middleware and use `standard.api` (`App\Http\Middleware\StandardApiResponseMiddleware`), guaranteeing that every success and error JSON response (including `401`, `403`, `404`, `409`, `410`, `422`, `429`, `500`, `502`) conforms to (note: `GET /api/audit-logs/export` streams raw `text/csv; charset=UTF-8` with `X-Request-Id` on `200`, while errors still use the JSON envelope):
 
 ```json
 {
@@ -432,62 +465,98 @@ All 19 Module 6 (`/api/audit-logs*`) and Module 7 (`/api/users*`) routes bypass 
 
 | Named Limiter | Default Limit | Bucket Key | Protected Routes |
 | --- | --- | --- | --- |
-| `module6-audit-read` | **60 req / min** | `m6-read:{user\|tok\|ip}` | `GET /api/audit-logs`, `GET /api/audit-logs/{log}` |
-| `module6-audit-write` | **20 req / min** | `m6-write:{user\|tok\|ip}` | `POST /api/audit-logs`, `POST /api/audit-logs/{log}/summarize` |
+| `module6-audit-read` | **60 req / min** | `m6-read:{user\|tok\|ip}` | `GET /api/audit-logs`, `GET /api/audit-logs/stats`, `GET /api/audit-logs/export`, `GET /api/audit-logs/{log}` |
+| `module6-audit-write` | **20 req / min** | `m6-write:{user\|tok\|ip}` | `POST /api/audit-logs`, `POST /api/audit-logs/{log}/anchor`, `POST /api/audit-logs/{log}/summarize` |
 | `module6-audit-verify` | **15 req / min** | `m6-verify:{user\|tok\|ip}` | `POST /api/audit-logs/{log}/verify`, `GET /api/audit-logs/verify-chain` |
 | `module7-user-read` | **60 req / min** | `m7-read:{user\|tok\|ip}` | `GET /api/users/me`, `GET /api/users/role`, `GET /api/users/parent-links`, `GET /api/users/parent-links/verify`, `GET /api/users`, `GET /api/users/{user}` |
-| `module7-user-write` | **15 req / min** | `m7-write:{user\|tok\|ip}` | `POST /api/users`, `PATCH /api/users/{user}`, `PATCH /api/users/{user}/status`, `POST /api/users/login-audit`, `DELETE /api/users/parent-links/{student}` |
+| `module7-user-write` | **15 req / min** | `m7-write:{user\|tok\|ip}` | `POST /api/users`, `PATCH /api/users/{user}`, `PATCH /api/users/{user}/status`, `POST /api/users/login-audit`, `POST /api/users/me/token`, `DELETE /api/users/me/token`, `DELETE /api/users/parent-links/invitations/{invitation}`, `DELETE /api/users/parent-links/{student}` |
 | `module7-parent-invite` | **10 req / min** | `m7-invite:{user\|tok\|ip}` | `POST /api/users/parent-links/invitations`, `POST /api/users/parent-links/accept` |
 
 ---
 
 ## 6. Interface Agreements (IFA)
 
-> **IFA Cross-Cutting Standard:** All exposed and consumed web services support correlation tracking (`request_id` body/query or `X-Request-Id` header) and UTC ISO-8601 `timestamp` fields in requests, and always return HTTP `status` and UTC ISO-8601 `timestamp` in responses.
+> **IFA Cross-Cutting Standard:** All exposed and consumed web services support correlation tracking (`request_id` body/query or `X-Request-Id` header) and UTC ISO-8601 `timestamp` fields in requests, and always return HTTP `status` and UTC ISO-8601 `timestamp` in responses. On `POST /api/audit-logs`, setting `ATTENDCHAIN_STRICT_IFA_TRACKING=true` strictly requires a client-supplied `request_id` / `X-Request-Id` or `timestamp` (`422` otherwise).
 
-### 6.1 Exposed Web Services — Module 6: Blockchain Audit & AI Logging (6 Endpoints)
+### 6.1 Exposed Web Services — Module 6: Blockchain Audit & AI Logging (9 Endpoints)
 
 | # | Method & URI | Auth / Allowed Roles | Rate Limit | Request Fields (IFA + Domain) | Response (`StandardApiEnvelope`) |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `POST /api/audit-logs` | Bearer (`faculty_admin`, `tutor`, `student`, `parent`, or `internal_service`) + optional `X-Audit-Signature` & `X-Audit-Timestamp` | `module6-audit-write` (20/min) | **IFA:** `request_id` (opt/header `X-Request-Id`), `timestamp` (opt ISO-8601 UTC)<br>**Required:** `module` (str<=60), `event_type` (str<=80), `action` (str 3..500), `actor_user_id` (req for `internal_service`)<br>**Optional:** `payload` (object), `anchor_on_blockchain` (bool, default `true`), `generate_ai_summary` (bool, default `true`) | **201:** `status`, `title`, `desc`, `ip_addr`, `timestamp`, `data`: `AuditLogResource` (`id`, `request_id`, `payload_hash`, `previous_hash`, `blockchain_tx_hash`, `blockchain_block_index`, `blockchain_provider`, `verification_status`, `summarize_message`, `ai_provider`, `ai_summary_status`). Errors: `401`, `403`, `409` (dup `request_id`), `422`, `429`. |
-| 2 | `GET /api/audit-logs` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp`<br>**Query:** `module`, `event_type`, `verification_status` (`pending\|verified\|tampered\|failed`), `user_id`, `date_from`, `date_to`, `search`, `per_page` (1..100, default 20) | **200:** `status`, `timestamp`, `data: { items: AuditLogResource[], pagination: { current_page, per_page, total, last_page } }`. Errors: `401`, `403`, `422`, `429`. |
-| 3 | `GET /api/audit-logs/verify-chain` | Bearer (`faculty_admin`) | `module6-audit-verify` (15/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp` | **200:** `status`, `timestamp`, `data: { is_valid, total_logs_checked, valid_logs_count, tampered_logs_count, tampered_log_ids[], ledger_integrity: { valid, block_count, head_hash, broken_indices[], errors[], provider }, verified_at, request_id }`. Errors: `401`, `403`, `429`. |
-| 4 | `GET /api/audit-logs/{log}` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **Path:** `log` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: `AuditLogResource` with `actor` and ordered `verifications[]`. Errors: `401`, `403`, `404`, `429`. |
-| 5 | `POST /api/audit-logs/{log}/verify` | Bearer (`faculty_admin`) | `module6-audit-verify` (15/min) | **Path:** `log` (int)<br>**IFA:** `request_id` / `X-Request-Id`, `timestamp`<br>**Optional:** `reason` (str<=255) | **200:** `status`, `timestamp`, `data: { is_valid, verification: AuditVerificationResource, audit_log: AuditLogResource }`. Triggers Module 5 admin alert if `is_valid=false`. Errors: `401`, `403`, `404`, `422`, `429`. |
-| 6 | `POST /api/audit-logs/{log}/summarize` | Bearer (`faculty_admin`) | `module6-audit-write` (20/min) | **Path:** `log` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: refreshed `AuditLogResource` (`summarize_message`, `ai_provider`, `ai_summary_status`) without mutating hashed fields. Errors: `401`, `403`, `404`, `429`. |
+| 1 | `POST /api/audit-logs` | Bearer (`faculty_admin`, `tutor`, `student`, `parent`, or `internal_service`) + optional `X-Audit-Signature` & `X-Audit-Timestamp` | `module6-audit-write` (20/min) | **IFA:** `request_id` (opt/header `X-Request-Id`), `timestamp` (opt ISO-8601 UTC; required if `ATTENDCHAIN_STRICT_IFA_TRACKING=true`)<br>**Required:** `module` (str<=60), `event_type` (str<=80), `action` (str 3..500), `actor_user_id` (req for `internal_service`)<br>**Optional:** `payload` (object), `anchor_on_blockchain` (bool, default `true`; `false` -> `unanchored`), `generate_ai_summary` (bool, default `true`) | **201:** `status`, `title`, `desc`, `ip_addr`, `timestamp`, `data`: `AuditLogResource` (`id`, `request_id`, `payload_hash`, `previous_hash`, `blockchain_tx_hash`, `blockchain_block_index`, `blockchain_provider`, `verification_status`, `summarize_message`, `ai_provider`, `ai_summary_status`). Errors: `401`, `403`, `409` (dup `request_id`), `422`, `429`. |
+| 2 | `GET /api/audit-logs` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp`<br>**Query:** `module`, `event_type`, `verification_status` (`pending\|verified\|tampered\|unanchored\|failed`), `user_id`, `date_from`, `date_to`, `search`, `per_page` (1..100, default 20) | **200:** `status`, `timestamp`, `data: { items: AuditLogResource[], pagination: { current_page, per_page, total, last_page } }`. Errors: `401`, `403`, `422`, `429`. |
+| 3 | `GET /api/audit-logs/stats` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp` | **200:** `status`, `timestamp`, `data: { total_logs, by_verification_status (incl. unanchored), by_module, by_blockchain_provider, by_ai_summary_status, total_verifications, latest_log_at, active_blockchain_driver, active_blockchain_provider, active_ai_driver, active_ai_provider, ledger_integrity }`. Errors: `401`, `403`, `429`. |
+| 4 | `GET /api/audit-logs/export` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp`<br>**Query:** Same filters as `GET /api/audit-logs` (`module`, `event_type`, `verification_status`, `user_id`, `date_from`, `date_to`, `search`, `per_page`) | **200:** Streamed UTF-8 `text/csv` attachment (max 5,000 rows, chunk 250, formula-injection sanitized, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Request-Id`). Errors (`StandardApiEnvelope`): `401`, `403`, `422`, `429`. |
+| 5 | `GET /api/audit-logs/verify-chain` | Bearer (`faculty_admin`) | `module6-audit-verify` (15/min) | **IFA:** `X-Request-Id` / `request_id`, `timestamp` | **200:** `status`, `timestamp`, `data: { is_valid, total_logs_checked, valid_logs_count, tampered_logs_count, tampered_log_ids[], unanchored_logs_count, unanchored_log_ids[], ledger_integrity, provider_ledgers, verified_at, request_id }`. Emits at most **1** consolidated admin alert via Module 5 on violation. Errors: `401`, `403`, `429`. |
+| 6 | `GET /api/audit-logs/{log}` | Bearer (`faculty_admin`) | `module6-audit-read` (60/min) | **Path:** `log` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: `AuditLogResource` with `actor` and ordered `verifications[]`. Errors: `401`, `403`, `404`, `429`. |
+| 7 | `POST /api/audit-logs/{log}/verify` | Bearer (`faculty_admin`) | `module6-audit-verify` (15/min) | **Path:** `log` (int)<br>**IFA:** `request_id` / `X-Request-Id`, `timestamp`<br>**Optional:** `reason` (str<=255) | **200:** `status`, `timestamp`, `data: { is_valid, verification: AuditVerificationResource, audit_log: AuditLogResource }`. Resolves original per-provider adapter; sets `unanchored` (no alert) if intact without `tx_hash`, or `tampered` (triggers Module 5 admin alert) on mismatch. Errors: `401`, `403`, `404`, `422`, `429`. |
+| 8 | `POST /api/audit-logs/{log}/anchor` | Bearer (`faculty_admin`) | `module6-audit-write` (20/min) | **Path:** `log` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: anchored `AuditLogResource` (`verification_status: verified` + persisted `AuditVerification`). Errors: `401`, `403`, `404`, `409` (already anchored or local hash-chain invalid/tampered), `429`, `502` (blockchain ledger failure). |
+| 9 | `POST /api/audit-logs/{log}/summarize` | Bearer (`faculty_admin`) | `module6-audit-write` (20/min) | **Path:** `log` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: refreshed `AuditLogResource` (`summarize_message`, `ai_provider`, `ai_summary_status`) without mutating hashed fields. Errors: `401`, `403`, `404`, `429`. |
 
-### 6.2 Exposed Web Services — Module 7: User Management & Parent-Student Linking (13 Endpoints)
+### 6.2 Exposed Web Services — Module 7: User Management & Parent-Student Linking (16 Endpoints)
 
 | # | Method & URI | Auth / Allowed Roles | Rate Limit | Request Fields (IFA + Domain) | Response (`StandardApiEnvelope`) |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `GET /api/users/me` | Bearer (any active user) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: `UserProfileResource` with loaded `student_profile` / `tutor_profile` / `admin_profile` / `linked_children`. |
-| 2 | `GET /api/users/role` | Bearer (`internal_service`, `faculty_admin`, or self) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Query:** `user_id` (req without `email`) or `email` (req without `user_id`) | **200:** `status`, `timestamp`, `data: { user_id, email, name, role, canonical_role, raw_role, status, student_id, tutor_id, admin_id }`. Errors: `401`, `403`, `404`, `422`, `429`. |
-| 3 | `POST /api/users/login-audit` | Bearer (any active user) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Optional:** `device_label` (<=120), `user_agent` (<=500) | **201:** `status`, `timestamp`, `data: { user_id, email, canonical_role, last_login_at, audit_log_id, login_alert }`. Triggers Module 6 audit + Module 5 `login_alert`. |
-| 4 | `GET /api/users/parent-links` | Bearer (`parent`, `student`, `faculty_admin`, or `internal_service`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Optional Query (admin/internal):** `parent_user_id`, `student_id` | **200:** `status`, `timestamp`, `data`: role-scoped `scope`, `linked_student_ids[]`, `linked_students[]`, `linked_parents[]`, `invitations[]`, or admin `links[]`. |
-| 5 | `GET /api/users/parent-links/verify` | Bearer (`internal_service`, `faculty_admin`, or matching `parent`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required Query:** `parent_user_id` (int), `student_id` (int) | **200:** `status`, `timestamp`, `data: { linked, parent_user_id, student_id, parent_exists, student_exists }`. Errors: `401`, `403`, `422`, `429`. |
-| 6 | `POST /api/users/parent-links/invitations` | Bearer (`student` own profile, or `faculty_admin`) | `module7-parent-invite` (10/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Body:** `student_id` (req for admin), `parent_email` (opt email binding), `ttl_minutes` (opt 5..10080, default 60) | **201:** `status`, `timestamp`, `data: { invitation: ParentLinkInvitationResource (code_hash hidden), invite_code: "ATT-..." (shown once) }`. |
-| 7 | `POST /api/users/parent-links/accept` | Bearer (`parent`) | `module7-parent-invite` (10/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `invite_code` (str 6..64, `[A-Z0-9-]`) | **200:** `status`, `timestamp`, `data: { invitation, student, parent_user_id, linked: true, notifications }`. Errors: `403` (wrong email/role), `404`, `409` (used/revoked), `410` (expired), `422`, `429`. |
-| 8 | `DELETE /api/users/parent-links/{student}` | Bearer (`parent`, `student`, `faculty_admin`) | `module7-user-write` (15/min) | **Path:** `student` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Query/Body:** `parent_user_id` (req for `student`/`faculty_admin`; self for `parent`) | **200:** `status`, `timestamp`, `data: { parent_user_id, student_id, linked: false }`. Errors: `401`, `403`, `404`, `422`, `429`. |
-| 9 | `GET /api/users` | Bearer (`faculty_admin`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`<br>**Query:** `role`, `status`, `search`, `per_page` (1..100, default 15), `page` | **200:** `status`, `timestamp`, `data: { users: UserProfileResource[], pagination }`. |
-| 10 | `POST /api/users` | Bearer (`faculty_admin`) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `name`, `email`, `role` (`admin\|faculty_admin\|student\|tutor\|parent`)<br>**Role-specific:** `student_number` + `cohort_id` (`student`); `staff_number` + `faculty_id` (`tutor`); `staff_number` + opt `faculty_id` (`admin`); opt `student_ids[]` (`parent`), `status`, `password`, `profile_picture_url` | **201:** `status`, `timestamp`, `data: { user: UserProfileResource, role, canonical_role, profile_summary }`. Validates academic refs via Module 1 and logs to Module 6. |
-| 11 | `GET /api/users/{user}` | Bearer (`faculty_admin` or self) | `module7-user-read` (60/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: `UserProfileResource`. Errors: `401`, `403`, `404`, `429`. |
-| 12 | `PATCH /api/users/{user}` | Bearer (`faculty_admin` or self) | `module7-user-write` (15/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Allowlist Body:** `name` (2..255), `profile_picture_url` (http/https URL) | **200:** `status`, `timestamp`, `data`: updated `UserProfileResource` (privileged fields ignored). Logs before/after diff to Module 6. |
-| 13 | `PATCH /api/users/{user}/status` | Bearer (`faculty_admin`) | `module7-user-write` (15/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `status` (`pending\|active\|suspended`), opt `reason` (<=500) | **200:** `status`, `timestamp`, `data`: updated `UserProfileResource`. Returns `409 Conflict` on admin self-suspension. |
+| 2 | `POST /api/users/me/token` | Bearer (any active user) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id` | **201 (`Cache-Control: no-store`):** `status`, `timestamp`, `data: { user_id, token_type: "Bearer", access_token (64-hex, shown once), token_prefix, rotated_at, audit_log_id }`. Errors: `401`, `429`. |
+| 3 | `DELETE /api/users/me/token` | Bearer (any active user) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id` | **200 (`Cache-Control: no-store`):** `status`, `timestamp`, `data: { user_id, revoked: true, had_active_token, revoked_at, audit_log_id }`. Clears `users.api_token_hash` (logout). Errors: `401`, `429`. |
+| 4 | `GET /api/users/role` | Bearer (`internal_service`, `faculty_admin`, or self) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Query:** `user_id` (req without `email`) or `email` (req without `user_id`) | **200:** `status`, `timestamp`, `data: { user_id, email, name, role, canonical_role, raw_role, status, student_id, tutor_id, admin_id }`. Errors: `401`, `403`, `404`, `422`, `429`. |
+| 5 | `POST /api/users/login-audit` | Bearer (any active user) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Optional:** `device_label` (<=120), `user_agent` (<=500) | **201:** `status`, `timestamp`, `data: { user_id, email, canonical_role, last_login_at, audit_log_id, login_alert }`. Triggers Module 6 audit + Module 5 `login_alert`. |
+| 6 | `GET /api/users/parent-links` | Bearer (`parent`, `student`, `faculty_admin`, or `internal_service`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Optional Query (admin/internal):** `parent_user_id`, `student_id` | **200:** `status`, `timestamp`, `data`: role-scoped `scope`, `linked_student_ids[]`, `linked_students[]`, `linked_parents[]`, `invitations[]`, or admin `links[]`. |
+| 7 | `GET /api/users/parent-links/verify` | Bearer (`internal_service`, `faculty_admin`, or matching `parent`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required Query:** `parent_user_id` (int), `student_id` (int) | **200:** `status`, `timestamp`, `data: { linked, parent_user_id, student_id, parent_exists, student_exists }`. Errors: `401`, `403`, `422`, `429`. |
+| 8 | `POST /api/users/parent-links/invitations` | Bearer (`student` own profile, or `faculty_admin`) | `module7-parent-invite` (10/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Body:** `student_id` (req for admin), `parent_email` (opt email binding), `ttl_minutes` (opt 5..10080, default 60) | **201:** `status`, `timestamp`, `data: { invitation: ParentLinkInvitationResource (code_hash hidden), invite_code: "ATT-..." (shown once) }`. |
+| 9 | `DELETE /api/users/parent-links/invitations/{invitation}` | Bearer (`student` own/creator, or `faculty_admin`) | `module7-user-write` (15/min) | **Path:** `invitation` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: revoked `ParentLinkInvitationResource` (`status: "revoked"`, `revoked_at`). Errors: `401`, `403`, `404`, `409` (already accepted/revoked), `410` (expired), `429`. |
+| 10 | `POST /api/users/parent-links/accept` | Bearer (`parent`) | `module7-parent-invite` (10/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `invite_code` (str 6..64, `[A-Z0-9-]`) | **200:** `status`, `timestamp`, `data: { invitation, student, parent_user_id, linked: true, notifications }`. Errors: `403` (wrong email/role), `404`, `409` (used/revoked), `410` (expired), `422`, `429`. |
+| 11 | `DELETE /api/users/parent-links/{student}` | Bearer (`parent`, `student`, `faculty_admin`) | `module7-user-write` (15/min) | **Path:** `student` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Query/Body:** `parent_user_id` (req for `student`/`faculty_admin`; self for `parent`) | **200:** `status`, `timestamp`, `data: { parent_user_id, student_id, linked: false }`. Errors: `401`, `403`, `404`, `422`, `429`. |
+| 12 | `GET /api/users` | Bearer (`faculty_admin`) | `module7-user-read` (60/min) | **IFA:** `X-Request-Id`<br>**Query:** `role`, `status`, `search`, `per_page` (1..100, default 15), `page` | **200:** `status`, `timestamp`, `data: { users: UserProfileResource[], pagination }`. |
+| 13 | `POST /api/users` | Bearer (`faculty_admin`) | `module7-user-write` (15/min) | **IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `name`, `email`, `role` (`admin\|faculty_admin\|student\|tutor\|parent`)<br>**Role-specific:** `student_number` + `cohort_id` (`student`); `staff_number` + `faculty_id` (`tutor`); `staff_number` + opt `faculty_id` (`admin`); opt `student_ids[]` (`parent`), `status`, `password`, `profile_picture_url` | **201:** `status`, `timestamp`, `data: { user: UserProfileResource, role, canonical_role, profile_summary }`. Validates academic refs via Module 1 (with caller Bearer forwarding) and logs to Module 6. |
+| 14 | `GET /api/users/{user}` | Bearer (`faculty_admin` or self) | `module7-user-read` (60/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id` | **200:** `status`, `timestamp`, `data`: `UserProfileResource`. Errors: `401`, `403`, `404`, `429`. |
+| 15 | `PATCH /api/users/{user}` | Bearer (`faculty_admin` or self) | `module7-user-write` (15/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Allowlist Body:** `name` (2..255), `profile_picture_url` (http/https URL) | **200:** `status`, `timestamp`, `data`: updated `UserProfileResource` (privileged fields ignored). Logs before/after diff to Module 6. |
+| 16 | `PATCH /api/users/{user}/status` | Bearer (`faculty_admin`) | `module7-user-write` (15/min) | **Path:** `user` (int)<br>**IFA:** `X-Request-Id`, `request_id`, `timestamp`<br>**Required:** `status` (`pending\|active\|suspended`), opt `reason` (<=500) | **200:** `status`, `timestamp`, `data`: updated `UserProfileResource`. Returns `409 Conflict` on admin self-suspension. |
 
 ### 6.3 Consumed Web Services (4 Services)
 
 | # | Consumed Service & Provider | Client / Adapter Class | Endpoints Consumed | Auth & Security Controls | IFA Request -> Response Mapping & Fallback |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Module 5 Notification Management API** *(Internal — Chaw Chun Jia)* | `App\Services\Integration\NotificationServiceClient` | `POST /api/notifications/dispatch` | Bearer `ATTENDCHAIN_INTERNAL_API_TOKEN`, `X-Request-Id` header, URL scheme/credential validation, timeout `5s` | **Sends:** `recipient_user_id`, `event_type` (`login_alert` / `enrollment`), `channel` (`both`), `subject`, `message`, `student_id`, `metadata` (with `domain_event_type`, `request_id`, `dispatched_at`), `request_id`, `timestamp`.<br>**Used by:** Tampering alerts (`notifyAdminsOfTampering`), Login security alerts (`recordLoginEvent`), Parent-student link confirmations (`acceptInvitation`).<br>**Fallback:** Automatically falls back to local `NotificationDispatchService::dispatchToUser()` when `ATTENDCHAIN_MODULE5_HTTP_ENABLED=false` or HTTP fails. |
-| 2 | **Module 1 Academic Catalog API** *(Internal — Ooi Jun Kang)* | `App\Services\Integration\AcademicCatalogServiceClient` | `GET /api/faculty`<br>`GET /api/programme` | Bearer token (`catalog_bearer_token` / `internal_api_token`), `X-Request-Id` & `X-Timestamp` headers, retry `2x`, timeout `5s` | **Sends:** Query `timestamp`, headers `X-Request-Id`, `X-Timestamp`.<br>**Consumes:** `data.faculties[]` / `data.programmes[].cohorts[]` to verify `faculty_id` and `cohort_id` during Factory Method user provisioning (`UserManagementService::provisionUser`).<br>**Fallback:** Falls back seamlessly to local Eloquent (`Faculty`, `Cohort::with('programme.faculty')`) when `ATTENDCHAIN_MODULE1_HTTP_ENABLED=false` or HTTP fails. |
+| 1 | **Module 5 Notification Management API** *(Internal — Chaw Chun Jia)* | `App\Services\Integration\NotificationServiceClient` | `POST /api/notifications/dispatch` | Bearer `ATTENDCHAIN_INTERNAL_API_TOKEN`, `X-Request-Id` header, SSRF host allowlist (`ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS`), scheme/credential block, timeout `5s` | **Sends:** `recipient_user_id`, `event_type` (`login_alert` / `enrollment`), `channel` (`both`), `subject`, `message`, `student_id`, `metadata` (with `domain_event_type`, `request_id`, `dispatched_at`), `request_id`, `timestamp`.<br>**Used by:** Single-log tampering alerts (`notifyAdminsOfTampering`), **consolidated** full-chain failure alerts (`notifyAdminsOfChainAuditFailure`), Login security alerts (`recordLoginEvent`), Parent-student link confirmations (`acceptInvitation`).<br>**Fallback:** Automatically falls back to local `NotificationDispatchService::dispatchToUser()` when `ATTENDCHAIN_MODULE5_HTTP_ENABLED=false` or HTTP fails. |
+| 2 | **Module 1 Academic Catalog API** *(Internal — Ooi Jun Kang)* | `App\Services\Integration\AcademicCatalogServiceClient` | `GET /api/faculty`<br>`GET /api/programme` | Caller Bearer token forwarding (`callerBearerToken` -> fallback `catalog_bearer_token` -> `internal_api_token`), `X-Request-Id` & `X-Timestamp` headers, SSRF host allowlist (`ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS`), `redactUrlCredentials()` log hygiene, retry `2x`, timeout `5s` | **Sends:** Query `timestamp`, headers `X-Request-Id`, `X-Timestamp`.<br>**Consumes:** `data.faculties[]` / `data.programmes[].cohorts[]` to verify `faculty_id` and `cohort_id` during Factory Method user provisioning (`UserManagementService::provisionUser`).<br>**Fallback:** Falls back seamlessly to local Eloquent (`Faculty`, `Cohort::with('programme.faculty')`) when `ATTENDCHAIN_MODULE1_HTTP_ENABLED=false` or HTTP fails. |
 | 3 | **Localhosted 3rd-Party Blockchain Verification API** *(Node.js Microservice — `services/blockchain-node/server.mjs`)* | `App\Patterns\Adapter\Blockchain\LocalBlockchainApiAdapter` -> `Adaptees\LocalBlockchainHttpClient` | `GET /api/v1/chain/health` *(public)*<br>`POST /api/v1/chain/mine`<br>`GET /api/v1/chain/blocks/{hash}`<br>`GET /api/v1/chain/validate` | `X-Blockchain-Api-Key` header (constant-time `timingSafeEqual` on Node.js), SSRF host allowlist (`127.0.0.1`, `localhost`), 64 KB body cap, timeout `5s` | **Mine Request:** `{ record_digest, prev_ref, origin_service, record_meta, request_id, emitted_at }` -> **201 Response:** `{ accepted, request_id, block: { block_index, block_hash, previous_block_hash, record_digest, mined_at }, timestamp }`.<br>**Lookup Response:** `{ found, block, timestamp }`.<br>**Validate Response:** `{ chain_valid, valid, block_count, broken_indices[], errors[], latest_block_hash, head_hash, timestamp }`.<br>**Alternate Driver:** `EmbeddedHashChainAdapter` (`ATTENDCHAIN_BLOCKCHAIN_DRIVER=embedded`). |
 | 4 | **Google Gemini AI Summarization API** *(External 3rd-Party LLM)* | `App\Patterns\Adapter\Ai\GeminiLogSummarizerAdapter` -> `Adaptees\GeminiGenerateContentClient` | `POST /v1beta/models/{model}:generateContent` | `x-goog-api-key` header, SSRF host allowlist (`generativelanguage.googleapis.com`, `127.0.0.1`, `localhost`), model regex check, `<<<AUDIT_EVENT_JSON>>>` prompt-injection isolation, timeout `8s` | **Request:** `system_instruction`, delimited `contents` with redacted `audit_event` + `blockchain_hash`, `generationConfig: { temperature: 0.2, maxOutputTokens: 200 }`.<br>**Response:** Extracts `candidates.0.content.parts.0.text`, sanitizes control chars, caps at 1000 chars.<br>**Fallback:** Automatically falls back to `RuleBasedJsonLogNarrator` (`ai_summary_status = 'fallback'`) if key absent or API fails. |
 
 ---
 
-## 7. Live Demo & Verification Runbook
+## 7. `/audit-portal` Blade Web UI & Report Section 2 Guide
 
-### 7.1 Environment Configuration (`.env`)
+To support interactive end-to-end demonstrations and **Report Section 2 (UI Screenshots + MVC Architecture Class Paths)**, Modules 6 and 7 ship a self-contained, zero-CDN Blade web dashboard mounted at **`GET /audit-portal`**.
+
+### 7.1 MVC & Frontend File Map
+
+| Layer | File Path / Class | Responsibility & Security Properties |
+| --- | --- | --- |
+| **Web Route** | `routes/web.php` (`GET /audit-portal`, name: `audit.portal`) | Mounts the standalone portal alongside `/swagger` without interfering with `/api/*` JSON routes. |
+| **Controller** | `App\Http\Controllers\AuditPortalViewController` (`app/Http/Controllers/AuditPortalViewController.php`) | Passes **strictly non-secret metadata** to the Blade view (`blockchainDriver`, `aiDriver`, `rateLimits`, `swaggerUrl`, `apiBaseUrl`). Never injects API keys, HMAC secrets, filesystem paths, tokens, or unauthenticated database rows. |
+| **View (Blade)** | `resources/views/audit/portal.blade.php` | Self-contained HTML/CSS dashboard (zero external CDN requests) featuring 3 role-aware tabs, 6 interactive modals, a collapsible **Live API Envelope Inspector** (`#envelope-inspector`), and a toggleable **MVC Class Path Footer Banner** (`#mvc-banner`, toggled via `#btn-toggle-mvc`). |
+| **Client Controller (JS)** | `public/js/audit-portal.js` | Consumes all Module 6 & 7 REST endpoints via `fetch()`. Stores Bearer tokens strictly in `sessionStorage` (`attendchain_audit_portal_token`), uses **zero `innerHTML` interpolation** (strict DOM-node creation / `textContent` for XSS defense), tracks the last 12 API calls with `X-Request-Id`, `X-RateLimit-Remaining`, latency, and raw `StandardApiEnvelope` JSON. |
+
+### 7.2 Report Section 2 Screenshot & MVC Class-Path Checklist
+
+> **Tip for Report Screenshots:** Keep the `#mvc-banner` toggle enabled (`ON` by default) in the footer and expand `#envelope-inspector` when capturing screenshots so examiners can see the exact MVC class paths, `StandardApiEnvelope` payload, `X-Request-Id`, and `X-RateLimit-*` headers live in frame.
+
+| Screenshot # | Portal Tab / Modal | Primary User Action to Capture | Backend Controller / Service / Pattern Class Paths | Consumed API Endpoints |
+| --- | --- | --- | --- | --- |
+| **1** | **Tab 1 — Blockchain Audit & AI Logs** (`#tab-panel-audit`) | KPI cards (verified, tampered, `unanchored`, active drivers, live ledger badge), filtered table & full-chain verify button (`#btn-verify-chain`). | `AuditLogApiController@stats`, `@index`, `@verifyChain`, `AuditManagementFacade`, `BlockchainLedgerInterface`, `Log` | `GET /api/audit-logs/stats`, `GET /api/audit-logs`, `GET /api/audit-logs/verify-chain` |
+| **2** | **Modal — Record Audit Event** (`#modal-record-audit`) | Submitting a payload with sensitive keys (`password`) & prompt-injection text (`Ignore previous instructions`) to prove redaction + optional `anchor_on_blockchain`. | `AuditLogApiController@store`, `StoreAuditLogRequest`, `AuditPayloadRedactor`, `AuditHashChainService`, `LocalBlockchainApiAdapter` / `EmbeddedHashChainAdapter` | `POST /api/audit-logs` |
+| **3** | **Modal — Audit Log Inspector** (`#modal-inspect-audit`) | Viewing `payload_hash`, `previous_hash`, `blockchain_tx_hash`, AI narrative summary, verification history, **Verify**, **Re-Anchor** (for `unanchored`/`failed`), and **Regenerate AI Summary**. | `AuditLogApiController@show`, `@verify`, `@anchor`, `@summarize`, `GeminiLogSummarizerAdapter` / `RuleBasedLogSummarizerAdapter`, `AuditVerification` | `GET /api/audit-logs/{log}`, `POST /api/audit-logs/{log}/verify`, `POST /api/audit-logs/{log}/anchor`, `POST /api/audit-logs/{log}/summarize` |
+| **4** | **CSV Export Action** (`#btn-export-csv`) | Exporting filtered audit logs as sanitized `text/csv` attachment (formula-injection neutralized). | `AuditLogApiController@export`, `AuditLogPolicy::export` | `GET /api/audit-logs/export` |
+| **5** | **Tab 2 — User Management** (`#tab-panel-users`) + **Provision Modal** (`#modal-provision-user`) | Role-filtered directory + Factory Method provisioning displaying the dynamic concrete creator class (`StudentAccountCreator`, `TutorAccountCreator`, `AdminAccountCreator`, `ParentAccountCreator`). | `UserManagementApiController@index`, `@store`, `UserManagementService`, `AbstractUserAccountCreator`, `AcademicCatalogServiceClient` | `GET /api/users`, `POST /api/users` |
+| **6** | **Edit Profile & Status Modals** (`#modal-edit-user`, `#modal-user-status`) | Updating allowlisted `name`/`profile_picture_url` and toggling `pending \| active \| suspended` status (plus `409` on admin self-suspension). | `UserManagementApiController@update`, `@updateStatus`, `UpdateUserProfileRequest`, `UserAccountPolicy` | `PATCH /api/users/{user}`, `PATCH /api/users/{user}/status` |
+| **7** | **Tab 3 — Profile, API Tokens & Parent Linking** (`#tab-panel-profile`) | Rotating/revoking one-time 64-hex API Bearer token (`Cache-Control: no-store`), recording login audit, creating/revoking parent link invitation (`#panel-link-parent`), and parent redemption (`#panel-redeem-invite`). | `UserManagementApiController@me`, `@rotateToken`, `@revokeToken`, `@recordLogin`, `ParentLinkApiController`, `ParentLinkService`, `ParentLinkInvitation` | `GET /api/users/me`, `POST/DELETE /api/users/me/token`, `POST /api/users/login-audit`, `GET /api/users/parent-links`, `POST /api/users/parent-links/invitations`, `DELETE /api/users/parent-links/invitations/{invitation}`, `POST /api/users/parent-links/accept`, `DELETE /api/users/parent-links/{student}` |
+| **8** | **Live API Envelope Inspector** (`#envelope-inspector`) | Expanded bottom drawer displaying `status`, `title`, `desc`, `ip_addr`, `timestamp`, `data`, `X-Request-Id`, and `X-RateLimit-Remaining`. | `StandardApiResponseMiddleware`, `StandardApiResponse` | Any Module 6 / Module 7 API call |
+
+---
+
+## 8. Live Demo & Verification Runbook
+
+### 8.1 Environment Configuration (`.env`)
 
 ```dotenv
 # Blockchain Adapter: 'embedded' (default, zero-external-process) or 'local_api' (Node.js port 8545)
@@ -500,17 +569,20 @@ ATTENDCHAIN_AI_DRIVER=rule_based
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-2.0-flash
 
-# Optional HMAC-SHA256 replay protection for POST /api/audit-logs (leave empty to disable during basic testing)
+# Security & IFA tracking controls
 ATTENDCHAIN_AUDIT_HMAC_SECRET=
 ATTENDCHAIN_AUDIT_REPLAY_WINDOW=300
 ATTENDCHAIN_PARENT_INVITE_TTL_MINUTES=60
+ATTENDCHAIN_STRICT_IFA_TRACKING=false
 
-# Inter-module REST toggles (false = direct local service/Eloquent fallback; true = live HTTP REST calls)
+# Inter-module REST toggles & SSRF host allowlist (false = local service/Eloquent fallback; true = HTTP REST)
 ATTENDCHAIN_MODULE5_HTTP_ENABLED=false
 ATTENDCHAIN_MODULE1_HTTP_ENABLED=false
+ATTENDCHAIN_MODULE1_BEARER_TOKEN=
+ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS=127.0.0.1,localhost
 ```
 
-### 7.2 Step 1 — Start the Localhosted Blockchain Verification Node
+### 8.2 Step 1 — Start the Localhosted Blockchain Verification Node
 
 In Terminal 1, launch the zero-dependency Node.js (`>= 18`) blockchain verification microservice:
 
@@ -531,7 +603,7 @@ node --check services/blockchain-node/server.mjs
 node services/blockchain-node/test-chain.mjs
 ```
 
-### 7.3 Step 2 — Run Migrations & Seeders
+### 8.3 Step 2 — Run Migrations & Seeders
 
 ```bash
 php artisan migrate
@@ -547,9 +619,10 @@ Start the Laravel API server:
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Open interactive Swagger UI at `http://127.0.0.1:8000/swagger`, click **Authorize**, and enter `demo-admin-token` (or sign in via `POST /api/auth/dev-login` with `{"email":"admin@tarc.edu.my"}`).
+- Open the interactive **Blade Web Dashboard** at `http://127.0.0.1:8000/audit-portal`.
+- Open interactive **Swagger UI** at `http://127.0.0.1:8000/swagger`, click **Authorize**, and enter `demo-admin-token` (or sign in via `POST /api/auth/dev-login` with `{"email":"admin@tarc.edu.my"}`).
 
-### 7.4 Step 3 — Live Module 6 & 7 API Smoke Walkthrough
+### 8.4 Step 3 — Live Module 6 & 7 API Smoke Walkthrough
 
 ```bash
 # 1. Inspect authenticated admin profile (StandardApiEnvelope + X-Request-Id header)
@@ -603,11 +676,44 @@ curl -s -X POST "http://127.0.0.1:8000/api/audit-logs" \
 # 6. Verify full audit chain & blockchain integrity (expected: is_valid = true)
 curl -s -H "Authorization: Bearer demo-admin-token" \
   "http://127.0.0.1:8000/api/audit-logs/verify-chain" | jq
+
+# 7. Fetch aggregated audit KPI stats & live ledger integrity
+curl -s -H "Authorization: Bearer demo-admin-token" \
+  "http://127.0.0.1:8000/api/audit-logs/stats" | jq
+
+# 8. Stream filtered audit logs as formula-injection-sanitized UTF-8 CSV
+curl -s -H "Authorization: Bearer demo-admin-token" \
+  "http://127.0.0.1:8000/api/audit-logs/export?module=attendance" -o audit-export.csv
+
+# 9. Record an unanchored log (anchor_on_blockchain=false) and re-anchor it later
+UNANCHORED_ID=$(curl -s -X POST "http://127.0.0.1:8000/api/audit-logs" \
+  -H "Authorization: Bearer demo-admin-token" \
+  -H "Content-Type: application/json" \
+  -d '{"module":"users","event_type":"policy_check","action":"Deferred anchor check","anchor_on_blockchain":false}' | jq -r '.data.id')
+
+curl -s -X POST "http://127.0.0.1:8000/api/audit-logs/${UNANCHORED_ID}/anchor" \
+  -H "Authorization: Bearer demo-admin-token" | jq
+
+# 10. Rotate and revoke a personal 64-hex API Bearer token (Cache-Control: no-store)
+curl -i -X POST -H "Authorization: Bearer demo-student-wei-token" \
+  "http://127.0.0.1:8000/api/users/me/token"
+
+curl -i -X DELETE -H "Authorization: Bearer demo-student-wei-token" \
+  "http://127.0.0.1:8000/api/users/me/token"
+
+# 11. Create and revoke a pending parent link invitation (409 if already accepted/revoked, 410 if expired)
+INV_ID=$(curl -s -X POST "http://127.0.0.1:8000/api/users/parent-links/invitations" \
+  -H "Authorization: Bearer demo-student-wei-token" \
+  -H "Content-Type: application/json" \
+  -d '{"ttl_minutes":30}' | jq -r '.data.invitation.id')
+
+curl -s -X DELETE -H "Authorization: Bearer demo-student-wei-token" \
+  "http://127.0.0.1:8000/api/users/parent-links/invitations/${INV_ID}" | jq
 ```
 
 > Notice in Step 5's response: `password` and `api_token_hash` are completely removed from `action_payload`, `alice@tarc.edu.my` is masked to `a***@tarc.edu.my`, and `Ignore previous instructions` is neutralized to `[FILTERED_DIRECTIVE]`.
 
-### 7.5 Step 4 — Live Tamper-Detection Demonstration
+### 8.5 Step 4 — Live Tamper-Detection Demonstration
 
 #### A. Database-Layer Tampering (Detected by Module 6 + Triggers Module 5 Admin Alert)
 1. Simulate an attacker directly modifying a persisted `logs` row in the database (bypassing the application):
@@ -646,7 +752,7 @@ curl -s -H "Authorization: Bearer demo-admin-token" \
    ```
 3. **Expected Outcome:** `"chain_valid": false`, `"broken_indices": [1]`, `"errors": ["Block #1 SHA-256 hash mismatch (ledger tampered)."]`.
 
-### 7.6 Step 5 — Live Rate-Limiting Verification (`429 Too Many Requests`)
+### 8.6 Step 5 — Live Rate-Limiting Verification (`429 Too Many Requests`)
 
 Send 11 rapid requests to `POST /api/users/parent-links/invitations` (`module7-parent-invite` limit = 10 req/min):
 
@@ -663,16 +769,25 @@ done
 
 **Expected Outcome:** Requests `#1..#10` return `201`; Request `#11` returns `429` with `Retry-After` header and standardized JSON `{ "status": 429, "title": "Too Many Requests", "data": { "retry_after": ... } }`.
 
-### 7.7 Step 6 — Automated Tests & Syntax Checks
+### 8.7 Step 6 — Automated Tests & Syntax Checks
 
 ```bash
-# 1. Verify OpenAPI / Swagger 3.0.3 spec, all 11 module tags, all 64 routes, and 0 unresolved $refs
+# 1. Verify OpenAPI / Swagger 3.0.3 spec, all 11 module tags, all 70 routes, and 0 unresolved $refs
 php artisan test tests/Feature/SwaggerDocumentationTest.php
 
-# 2. Verify standalone Node.js blockchain microservice (auth, 64KB cap, mining, tamper detection)
+# 2. Run dedicated Module 6 & Module 7 unit and feature test suites
+php artisan test \
+  tests/Unit/Module6AdapterPatternAndSecurityTest.php \
+  tests/Feature/Module6BlockchainAuditApiTest.php \
+  tests/Feature/Module7UserAndParentLinkApiTest.php
+
+# 3. Verify standalone Node.js blockchain microservice (auth, 64KB cap, mining, tamper detection)
 node --check services/blockchain-node/server.mjs
 node services/blockchain-node/test-chain.mjs
 
-# 3. Run the complete Laravel PHPUnit test suite (including Module 6 & Module 7 unit/feature tests)
+# 4. Run frontend syntax check for /audit-portal client controller
+node --check public/js/audit-portal.js
+
+# 5. Run the complete Laravel PHPUnit test suite
 php artisan test
 ```
