@@ -1,13 +1,15 @@
 <?php
 
 /**
- * Updated by: Chaw Chun Jia (2509815)
- * Description: Registers API routing (`routes/api.php`) and AttendChain API/RBAC middleware aliases.
+ * Updated by: Chaw Chun Jia (2509815), Leong Kai Sheng
+ * Description: Registers API routing (`routes/api.php`), AttendChain API/RBAC middleware aliases,
+ *              and Module 6/7 StandardApiResponseMiddleware formatting.
  */
 
 use App\Http\Middleware\AuthenticateAttendChainApi;
 use App\Http\Middleware\EnsureAttendChainRole;
 use App\Http\Middleware\ApiEnvelope;
+use App\Http\Middleware\StandardApiResponseMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -25,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'attendchain.api' => AuthenticateAttendChainApi::class,
             'attendchain.role' => EnsureAttendChainRole::class,
+            'standard.api' => StandardApiResponseMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -32,6 +35,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
             if ($request->is('swagger*') || $request->is('*/swagger*') || $request->is('api/documentation*')) {
                 return $response;
+            }
+            if ($request->is('api/audit-logs*') || $request->is('api/users*')) {
+                return StandardApiResponseMiddleware::format($request, $response);
             }
             if ($request->is('api/*') || $request->expectsJson()) {
                 return ApiEnvelope::format($response);

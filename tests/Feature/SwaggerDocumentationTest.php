@@ -1,11 +1,11 @@
 <?php
 
 /**
- * Author: Chaw Chun Jia (2509815)
+ * Author: Chaw Chun Jia (2509815), Leong Kai Sheng
  * Module: API Documentation (OpenAPI / Swagger UI Feature Tests)
  * Description: Verifies that /swagger and /swagger/swagger.json render cleanly, configure
  *              BearerAuth + collapsed numbered modules, resolve all $ref targets, and cover
- *              every registered route in routes/api.php.
+ *              every registered route in routes/api.php (including Modules 6 & 7).
  */
 
 namespace Tests\Feature;
@@ -75,6 +75,8 @@ class SwaggerDocumentationTest extends TestCase
             '07. Leave Applications',
             '08. Leave Quotas & Policies',
             '09. Class Replacements',
+            '10. Blockchain Audit & AI Logging',
+            '11. User Management & Parent Linking',
         ], $tagNames);
 
         // Ensure every JSON Schema $ref in paths/components resolves cleanly.
@@ -130,6 +132,6 @@ class SwaggerDocumentationTest extends TestCase
             }
         }
 
-        $this->assertSame(45, $registeredOperations);
+        $this->assertSame(64, $registeredOperations);
     }
 }
