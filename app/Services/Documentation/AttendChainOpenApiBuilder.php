@@ -1,9 +1,9 @@
 <?php
 
 /**
- * Author: Chaw Chun Jia (2509815), Chen Zhi Yi (2509817)
+ * Author: Chaw Chun Jia (2509815), Chen Zhi Yi (2509817), Leong Kai Sheng
  * Module: API Documentation (OpenAPI / Swagger Builder)
- * Description: Dynamically constructs an OpenAPI 3.0.3 specification covering all Modules 1, 3, 4 & 5
+ * Description: Dynamically constructs an OpenAPI 3.0.3 specification covering all Modules 1, 3, 4, 5, 6 & 7
  *              REST endpoints, organized into numbered business modules with Bearer authentication.
  */
 
@@ -11,7 +11,9 @@ namespace App\Services\Documentation;
 
 use App\Models\ClassReplacementRequest;
 use App\Models\LeaveRequest;
+use App\Models\Log;
 use App\Models\NotificationRecord;
+use App\Models\ParentLinkInvitation;
 
 class AttendChainOpenApiBuilder
 {
@@ -42,6 +44,8 @@ class AttendChainOpenApiBuilder
                 $this->buildLeaveApplicationPaths(),
                 $this->buildLeaveQuotaPaths(),
                 $this->buildClassReplacementPaths(),
+                $this->buildBlockchainAuditPaths(),
+                $this->buildUserAndParentLinkPaths(),
             ),
             'components' => [
                 'securitySchemes' => $this->buildSecuritySchemes(),
@@ -63,8 +67,9 @@ class AttendChainOpenApiBuilder
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
             'version' => (string) config('swagger.version', '1.0.0'),
             'description' => implode("\n\n", [
-                'RESTful APIs for AttendChain academic scheduling, leave & quota management, analytics, parent monitoring portal, and notification delivery (organized by business module).',
-                'All `/api/*` JSON responses are wrapped by `ApiEnvelope` into `{ "status": <http_code>, "success": <bool>, "message": <string>, "data": <payload>, "meta": { "timestamp": ... } }`.',
+                'RESTful APIs for AttendChain academic scheduling, leave & quota management, analytics, parent monitoring portal, notification delivery, blockchain audit & AI logging, and user & parent-linking governance (organized by business module).',
+                'Modules 1, 3, 4 & 5 `/api/*` JSON responses are wrapped by `ApiEnvelope` into `{ "status": <http_code>, "success": <bool>, "message": <string>, "data": <payload>, "meta": { "timestamp": ... } }`.',
+                'Modules 6 (`/api/audit-logs*`) & 7 (`/api/users*`) JSON responses use `StandardApiResponseMiddleware` (`StandardApiEnvelope`): `{ "status": <http_code>, "title": <string>, "desc": <string>, "ip_addr": <string>, "timestamp": <ISO-8601 UTC>, "data": <payload> }`, echo an `X-Request-Id` correlation header (accepting `X-Request-Id` header or IFA `request_id`/`timestamp` parameters), and enforce per-endpoint rate limiting (`429 Too Many Requests` with `Retry-After`).',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
                 '- **Active JWT / Token Flow**: Sign in via `POST /api/auth/dev-login` (with `{ "email": "admin@tarc.edu.my" }` or `"parent.lim@tarc.edu.my"`) or `POST /api/auth/google`, or issue a per-user API token via `php artisan api:issue-token {user_id}`.',
                 '- **Internal Microservice Dispatch Token**: `' . $internalToken . '` (`ATTENDCHAIN_INTERNAL_API_TOKEN`)',
@@ -926,6 +931,562 @@ class AttendChainOpenApiBuilder
     }
 
     /**
+     * Module 6: Blockchain Audit, Logging & AI Management (Leong Kai Sheng).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildBlockchainAuditPaths(): array
+    {
+        $tag = '10. Blockchain Audit & AI Logging';
+        $sec = $this->bearerSecurity();
+        $requestIdHeader = $this->headerParam(
+            'X-Request-Id',
+            'string',
+            'Optional IFA correlation / idempotency tracking ID (max 64 chars). Auto-generated as UUID and echoed in response header if omitted.',
+            false,
+            'req-audit-20261205-001'
+        );
+
+        return [
+            '/api/audit-logs' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List paginated blockchain-anchored audit logs',
+                    'description' => 'Returns filtered, paginated audit logs with actor metadata and latest verification snapshots wrapped in `StandardApiEnvelope`. Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-read` (60 req/min). Echoes `X-Request-Id` header.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('module', 'string', 'Filter by source module (e.g. `users`, `attendance`, `leave`, `timetables`)', false),
+                        $this->queryParam('event_type', 'string', 'Filter by event type (e.g. `user_provisioned`, `user_login`)', false),
+                        $this->queryParam('verification_status', 'string', 'Filter by cryptographic verification status (`pending`, `verified`, `tampered`, `unanchored`, `failed`)', false, null, Log::VERIFICATION_STATUSES),
+                        $this->queryParam('user_id', 'integer', 'Filter by actor user ID', false),
+                        $this->queryParam('date_from', 'string', 'Filter logs on or after date (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('date_to', 'string', 'Filter logs on or before date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
+                        $this->queryParam('search', 'string', 'Full-text search across action, summary, module, event_type, request_id, and hashes', false),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 20),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID (fallback if `X-Request-Id` header omitted)', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Paginated blockchain-anchored audit logs (`StandardApiEnvelope`)', 'AuditLogIndexEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Record a redacted, SHA-256 chained, blockchain-anchored & AI-summarized audit log',
+                    'description' => 'Sanitizes PII/secrets and prompt-injection directives via `AuditPayloadRedactor`, computes canonical SHA-256 hash chain inside a short row-locked transaction (`latestPreviousHash(lockForUpdate: true)`) via `AuditHashChainService`, anchors digest outside the DB lock through `BlockchainLedgerInterface` (Object Adapter), and summarizes via `AiLogSummarizerInterface`. Logs created with `anchor_on_blockchain: false` are stored as `unanchored` (not `tampered`). Accepts authenticated users (`faculty_admin`, `tutor`, `student`, `parent`) or `internal_service` token (requires `actor_user_id`). Enforces optional HMAC-SHA256 replay defense (`X-Audit-Signature`, `X-Audit-Timestamp`) when `ATTENDCHAIN_AUDIT_HMAC_SECRET` is configured, optional strict IFA tracking (`ATTENDCHAIN_STRICT_IFA_TRACKING=true` requires client-supplied `request_id` / `X-Request-Id` or `timestamp`, returning `422` if omitted), and idempotent `request_id` uniqueness (`409 Conflict`). Rate limit: `module6-audit-write` (20 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->headerParam(
+                            'X-Audit-Signature',
+                            'string',
+                            'Optional HMAC-SHA256 signature (`sha256=<hex>`) over `<timestamp>.<rawBody>`, required when `ATTENDCHAIN_AUDIT_HMAC_SECRET` is configured.',
+                            false
+                        ),
+                        $this->headerParam(
+                            'X-Audit-Timestamp',
+                            'string',
+                            'Optional UTC ISO-8601 or Unix epoch timestamp used for HMAC replay-window validation (default 300s window).',
+                            false,
+                            '2026-12-05T08:00:00Z'
+                        ),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('StoreAuditLogRequestPayload', true),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Audit log recorded, hash-chained, anchored, and summarized (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/stats' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get aggregated audit log KPIs and live blockchain ledger integrity',
+                    'description' => 'Computes pure Eloquent aggregated KPI summary across all audit logs: total logs, counts grouped by `verification_status` (including `unanchored`), `module`, `blockchain_provider`, and `ai_summary_status`, total `AuditVerification` checks, `latest_log_at`, active blockchain/AI adapter drivers & providers, and live `ledger_integrity`. Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Aggregated audit KPIs and ledger integrity snapshot (`StandardApiEnvelope`)', 'AuditStatsEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/export' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Export filtered audit logs as streamed UTF-8 CSV',
+                    'description' => 'Streams up to 5,000 filtered audit log rows (`chunk = 250`) as downloadable `text/csv; charset=UTF-8` with spreadsheet CSV formula-injection neutralization (prefixes risky leading `=`, `+`, `-`, `@`, tab, or CR characters with `\'`). Supports the same query filters as `GET /api/audit-logs`. Returns `Content-Disposition: attachment`, `Cache-Control: no-store, no-cache, must-revalidate`, `X-Content-Type-Options: nosniff`, and echoed `X-Request-Id`. Restricted to `faculty_admin` (`AuditLogPolicy::export`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('module', 'string', 'Filter by source module (e.g. `users`, `attendance`, `leave`, `timetables`)', false),
+                        $this->queryParam('event_type', 'string', 'Filter by event type (e.g. `user_provisioned`, `user_login`)', false),
+                        $this->queryParam('verification_status', 'string', 'Filter by cryptographic verification status (`pending`, `verified`, `tampered`, `unanchored`, `failed`)', false, null, Log::VERIFICATION_STATUSES),
+                        $this->queryParam('user_id', 'integer', 'Filter by actor user ID', false),
+                        $this->queryParam('date_from', 'string', 'Filter logs on or after date (`YYYY-MM-DD`)', false, null, null, 'date'),
+                        $this->queryParam('date_to', 'string', 'Filter logs on or before date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
+                        $this->queryParam('search', 'string', 'Search across action, summary, module, event_type, request_id, and hashes', false),
+                        $this->queryParam('per_page', 'integer', 'Optional shared filter param (1-100; export caps total rows at 5,000)', false, 20),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => [
+                            'description' => 'Streamed UTF-8 CSV download (`text/csv; charset=UTF-8`, formula-injection sanitized, up to 5,000 rows)',
+                            'content' => [
+                                'text/csv' => [
+                                    'schema' => ['type' => 'string', 'format' => 'binary'],
+                                ],
+                            ],
+                        ],
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/verify-chain' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Verify full audit hash chain and underlying blockchain ledger integrity',
+                    'description' => 'Iterates through all chained `Log` records in chronological order, recomputing SHA-256 payload digests, validating `previous_hash` links, resolving the original `BlockchainLedgerInterface` adapter per log provider (`provider_ledgers`), separating `unanchored` logs from `tampered` logs, and emitting at most ONE consolidated critical admin alert via Module 5 (`notifyAdminsOfChainAuditFailure`) if tampering or ledger failure occurs. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Full-chain integrity verification report (`StandardApiEnvelope`)', 'AuditChainVerificationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/{log}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Inspect a single audit log entry with verification history',
+                    'description' => 'Returns the full audit log record, actor profile, blockchain anchor metadata, AI summary, and ordered `AuditVerification` history wrapped in `StandardApiEnvelope`. Restricted to `faculty_admin` (`AuditLogPolicy::view`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('log', 'integer', 'Audit log record ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Audit log details with verification history (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/{log}/verify' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Verify cryptographic hash-chain and blockchain proof for a single audit log',
+                    'description' => 'Recomputes the canonical SHA-256 digest of the target `Log`, validates its `previous_hash` chain link, verifies the anchored digest against the matching per-provider `BlockchainLedgerInterface` adapter, and persists an `AuditVerification` record. Logs whose local hash-chain is intact without a `blockchain_tx_hash` are classified as `unanchored` (no false tampering alert); genuine tampering sets `tampered` and alerts active admins via Module 5. Restricted to `faculty_admin`. Rate limit: `module6-audit-verify` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('log', 'integer', 'Audit log record ID to verify', 1),
+                        $requestIdHeader,
+                    ],
+                    'requestBody' => $this->jsonRequestBody('VerifyAuditLogRequestPayload', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Cryptographic & blockchain verification result (`StandardApiEnvelope`)', 'AuditLogVerificationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/{log}/anchor' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Re-anchor an unanchored, pending, or failed audit log onto the active blockchain ledger',
+                    'description' => 'Confirms the target `Log` is not already anchored and passes local SHA-256 `payload_hash` and `previous_hash` chain-link verification (`409 Conflict` if already anchored or tampered), anchors its digest via the active `BlockchainLedgerInterface` adapter (`502 Bad Gateway` if ledger unavailable), updates anchor metadata without mutating hashed fields, and persists a verified `AuditVerification` row. Restricted to `faculty_admin` (`AuditLogPolicy::anchor`). Rate limit: `module6-audit-write` (20 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('log', 'integer', 'Unanchored audit log record ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Audit log anchored and verified (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                        '502' => $this->errorRef('StandardBadGateway'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/{log}/summarize' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Regenerate AI compliance summary for an audit log',
+                    'description' => 'Re-redacts payload fields and invokes the configured `AiLogSummarizerInterface` adapter (`GeminiLogSummarizerAdapter` with automatic fallback or `RuleBasedLogSummarizerAdapter`) to refresh `summarize_message` without altering any hashed immutable fields. Restricted to `faculty_admin`. Rate limit: `module6-audit-write` (20 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('log', 'integer', 'Audit log record ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Audit log with regenerated AI summary (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Module 7: User Module & Parent-Student Linking (Leong Kai Sheng).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildUserAndParentLinkPaths(): array
+    {
+        $tag = '11. User Management & Parent Linking';
+        $sec = $this->bearerSecurity();
+        $requestIdHeader = $this->headerParam(
+            'X-Request-Id',
+            'string',
+            'Optional IFA correlation tracking ID (max 64 chars). Auto-generated as UUID and echoed in response header if omitted.',
+            false,
+            'req-user-20261205-001'
+        );
+
+        return [
+            '/api/users/me' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get authenticated user profile and linked relationships',
+                    'description' => 'Returns the authenticated user account along with loaded role profile (`student_profile`, `tutor_profile`, `admin_profile`, or `linked_children`) wrapped in `StandardApiEnvelope`. Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Authenticated user profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/me/token' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Rotate or issue a one-time personal API Bearer token',
+                    'description' => 'Generates a CSPRNG 64-character hex API Bearer token (`bin2hex(random_bytes(32))`), persists ONLY its SHA-256 digest in `users.api_token_hash` (immediately invalidating any prior opaque token), anchors an `api_token_rotated` audit event in Module 6 containing only the 8-char prefix (never plaintext), and returns `Cache-Control: no-store`. The `access_token` is displayed once. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '201' => $this->jsonResponse('One-time personal API Bearer token issued (`StandardApiEnvelope`, `Cache-Control: no-store`)', 'RotateApiTokenEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+                'delete' => [
+                    'tags' => [$tag],
+                    'summary' => 'Revoke active personal API Bearer token (logout)',
+                    'description' => 'Clears `users.api_token_hash` to immediately revoke the authenticated user\'s opaque API Bearer token, anchors an `api_token_revoked` audit event in Module 6, and returns `Cache-Control: no-store`. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Personal API Bearer token revoked (`StandardApiEnvelope`, `Cache-Control: no-store`)', 'RevokeApiTokenEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/role' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Resolve canonical and raw role metadata for a user (inter-module & self/admin lookup)',
+                    'description' => 'Resolves `canonical_role` (`faculty_admin`, `student`, `tutor`, `parent`, `guest`), `raw_role`, `status`, and profile IDs by `user_id` or `email`. Accepts `internal_service` token, `faculty_admin` (any user), or authenticated users resolving their own account (`403 Forbidden` for cross-user non-admin lookups). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('user_id', 'integer', 'Target user ID (required when `email` is omitted)', false),
+                        $this->queryParam('email', 'string', 'Target user email (required when `user_id` is omitted)', false, null, null, 'email'),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Canonical and raw user role metadata (`StandardApiEnvelope`)', 'UserRoleResolveEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/login-audit' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Record authenticated login event, blockchain audit log & security alert',
+                    'description' => 'Updates `last_login_at`, anchors a `user_login` audit event via Module 6 `AuditManagementFacade`, and dispatches a `login_alert` security notification via Module 5 `NotificationServiceClient`. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('LoginAuditRequestPayload', false),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Login event recorded and security alert dispatched (`StandardApiEnvelope`)', 'LoginAuditEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List parent-student authorization links (role-scoped or internal service)',
+                    'description' => 'Returns parent-student link records strictly scoped to the caller role (`parent` -> linked children; `student` -> linked parents & invitations; `faculty_admin` / `internal_service` -> filterable by `parent_user_id` or `student_id`, or all links). Consumed by Module 5 Parent Portal. Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('parent_user_id', 'integer', 'Optional parent user ID filter (`faculty_admin` / `internal_service`)', false),
+                        $this->queryParam('student_id', 'integer', 'Optional student ID filter (`faculty_admin` / `internal_service`)', false),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Role-scoped parent-student link listings (`StandardApiEnvelope`)', 'ParentLinksIndexEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/verify' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Verify whether a parent account is actively linked to a student',
+                    'description' => 'Inter-module authorization check verifying active `parent_student` relationship for `parent_user_id` and `student_id`. Accessible to `internal_service`, `faculty_admin`, or the matching `parent` (`403 Forbidden` for cross-parent checks). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('parent_user_id', 'integer', 'Parent user ID', true, 3),
+                        $this->queryParam('student_id', 'integer', 'Student ID', true, 1),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Parent-student authorization verification result (`StandardApiEnvelope`)', 'ParentLinkVerifyEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/invitations' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Generate a single-use CSPRNG parent-student link invitation code',
+                    'description' => 'Generates a cryptographically random invitation code (`ATT-<12 hex chars>` via `random_bytes(6)`), persists ONLY its SHA-256 hash (`code_hash`) and masked prefix, anchors a Module 6 audit event, and returns the plaintext `invite_code` once. Allowed roles: `student` (own profile only) and `faculty_admin` (requires `student_id`). Rate limit: `module7-parent-invite` (10 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('CreateParentInvitationRequestPayload', false),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Parent link invitation created with one-time `invite_code` (`StandardApiEnvelope`)', 'CreateParentInvitationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/invitations/{invitation}' => [
+                'delete' => [
+                    'tags' => [$tag],
+                    'summary' => 'Revoke a pending parent-student link invitation',
+                    'description' => 'Acquires a row lock (`lockForUpdate`) inside a database transaction to transition a `pending` invitation to `revoked` and anchors a `parent_link_invitation_revoked` audit log in Module 6. Returns `409 Conflict` if already accepted or revoked, and `410 Gone` if already expired. Enforces `UserAccountPolicy::revokeParentInvitation` (`faculty_admin`, invitation creator, or target `student`). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('invitation', 'integer', 'Parent link invitation ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Parent link invitation revoked (`StandardApiEnvelope`)', 'RevokeParentInvitationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '410' => $this->errorRef('StandardGone'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/accept' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Redeem a single-use parent-student invitation code',
+                    'description' => 'Hashes the submitted `invite_code` with SHA-256, acquires a row lock (`lockForUpdate`) inside a database transaction, validates pending status, expiry (`410 Gone`), and optional `parent_email` restriction (`403 Forbidden`), attaches `parent_student`, records a Module 6 blockchain audit event, and dispatches confirmation notifications via Module 5 to both parent and student. Restricted to `parent`. Rate limit: `module7-parent-invite` (10 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('AcceptParentInvitationRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Invitation redeemed and parent-student link established (`StandardApiEnvelope`)', 'AcceptParentInvitationEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '410' => $this->errorRef('StandardGone'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/parent-links/{student}' => [
+                'delete' => [
+                    'tags' => [$tag],
+                    'summary' => 'Revoke an active parent-student authorization link',
+                    'description' => 'Detaches an active link from `parent_student` inside a transaction and anchors a `parent_link_revoked` audit log via Module 6. Allowed roles: `parent` (own link only), `student` (own profile; requires `parent_user_id`), and `faculty_admin` (requires `parent_user_id`). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('student', 'integer', 'Student ID whose parent link is being revoked', 1),
+                        $requestIdHeader,
+                        $this->queryParam('parent_user_id', 'integer', 'Parent user ID to detach (required for `student` and `faculty_admin`; optional/self for `parent`)', false),
+                    ],
+                    'requestBody' => $this->jsonRequestBody('RevokeParentLinkRequestPayload', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Parent-student link revoked (`StandardApiEnvelope`)', 'RevokeParentLinkEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List paginated user accounts with role, status, and search filters',
+                    'description' => 'Returns paginated AttendChain user accounts with eagerly loaded academic profiles (`student`, `tutor`, `admin`) wrapped in `StandardApiEnvelope`. Restricted to `faculty_admin` (`UserAccountPolicy::viewAny`). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('role', 'string', 'Filter by user role', false, null, ['admin', 'faculty_admin', 'student', 'tutor', 'parent']),
+                        $this->queryParam('status', 'string', 'Filter by lifecycle status', false, null, ['pending', 'active', 'suspended']),
+                        $this->queryParam('search', 'string', 'Search by user name or email', false),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 15),
+                        $this->queryParam('page', 'integer', 'Page number (>= 1)', false, 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Paginated user accounts (`StandardApiEnvelope`)', 'UserIndexEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Provision a new role-based user account via Factory Method',
+                    'description' => 'Validates faculty/cohort foreign references against Module 1 (`AcademicCatalogServiceClient`), provisions the `User` and role-specific profile (`Student`, `Tutor`, `Admin`, or `Parent`) via `AbstractUserAccountCreator` concrete factories with strict mass-assignment defense (`role`/`status` excluded from `User::$fillable`), and records a blockchain audit log via Module 6. Restricted to `faculty_admin`. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('StoreUserRequestPayload', true),
+                    'responses' => [
+                        '201' => $this->jsonResponse('User account and role profile provisioned (`StandardApiEnvelope`)', 'ProvisionUserEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/{user}' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Retrieve a user account profile by ID',
+                    'description' => 'Returns a user account and loaded role profiles wrapped in `StandardApiEnvelope`. Enforces BOLA check via `UserAccountPolicy::view` (`faculty_admin` or the user viewing their own profile). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('user', 'integer', 'Target user ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('User account profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+                'patch' => [
+                    'tags' => [$tag],
+                    'summary' => 'Update allowed profile attributes (mass-assignment protected)',
+                    'description' => 'Updates only the strict non-privileged allowlist (`name`, `profile_picture_url`) and records a before/after diff in the Module 6 blockchain audit ledger. Privileged fields (`role`, `status`, `google_sub`, `api_token_hash`) are strictly ignored. Enforces `UserAccountPolicy::update` (`faculty_admin` or self). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('user', 'integer', 'Target user ID', 1),
+                        $requestIdHeader,
+                    ],
+                    'requestBody' => $this->jsonRequestBody('UpdateUserProfileRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Updated user profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/{user}/status' => [
+                'patch' => [
+                    'tags' => [$tag],
+                    'summary' => 'Update a user account lifecycle status (pending / active / suspended)',
+                    'description' => 'Transitions account status (`pending`, `active`, `suspended`), blocks administrator self-suspension (`409 Conflict`), and records a `user_status_changed` blockchain audit event in Module 6. Restricted to `faculty_admin` (`UserAccountPolicy::updateStatus`). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('user', 'integer', 'Target user ID', 2),
+                        $requestIdHeader,
+                    ],
+                    'requestBody' => $this->jsonRequestBody('UpdateUserStatusRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('User account status updated (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * @param  array<int, string>|null  $strategyEnum
      * @return array<int, array<string, mixed>>
      */
@@ -1021,6 +1582,30 @@ class AttendChainOpenApiBuilder
     /**
      * @return array<string, mixed>
      */
+    private function headerParam(
+        string $name,
+        string $type,
+        string $description,
+        bool $required = false,
+        mixed $example = null
+    ): array {
+        $schema = ['type' => $type];
+        if ($example !== null) {
+            $schema['example'] = $example;
+        }
+
+        return [
+            'name' => $name,
+            'in' => 'header',
+            'required' => $required,
+            'description' => $description,
+            'schema' => $schema,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function jsonRequestBody(string $schemaName, bool $required): array
     {
         return [
@@ -1097,6 +1682,126 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            'StandardUnauthorized' => [
+                'description' => 'Missing/invalid Bearer token or HMAC audit signature verification failed (`StandardApiEnvelope`, echoes `X-Request-Id`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 401,
+                            'title' => 'Unauthorized',
+                            'desc' => 'Authentication is required to access this resource.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => null,
+                        ],
+                    ],
+                ],
+            ],
+            'StandardForbidden' => [
+                'description' => 'Authenticated user lacks required role or Laravel Policy object-level authorization (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 403,
+                            'title' => 'Forbidden',
+                            'desc' => 'You do not have permission to perform this action.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => null,
+                        ],
+                    ],
+                ],
+            ],
+            'StandardNotFound' => [
+                'description' => 'Requested resource could not be found (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 404,
+                            'title' => 'Not Found',
+                            'desc' => 'The requested resource could not be found.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => null,
+                        ],
+                    ],
+                ],
+            ],
+            'StandardConflict' => [
+                'description' => 'Conflict (duplicate `request_id`, already redeemed/revoked invite, or admin self-suspension rejected) (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 409,
+                            'title' => 'Conflict',
+                            'desc' => 'The request could not be completed due to a conflict.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => null,
+                        ],
+                    ],
+                ],
+            ],
+            'StandardGone' => [
+                'description' => 'Resource has expired (e.g., parent-student link invitation TTL elapsed) (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 410,
+                            'title' => 'Invitation Redemption Failed',
+                            'desc' => 'This invitation code has expired.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => null,
+                        ],
+                    ],
+                ],
+            ],
+            'StandardValidationError' => [
+                'description' => 'Request input failed FormRequest validation (`StandardApiEnvelope` with `data.errors`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardValidationErrorResponse'],
+                    ],
+                ],
+            ],
+            'TooManyRequests' => [
+                'description' => 'Per-endpoint rate limit exceeded (`429 Too Many Requests`, includes `Retry-After` and `X-Request-Id` headers)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardRateLimitErrorResponse'],
+                        'example' => [
+                            'status' => 429,
+                            'title' => 'Too Many Requests',
+                            'desc' => 'Too Many Attempts.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => ['retry_after' => 60],
+                        ],
+                    ],
+                ],
+            ],
+            'StandardBadGateway' => [
+                'description' => 'Upstream blockchain ledger provider failed or is unreachable (`StandardApiEnvelope`)',
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/StandardApiEnvelope'],
+                        'example' => [
+                            'status' => 502,
+                            'title' => 'Blockchain Anchor Failed',
+                            'desc' => 'Unable to anchor audit log onto the active blockchain ledger. Please try again later.',
+                            'ip_addr' => '127.0.0.1',
+                            'timestamp' => '2026-12-05T08:00:00Z',
+                            'data' => ['log_id' => 1],
+                        ],
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -1115,6 +1820,7 @@ class AttendChainOpenApiBuilder
             $this->buildAnalyticsAndPolicySchemas($defaultMinPct, $defaultLate, $defaultCooldown),
             $this->buildParentAndNotificationSchemas(),
             $this->buildLeaveAndReplacementSchemas(),
+            $this->buildModule6And7Schemas(),
         );
     }
 
@@ -1810,6 +2516,621 @@ class AttendChainOpenApiBuilder
                     'status' => ['type' => 'string', 'example' => 'ok'],
                     'data' => ['type' => 'object'],
                 ],
+            ],
+        ];
+    }
+
+    /**
+     * Module 6 & Module 7 schemas wrapped in StandardApiEnvelope (Leong Kai Sheng).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildModule6And7Schemas(): array
+    {
+        return [
+            'StandardApiEnvelope' => [
+                'type' => 'object',
+                'required' => ['status', 'title', 'desc', 'ip_addr', 'timestamp', 'data'],
+                'description' => 'Unified Module 6 & 7 response envelope produced by StandardApiResponse / StandardApiResponseMiddleware with echoed X-Request-Id header.',
+                'properties' => [
+                    'status' => ['type' => 'integer', 'example' => 200],
+                    'title' => ['type' => 'string', 'example' => 'Request Successful'],
+                    'desc' => ['type' => 'string', 'example' => 'The request completed successfully.'],
+                    'ip_addr' => ['type' => 'string', 'example' => '127.0.0.1'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'example' => '2026-12-05T08:00:00Z'],
+                    'data' => ['nullable' => true],
+                ],
+            ],
+            'StandardValidationErrorResponse' => $this->standardEnvelopeSchema(
+                422,
+                'Validation Failed',
+                'The provided input failed validation.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'errors' => [
+                            'type' => 'object',
+                            'additionalProperties' => [
+                                'type' => 'array',
+                                'items' => ['type' => 'string'],
+                            ],
+                        ],
+                    ],
+                ]
+            ),
+            'StandardRateLimitErrorResponse' => $this->standardEnvelopeSchema(
+                429,
+                'Too Many Requests',
+                'Rate limit exceeded. Please wait before retrying.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'retry_after' => ['type' => 'integer', 'example' => 60],
+                    ],
+                ]
+            ),
+            'StandardPaginationMeta' => [
+                'type' => 'object',
+                'properties' => [
+                    'current_page' => ['type' => 'integer', 'example' => 1],
+                    'per_page' => ['type' => 'integer', 'example' => 20],
+                    'total' => ['type' => 'integer', 'example' => 5],
+                    'last_page' => ['type' => 'integer', 'example' => 1],
+                ],
+            ],
+
+            // --- Module 6: Blockchain Audit, Logging & AI Management ---
+            'StoreAuditLogRequestPayload' => [
+                'type' => 'object',
+                'required' => ['module', 'event_type', 'action'],
+                'properties' => [
+                    'actor_user_id' => ['type' => 'integer', 'nullable' => true, 'description' => 'Required when authenticated with `internal_service` token; optional for `faculty_admin` attribution.', 'example' => 1],
+                    'module' => ['type' => 'string', 'maxLength' => 60, 'example' => 'attendance'],
+                    'event_type' => ['type' => 'string', 'maxLength' => 80, 'example' => 'attendance_recorded'],
+                    'action' => ['type' => 'string', 'minLength' => 3, 'maxLength' => 500, 'example' => 'Finalized attendance for BMIT3173-202610 class P1 at DK-B204'],
+                    'payload' => [
+                        'type' => 'object',
+                        'nullable' => true,
+                        'description' => 'Structured event payload (automatically redacted for secrets/PII and prompt-injection directives by `AuditPayloadRedactor`).',
+                        'example' => ['offering_code' => 'BMIT3173-202610', 'present_count' => 28, 'absent_count' => 2],
+                    ],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'IFA idempotency & correlation ID (duplicate returns 409 Conflict). When `ATTENDCHAIN_STRICT_IFA_TRACKING=true`, clients must supply `request_id` (or `X-Request-Id` header) or `timestamp` (else 422).', 'example' => 'req-audit-20261205-001'],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'maxLength' => 40, 'format' => 'date-time', 'description' => 'IFA UTC request timestamp (also used for HMAC replay window when X-Audit-Timestamp omitted, and satisfies `ATTENDCHAIN_STRICT_IFA_TRACKING=true`).', 'example' => '2026-12-05T08:00:00Z'],
+                    'anchor_on_blockchain' => ['type' => 'boolean', 'default' => true, 'description' => 'When `false`, persists the hash-chained log with `verification_status = unanchored` (eligible for later anchoring via `POST /api/audit-logs/{log}/anchor`).', 'example' => true],
+                    'generate_ai_summary' => ['type' => 'boolean', 'default' => true, 'example' => true],
+                ],
+            ],
+            'VerifyAuditLogRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'example' => 'req-verify-20261205-001'],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'maxLength' => 40, 'format' => 'date-time', 'example' => '2026-12-05T08:05:00Z'],
+                    'reason' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'Scheduled semester compliance audit check'],
+                ],
+            ],
+            'AuditActorSummary' => [
+                'type' => 'object',
+                'nullable' => true,
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'name' => ['type' => 'string', 'example' => 'Dr. Siti Faculty Admin'],
+                    'email' => ['type' => 'string', 'format' => 'email', 'example' => 'admin@tarc.edu.my'],
+                    'role' => ['type' => 'string', 'nullable' => true, 'example' => 'admin'],
+                    'status' => ['type' => 'string', 'nullable' => true, 'example' => 'active'],
+                ],
+            ],
+            'AuditVerificationItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'log_id' => ['type' => 'integer', 'example' => 1],
+                    'verified_by_user_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'verified_by' => [
+                        'type' => 'object',
+                        'nullable' => true,
+                        'properties' => [
+                            'id' => ['type' => 'integer', 'example' => 1],
+                            'name' => ['type' => 'string', 'example' => 'Dr. Siti Faculty Admin'],
+                            'email' => ['type' => 'string', 'format' => 'email', 'example' => 'admin@tarc.edu.my'],
+                        ],
+                    ],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'example' => 'req-verify-20261205-001'],
+                    'computed_hash' => ['type' => 'string', 'example' => 'a3f1d8c2e4b6a8f0123456789abcdef0123456789abcdef0123456789abcdef0'],
+                    'blockchain_hash' => ['type' => 'string', 'nullable' => true, 'example' => 'b7e2c9d1a5f4b3c210987654321fedcba0987654321fedcba0987654321fedcb'],
+                    'previous_hash_valid' => ['type' => 'boolean', 'example' => true],
+                    'blockchain_match' => ['type' => 'boolean', 'example' => true],
+                    'is_valid' => ['type' => 'boolean', 'example' => true],
+                    'discrepancy_reason' => ['type' => 'string', 'nullable' => true, 'example' => null],
+                    'provider' => ['type' => 'string', 'example' => 'local_blockchain_api'],
+                    'verified_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'AuditLogItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'user_id' => ['type' => 'integer', 'example' => 1],
+                    'actor' => ['$ref' => '#/components/schemas/AuditActorSummary'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'example' => 'm6-seed-0001'],
+                    'module' => ['type' => 'string', 'example' => 'users'],
+                    'event_type' => ['type' => 'string', 'example' => 'user_provisioned'],
+                    'actor_role' => ['type' => 'string', 'nullable' => true, 'example' => 'faculty_admin'],
+                    'action' => ['type' => 'string', 'example' => 'Provisioned active tutor account for tutor.ong@tarc.edu.my (STF-1042)'],
+                    'action_payload' => ['type' => 'object'],
+                    'summarize_message' => ['type' => 'string', 'example' => 'Faculty Admin Dr. Siti provisioned an active tutor profile for Mr. Ong Wei Ming (STF-1042) under FOCS.'],
+                    'ip' => ['type' => 'string', 'example' => '127.0.0.1'],
+                    'ua' => ['type' => 'string', 'example' => 'AttendChain-Seeder/1.0 (FacultyAdminPortal)'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'payload_hash' => ['type' => 'string', 'nullable' => true],
+                    'previous_hash' => ['type' => 'string', 'nullable' => true],
+                    'blockchain_tx_hash' => ['type' => 'string', 'nullable' => true],
+                    'blockchain_block_index' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    'blockchain_provider' => ['type' => 'string', 'nullable' => true, 'example' => 'embedded_hash_chain'],
+                    'verification_status' => ['type' => 'string', 'enum' => Log::VERIFICATION_STATUSES, 'example' => Log::VERIFICATION_VERIFIED],
+                    'verified_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'ai_provider' => ['type' => 'string', 'nullable' => true, 'example' => 'rule_based'],
+                    'ai_summary_status' => ['type' => 'string', 'enum' => Log::AI_SUMMARY_STATUSES, 'example' => Log::AI_STATUS_GENERATED],
+                    'latest_verification' => ['$ref' => '#/components/schemas/AuditVerificationItem'],
+                    'verifications' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/AuditVerificationItem'],
+                    ],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'AuditLogSingleEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Log Retrieved',
+                'Audit event processed successfully.',
+                ['$ref' => '#/components/schemas/AuditLogItem']
+            ),
+            'AuditLogIndexEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Logs Retrieved',
+                'Paginated blockchain-anchored audit logs retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'items' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/AuditLogItem'],
+                        ],
+                        'pagination' => ['$ref' => '#/components/schemas/StandardPaginationMeta'],
+                    ],
+                ]
+            ),
+            'AuditLogVerificationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Log Verified',
+                'Audit log passed hash-chain and blockchain proof verification.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'is_valid' => ['type' => 'boolean', 'example' => true],
+                        'verification' => ['$ref' => '#/components/schemas/AuditVerificationItem'],
+                        'audit_log' => ['$ref' => '#/components/schemas/AuditLogItem'],
+                    ],
+                ]
+            ),
+            'LedgerIntegritySummary' => [
+                'type' => 'object',
+                'properties' => [
+                    'valid' => ['type' => 'boolean', 'example' => true],
+                    'block_count' => ['type' => 'integer', 'example' => 6],
+                    'head_hash' => ['type' => 'string', 'nullable' => true],
+                    'broken_indices' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                    'errors' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'provider' => ['type' => 'string', 'example' => 'embedded_hash_chain'],
+                ],
+            ],
+            'AuditStatsEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Statistics Retrieved',
+                'Aggregated blockchain audit log and ledger integrity statistics retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'total_logs' => ['type' => 'integer', 'example' => 5],
+                        'by_verification_status' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'verified' => ['type' => 'integer', 'example' => 5],
+                                'tampered' => ['type' => 'integer', 'example' => 0],
+                                'unanchored' => ['type' => 'integer', 'example' => 0],
+                                'pending' => ['type' => 'integer', 'example' => 0],
+                                'failed' => ['type' => 'integer', 'example' => 0],
+                            ],
+                        ],
+                        'by_module' => [
+                            'type' => 'object',
+                            'additionalProperties' => ['type' => 'integer'],
+                            'example' => ['attendance' => 1, 'leave' => 1, 'timetables' => 1, 'users' => 2],
+                        ],
+                        'by_blockchain_provider' => [
+                            'type' => 'object',
+                            'additionalProperties' => ['type' => 'integer'],
+                            'example' => ['embedded_hash_chain' => 5],
+                        ],
+                        'by_ai_summary_status' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'generated' => ['type' => 'integer', 'example' => 5],
+                                'fallback' => ['type' => 'integer', 'example' => 0],
+                                'pending' => ['type' => 'integer', 'example' => 0],
+                                'failed' => ['type' => 'integer', 'example' => 0],
+                            ],
+                        ],
+                        'total_verifications' => ['type' => 'integer', 'example' => 5],
+                        'latest_log_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                        'active_blockchain_driver' => ['type' => 'string', 'example' => 'embedded'],
+                        'active_blockchain_provider' => ['type' => 'string', 'example' => 'embedded_hash_chain'],
+                        'active_ai_driver' => ['type' => 'string', 'example' => 'rule_based'],
+                        'active_ai_provider' => ['type' => 'string', 'example' => 'rule_based'],
+                        'ledger_integrity' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
+                    ],
+                ]
+            ),
+            'AuditChainVerificationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Chain Verified',
+                'All chained audit log records and blockchain ledger blocks passed integrity checks.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'is_valid' => ['type' => 'boolean', 'example' => true],
+                        'total_logs_checked' => ['type' => 'integer', 'example' => 5],
+                        'valid_logs_count' => ['type' => 'integer', 'example' => 5],
+                        'tampered_logs_count' => ['type' => 'integer', 'example' => 0],
+                        'tampered_log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                        'unanchored_logs_count' => ['type' => 'integer', 'example' => 0],
+                        'unanchored_log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                        'ledger_integrity' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
+                        'provider_ledgers' => [
+                            'type' => 'object',
+                            'description' => 'Integrity validation results keyed by blockchain provider name for every ledger referenced by anchored logs.',
+                            'additionalProperties' => ['$ref' => '#/components/schemas/LedgerIntegritySummary'],
+                        ],
+                        'verified_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'request_id' => ['type' => 'string', 'example' => 'req-chain-audit-001'],
+                    ],
+                ]
+            ),
+
+            // --- Module 7: User Management & Parent-Student Linking ---
+            'UserProfileItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'name' => ['type' => 'string', 'example' => 'Dr. Siti Faculty Admin'],
+                    'email' => ['type' => 'string', 'format' => 'email', 'example' => 'admin@tarc.edu.my'],
+                    'role' => ['type' => 'string', 'enum' => ['faculty_admin', 'student', 'tutor', 'parent', 'guest'], 'example' => 'faculty_admin'],
+                    'raw_role' => ['type' => 'string', 'nullable' => true, 'enum' => ['admin', 'student', 'tutor', 'parent'], 'example' => 'admin'],
+                    'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'example' => 'active'],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true],
+                    'last_login_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'student_profile' => ['type' => 'object', 'nullable' => true],
+                    'tutor_profile' => ['type' => 'object', 'nullable' => true],
+                    'admin_profile' => ['type' => 'object', 'nullable' => true],
+                    'linked_children' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'UserProfileSingleEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'User Profile Retrieved',
+                'User profile and linked relationships loaded successfully.',
+                ['$ref' => '#/components/schemas/UserProfileItem']
+            ),
+            'UserIndexEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'User Accounts Listed',
+                'Paginated user accounts retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'users' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/UserProfileItem'],
+                        ],
+                        'pagination' => ['$ref' => '#/components/schemas/StandardPaginationMeta'],
+                    ],
+                ]
+            ),
+            'StoreUserRequestPayload' => [
+                'type' => 'object',
+                'required' => ['name', 'email', 'role'],
+                'properties' => [
+                    'name' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 255, 'example' => 'Chong Kah Wai'],
+                    'email' => ['type' => 'string', 'format' => 'email', 'maxLength' => 255, 'example' => 'student.chong@tarc.edu.my'],
+                    'role' => ['type' => 'string', 'enum' => ['admin', 'faculty_admin', 'student', 'tutor', 'parent'], 'example' => 'student'],
+                    'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'default' => 'active'],
+                    'password' => ['type' => 'string', 'nullable' => true, 'minLength' => 8, 'maxLength' => 128, 'example' => 'SecurePass#2026'],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048],
+                    'student_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `student`.', 'example' => '25WMR09899'],
+                    'cohort_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Required when `role` is `student`; validated via Module 1 catalog.', 'example' => 1],
+                    'staff_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `tutor`, `admin`, or `faculty_admin`.', 'example' => 'STF-2099'],
+                    'faculty_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Required when `role` is `tutor` (optional for `admin`); validated via Module 1 catalog.', 'example' => 1],
+                    'student_ids' => ['type' => 'array', 'nullable' => true, 'maxItems' => 20, 'items' => ['type' => 'integer', 'minimum' => 1], 'description' => 'Optional initial linked student IDs when provisioning a `parent` account.'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'example' => 'req-user-provision-001'],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time', 'example' => '2026-12-05T08:10:00Z'],
+                ],
+            ],
+            'ProvisionUserEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'User Account Provisioned',
+                'User account and role profile were provisioned and recorded in the audit ledger.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user' => ['$ref' => '#/components/schemas/UserProfileItem'],
+                        'role' => ['type' => 'string', 'example' => 'student'],
+                        'canonical_role' => ['type' => 'string', 'example' => 'student'],
+                        'profile_summary' => ['type' => 'object'],
+                    ],
+                ]
+            ),
+            'UpdateUserProfileRequestPayload' => [
+                'type' => 'object',
+                'description' => 'Strict allowlist accepting only non-privileged fields (`name`, `profile_picture_url`). Privileged attributes are ignored.',
+                'properties' => [
+                    'name' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 255, 'example' => 'Lim Jia Wei (Updated)'],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'example' => 'https://cdn.tarc.edu.my/avatars/student1.png'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'UpdateUserStatusRequestPayload' => [
+                'type' => 'object',
+                'required' => ['status'],
+                'properties' => [
+                    'status' => ['type' => 'string', 'enum' => ['pending', 'active', 'suspended'], 'example' => 'suspended'],
+                    'reason' => ['type' => 'string', 'nullable' => true, 'maxLength' => 500, 'example' => 'Temporary suspension pending verification'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'LoginAuditRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'device_label' => ['type' => 'string', 'nullable' => true, 'maxLength' => 120, 'example' => 'Chrome on macOS'],
+                    'user_agent' => ['type' => 'string', 'nullable' => true, 'maxLength' => 500, 'example' => 'Mozilla/5.0 AttendChainPortal/1.0'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'LoginAuditEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'Login Event Recorded',
+                'Login timestamp updated, audit event anchored, and security login alert dispatched.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'email' => ['type' => 'string', 'format' => 'email', 'example' => 'admin@tarc.edu.my'],
+                        'canonical_role' => ['type' => 'string', 'example' => 'faculty_admin'],
+                        'last_login_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'audit_log_id' => ['type' => 'integer', 'example' => 6],
+                        'login_alert' => ['type' => 'object'],
+                    ],
+                ]
+            ),
+            'UserRoleResolveEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'User Role Resolved',
+                'Canonical and raw user role metadata resolved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'email' => ['type' => 'string', 'format' => 'email', 'example' => 'admin@tarc.edu.my'],
+                        'name' => ['type' => 'string', 'example' => 'Dr. Siti Faculty Admin'],
+                        'role' => ['type' => 'string', 'example' => 'faculty_admin'],
+                        'canonical_role' => ['type' => 'string', 'example' => 'faculty_admin'],
+                        'raw_role' => ['type' => 'string', 'nullable' => true, 'example' => 'admin'],
+                        'status' => ['type' => 'string', 'nullable' => true, 'example' => 'active'],
+                        'student_id' => ['type' => 'integer', 'nullable' => true],
+                        'tutor_id' => ['type' => 'integer', 'nullable' => true],
+                        'admin_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                    ],
+                ]
+            ),
+            'ParentLinkInvitationItem' => [
+                'type' => 'object',
+                'description' => 'Sanitized ParentLinkInvitation representation (`code_hash` is strictly hidden).',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'student_id' => ['type' => 'integer', 'example' => 4],
+                    'student_number' => ['type' => 'string', 'nullable' => true, 'example' => '25WMR09804'],
+                    'student_name' => ['type' => 'string', 'nullable' => true, 'example' => '25WMR09804'],
+                    'created_by_user_id' => ['type' => 'integer', 'example' => 1],
+                    'parent_email' => ['type' => 'string', 'format' => 'email', 'nullable' => true, 'example' => 'parent.tan@tarc.edu.my'],
+                    'code_prefix' => ['type' => 'string', 'example' => 'ATT-DEMO'],
+                    'masked_code' => ['type' => 'string', 'example' => 'ATT-DEMO********'],
+                    'status' => ['type' => 'string', 'enum' => ParentLinkInvitation::STATUSES, 'example' => ParentLinkInvitation::STATUS_PENDING],
+                    'is_expired' => ['type' => 'boolean', 'example' => false],
+                    'is_usable' => ['type' => 'boolean', 'example' => true],
+                    'expires_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'accepted_by_parent_user_id' => ['type' => 'integer', 'nullable' => true],
+                    'accepted_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'revoked_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'ParentLinksIndexEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Links Retrieved',
+                'Parent-student link records retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'scope' => ['type' => 'string', 'example' => 'parent'],
+                        'parent_user_id' => ['type' => 'integer', 'nullable' => true],
+                        'student_id' => ['type' => 'integer', 'nullable' => true],
+                        'linked_student_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                        'linked_students' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        'linked_parents' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        'invitations' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/ParentLinkInvitationItem']],
+                        'total_links' => ['type' => 'integer', 'nullable' => true],
+                        'links' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        'pending_invitations_count' => ['type' => 'integer', 'nullable' => true],
+                    ],
+                ]
+            ),
+            'ParentLinkVerifyEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Verified',
+                'Parent-student link authorization status verified successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'linked' => ['type' => 'boolean', 'example' => true],
+                        'parent_user_id' => ['type' => 'integer', 'example' => 3],
+                        'student_id' => ['type' => 'integer', 'example' => 1],
+                        'parent_exists' => ['type' => 'boolean', 'example' => true],
+                        'student_exists' => ['type' => 'boolean', 'example' => true],
+                    ],
+                ]
+            ),
+            'CreateParentInvitationRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'student_id' => ['type' => 'integer', 'nullable' => true, 'description' => 'Required for `faculty_admin`; defaults to authenticated student profile when called by a `student`.', 'example' => 1],
+                    'parent_email' => ['type' => 'string', 'format' => 'email', 'nullable' => true, 'maxLength' => 255, 'description' => 'Optional email binding restricting redemption to a specific parent account.', 'example' => 'parent.tan@tarc.edu.my'],
+                    'ttl_minutes' => ['type' => 'integer', 'nullable' => true, 'minimum' => 5, 'maximum' => 10080, 'default' => 60, 'example' => 60],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'CreateParentInvitationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'Parent Link Invitation Created',
+                'Single-use parent link invitation created. Record the invite_code now; it is displayed only once.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'invitation' => ['$ref' => '#/components/schemas/ParentLinkInvitationItem'],
+                        'invite_code' => ['type' => 'string', 'example' => 'ATT-9F4A2C81E0B7'],
+                    ],
+                ]
+            ),
+            'AcceptParentInvitationRequestPayload' => [
+                'type' => 'object',
+                'required' => ['invite_code'],
+                'properties' => [
+                    'invite_code' => ['type' => 'string', 'minLength' => 6, 'maxLength' => 64, 'example' => 'ATT-DEMO20269804'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'AcceptParentInvitationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Established',
+                'Invitation redeemed and parent-student link established successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'invitation' => ['$ref' => '#/components/schemas/ParentLinkInvitationItem'],
+                        'student' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'id' => ['type' => 'integer', 'example' => 4],
+                                'student_number' => ['type' => 'string', 'example' => '25WMR09804'],
+                                'name' => ['type' => 'string', 'example' => '25WMR09804'],
+                                'email' => ['type' => 'string', 'format' => 'email', 'nullable' => true],
+                            ],
+                        ],
+                        'parent_user_id' => ['type' => 'integer', 'example' => 4],
+                        'linked' => ['type' => 'boolean', 'example' => true],
+                        'notifications' => ['type' => 'object'],
+                    ],
+                ]
+            ),
+            'RevokeParentInvitationEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Invitation Revoked',
+                'Parent link invitation has been revoked and recorded in the audit ledger.',
+                ['$ref' => '#/components/schemas/ParentLinkInvitationItem']
+            ),
+            'RotateApiTokenEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'API Token Rotated',
+                'Personal API bearer token rotated. Record the access_token now; it is displayed only once.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'token_type' => ['type' => 'string', 'example' => 'Bearer'],
+                        'access_token' => ['type' => 'string', 'description' => 'One-time 64-character CSPRNG hex token (only SHA-256 hash stored server-side).', 'example' => '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'],
+                        'token_prefix' => ['type' => 'string', 'example' => '9f86d081'],
+                        'rotated_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'audit_log_id' => ['type' => 'integer', 'example' => 10],
+                    ],
+                ]
+            ),
+            'RevokeApiTokenEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'API Token Revoked',
+                'Personal API bearer token revoked and recorded in the audit ledger.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'user_id' => ['type' => 'integer', 'example' => 1],
+                        'revoked' => ['type' => 'boolean', 'example' => true],
+                        'had_active_token' => ['type' => 'boolean', 'example' => true],
+                        'revoked_at' => ['type' => 'string', 'format' => 'date-time'],
+                        'audit_log_id' => ['type' => 'integer', 'example' => 11],
+                    ],
+                ]
+            ),
+            'RevokeParentLinkRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'parent_user_id' => ['type' => 'integer', 'nullable' => true, 'description' => 'Required when revoked by `student` or `faculty_admin`; optional/self when revoked by `parent`.', 'example' => 3],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'RevokeParentLinkEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Revoked',
+                'Parent-student link has been revoked and logged to the audit ledger.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'parent_user_id' => ['type' => 'integer', 'example' => 3],
+                        'student_id' => ['type' => 'integer', 'example' => 1],
+                        'linked' => ['type' => 'boolean', 'example' => false],
+                    ],
+                ]
+            ),
+        ];
+    }
+
+    /**
+     * Build a typed StandardApiEnvelope response schema for Module 6 & Module 7 endpoints.
+     *
+     * @param  array<string, mixed>  $dataSchema
+     * @return array<string, mixed>
+     */
+    private function standardEnvelopeSchema(
+        int $statusExample,
+        string $titleExample,
+        string $descExample,
+        array $dataSchema
+    ): array {
+        return [
+            'type' => 'object',
+            'required' => ['status', 'title', 'desc', 'ip_addr', 'timestamp', 'data'],
+            'properties' => [
+                'status' => ['type' => 'integer', 'example' => $statusExample],
+                'title' => ['type' => 'string', 'example' => $titleExample],
+                'desc' => ['type' => 'string', 'example' => $descExample],
+                'ip_addr' => ['type' => 'string', 'example' => '127.0.0.1'],
+                'timestamp' => ['type' => 'string', 'format' => 'date-time', 'example' => '2026-12-05T08:00:00Z'],
+                'data' => $dataSchema,
             ],
         ];
     }

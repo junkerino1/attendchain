@@ -1,14 +1,18 @@
 <?php
 
 /**
- * Author: Chaw Chun Jia (2509815), Ooi Jun Kang (2509855), Chen Zhi Yi (2509817)
+ * Author: Chaw Chun Jia (2509815), Ooi Jun Kang (2509855), Chen Zhi Yi (2509817), Leong Kai Sheng
  * Module: Module 1 (Course & Timetable), Module 3 (Leave & Quota Management),
- *         Module 4 (Academic Analytics), & Module 5 (Parent Portal & Notification Management)
+ *         Module 4 (Academic Analytics), Module 5 (Parent Portal & Notification Management),
+ *         Module 6 (Blockchain Audit, Logging & AI Management), & Module 7 (User Module)
  * Description: RESTful JSON API routes exposed under /api with authentication and RBAC middleware.
  */
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AlertPolicyApiController;
 use App\Http\Controllers\Api\AnalyticsApiController;
+use App\Http\Controllers\Api\AuditLogApiController;
+use App\Http\Controllers\Api\ParentLinkApiController;
+use App\Http\Controllers\Api\UserManagementApiController;
 use App\Http\Controllers\CourseStaffController;
 use App\Http\Controllers\DeleteTimetableDraftController;
 use App\Http\Controllers\GenerateTimetableController;
@@ -26,6 +30,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\AcademicSetupController;
 use App\Http\Controllers\StudentGroupController;
 use App\Http\Controllers\ClassReplacementController;
+use App\Http\Middleware\ApiEnvelope;
 use App\Http\Middleware\RequireApiTeachingStaff;
 use App\Http\Middleware\AuthenticateApiUser;
 use App\Http\Middleware\RequireApiAdmin;
@@ -135,6 +140,100 @@ Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:f
 
 Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
     ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
+
+// Module 6: Blockchain Audit, Logging & AI Management (Leong Kai Sheng)
+Route::withoutMiddleware([ApiEnvelope::class])
+    ->prefix('audit-logs')
+    ->group(function (): void {
+        Route::middleware(['standard.api', 'throttle:module6-audit-write', 'attendchain.api:allow_internal_service'])
+            ->post('/', [AuditLogApiController::class, 'store']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/', [AuditLogApiController::class, 'index']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/stats', [AuditLogApiController::class, 'stats']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/export', [AuditLogApiController::class, 'export']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/verify-chain', [AuditLogApiController::class, 'verifyChain']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/{log}', [AuditLogApiController::class, 'show'])
+            ->whereNumber('log');
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/{log}/verify', [AuditLogApiController::class, 'verify'])
+            ->whereNumber('log');
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/{log}/anchor', [AuditLogApiController::class, 'anchor'])
+            ->whereNumber('log');
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/{log}/summarize', [AuditLogApiController::class, 'summarize'])
+            ->whereNumber('log');
+    });
+
+// Module 7: User Module & Parent-Student Linking (Leong Kai Sheng)
+Route::withoutMiddleware([ApiEnvelope::class])
+    ->prefix('users')
+    ->group(function (): void {
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api'])
+            ->get('/me', [UserManagementApiController::class, 'me']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api'])
+            ->post('/me/token', [UserManagementApiController::class, 'rotateToken']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api'])
+            ->delete('/me/token', [UserManagementApiController::class, 'revokeToken']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
+            ->get('/role', [UserManagementApiController::class, 'resolveRole']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api'])
+            ->post('/login-audit', [UserManagementApiController::class, 'recordLogin']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
+            ->get('/parent-links', [ParentLinkApiController::class, 'index']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
+            ->get('/parent-links/verify', [ParentLinkApiController::class, 'verify']);
+
+        Route::middleware(['standard.api', 'throttle:module7-parent-invite', 'attendchain.api', 'attendchain.role:student,faculty_admin'])
+            ->post('/parent-links/invitations', [ParentLinkApiController::class, 'createInvitation']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:student,faculty_admin'])
+            ->delete('/parent-links/invitations/{invitation}', [ParentLinkApiController::class, 'revokeInvitation'])
+            ->whereNumber('invitation');
+
+        Route::middleware(['standard.api', 'throttle:module7-parent-invite', 'attendchain.api', 'attendchain.role:parent'])
+            ->post('/parent-links/accept', [ParentLinkApiController::class, 'acceptInvitation']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:student,parent,faculty_admin'])
+            ->delete('/parent-links/{student}', [ParentLinkApiController::class, 'revoke'])
+            ->whereNumber('student');
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/', [UserManagementApiController::class, 'index']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/', [UserManagementApiController::class, 'store']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api'])
+            ->get('/{user}', [UserManagementApiController::class, 'show'])
+            ->whereNumber('user');
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api'])
+            ->patch('/{user}', [UserManagementApiController::class, 'update'])
+            ->whereNumber('user');
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->patch('/{user}/status', [UserManagementApiController::class, 'updateStatus'])
+            ->whereNumber('user');
+    });
 
 /*
 

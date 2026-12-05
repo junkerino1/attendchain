@@ -71,6 +71,18 @@ class User extends Authenticatable
         return $this->hasMany(Log::class);
     }
 
+    /** Audit integrity verification records initiated by this user. */
+    public function auditVerifications(): HasMany
+    {
+        return $this->hasMany(AuditVerification::class, 'verified_by_user_id');
+    }
+
+    /** Parent-student link invitations created by this user. */
+    public function parentLinkInvitations(): HasMany
+    {
+        return $this->hasMany(ParentLinkInvitation::class, 'created_by_user_id');
+    }
+
     protected function casts(): array
     {
         return [

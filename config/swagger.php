@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Author: Chaw Chun Jia (2509815)
+ * Author: Chaw Chun Jia (2509815), Leong Kai Sheng
  * Module: API Documentation (OpenAPI / Swagger UI)
  * Description: Configures Swagger UI and OpenAPI 3.0 specification settings matching
  *              numbered business module grouping, collapsed sections, and Bearer auth.
@@ -61,6 +61,14 @@ return [
         [
             'name' => '09. Class Replacements',
             'description' => 'Tutor class-replacement requests, conflict detection, Faculty Admin approval & replacement session provisioning, rejection, and tutor cancellation.',
+        ],
+        [
+            'name' => '10. Blockchain Audit & AI Logging',
+            'description' => 'Tamper-evident SHA-256 hash-chained audit logs, blockchain ledger anchoring & verification, full-chain integrity audits, and prompt-injection-isolated AI compliance summaries (StandardApiResponse envelope with rate limiting and X-Request-Id tracking).',
+        ],
+        [
+            'name' => '11. User Management & Parent Linking',
+            'description' => 'Factory Method role-based user provisioning, profile & lifecycle governance, login security auditing, canonical role resolution, and single-use CSPRNG SHA-256 parent-student link invitations (StandardApiResponse envelope with rate limiting and X-Request-Id tracking).',
         ],
     ],
 ];
