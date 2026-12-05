@@ -21,3 +21,5 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
+/services/blockchain-node/data/
+/storage/app/private/blockchain_ledger.json
