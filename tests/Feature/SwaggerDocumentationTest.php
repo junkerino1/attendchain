@@ -43,8 +43,7 @@ class SwaggerDocumentationTest extends TestCase
         $response->assertSee('docExpansion: "none"', false);
         $response->assertSee('tagsSorter: "alpha"', false);
         $response->assertSee('displayRequestDuration: true', false);
-        $response->assertSee('demo-admin-token', false);
-        $response->assertSee('demo-parent-lim-token', false);
+        $response->assertDontSee('demo-admin-token', false);
 
         $this->get('/api/documentation')->assertRedirect('/swagger');
     }
@@ -98,7 +97,7 @@ class SwaggerDocumentationTest extends TestCase
         $spec = $this->getJson('/swagger/swagger.json')->assertStatus(200)->json();
         $paths = $spec['paths'] ?? [];
 
-        $registeredOperations = 0;
+        $registered = [];
 
         /** @var LaravelRoute $route */
         foreach (Route::getRoutes()->getRoutes() as $route) {
@@ -108,10 +107,8 @@ class SwaggerDocumentationTest extends TestCase
             }
 
             $openApiPath = '/' . ltrim($uri, '/');
-            // Skip unmapped JK module 1 internal endpoints added below line 140 of api.php
-            if (! array_key_exists($openApiPath, $paths)) {
-                continue;
-            }
+            $concretePaths = str_ends_with($openApiPath, '/{faculty_code?}')
+                ? ['/api/tutor', '/api/tutor/{faculty_code}'] : [$openApiPath];
 
             foreach ($route->methods() as $httpMethod) {
                 $lower = strtolower($httpMethod);
@@ -119,19 +116,25 @@ class SwaggerDocumentationTest extends TestCase
                     continue;
                 }
 
-                $registeredOperations++;
-                $this->assertArrayHasKey(
-                    $lower,
-                    $paths[$openApiPath],
-                    "Missing OpenAPI operation {$httpMethod} {$openApiPath}"
-                );
-
-                $operation = $paths[$openApiPath][$lower];
-                $this->assertNotEmpty($operation['tags'] ?? [], "Missing tags on {$httpMethod} {$openApiPath}");
-                $this->assertNotEmpty($operation['responses'] ?? [], "Missing responses on {$httpMethod} {$openApiPath}");
+                foreach ($concretePaths as $path) {
+                    $registered[$path][$lower] = true;
+                    $operation = $paths[$path][$lower] ?? [];
+                    $this->assertNotEmpty($operation['tags'] ?? [], "Missing {$httpMethod} {$path}");
+                    $this->assertNotEmpty($operation['responses'] ?? []);
+                    $this->assertNotEmpty($operation['x-portal-roles'] ?? []);
+                    foreach ($operation['x-portal-roles'] as $role) {
+                        $this->assertContains($role, ['admin', 'tutor', 'student', 'parent'], "Invalid x-portal-roles entry on {$httpMethod} {$path}");
+                    }
+                }
             }
         }
 
-        $this->assertSame(70, $registeredOperations);
+        $this->assertSame(['admin', 'student', 'parent'], $paths['/api/users/parent-links']['get']['x-portal-roles'] ?? null);
+
+        foreach ($paths as $path => $methods) {
+            foreach (array_keys($methods) as $method) {
+                $this->assertTrue($registered[$path][$method] ?? false, "Unregistered {$method} {$path}");
+            }
+        }
     }
 }

@@ -55,7 +55,7 @@ class GoogleLoginController extends Controller
             'token' => $token, // Compatibility with the existing React client.
             'token_type' => 'Bearer',
             'expires_in' => ApiJwt::TTL_SECONDS,
-            'user' => $user->only(['id', 'name', 'email', 'role']),
+            'user' => $user->portalIdentity(),
         ])->header('Cache-Control', 'no-store');
     }
 }
