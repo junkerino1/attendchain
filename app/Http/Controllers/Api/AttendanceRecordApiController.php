@@ -104,8 +104,8 @@ class AttendanceRecordApiController extends Controller
         abort_unless($request->user()->getRawOriginal('role') === 'student', 403);
         $filters = $request->validated();
         abort_if(isset($filters['student_id']) && (int) $filters['student_id'] !== (int) $request->user()->student?->id, 403);
-        $query = $this->reports->records($request->user(), false, $filters);
-        $page = $query->orderByDesc('class_session_id')->orderByDesc('id')->paginate($request->integer('per_page', 20));
+        $query = $this->reports->orderedRecords($request->user(), false, $filters);
+        $page = $query->paginate($request->integer('per_page', 20));
 
         return response()->json(['records' => $page->getCollection()->map(fn ($record) => array_merge((new AttendanceRecordResource($record))->resolve($request), $this->reports->sessionDetail($record))),
             'official_summary' => $this->reports->summary($request->user(), false, array_diff_key($filters, array_flip(['outcome', 'verification_status'])))['records'],

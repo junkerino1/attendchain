@@ -5,6 +5,7 @@
 namespace App\Services\Attendance;
 
 use App\Enums\AttendanceWindowState;
+use App\Models\AcademicTerm;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceRecordChange;
 use App\Models\AttendanceWindow;
@@ -84,7 +85,54 @@ class AttendanceService
             }
         }
 
-        return $query->orderBy('class_sessions.starts_at')->orderBy('class_sessions.id');
+        if (isset($filters['class_id'])) {
+            $query->where('m2_class.id', $filters['class_id']);
+        }
+        if (isset($filters['course_id'])) {
+            $query->where('m2_offering.course_id', $filters['course_id']);
+        }
+        if (isset($filters['academic_status'])) {
+            $query->where('class_sessions.status', $filters['academic_status']);
+        }
+        if (isset($filters['academic_week'], $filters['academic_term_id'])) {
+            $term = AcademicTerm::find($filters['academic_term_id']);
+            if ($term === null) {
+                $query->whereRaw('1=0');
+            } else {
+                $from = CarbonImmutable::parse($term->start_date->toDateString())->addDays(((int) $filters['academic_week'] - 1) * 7);
+                $query->whereDate('class_sessions.session_date', '>=', $from->toDateString())
+                    ->whereDate('class_sessions.session_date', '<=', min($from->addDays(6)->toDateString(), $term->end_date->toDateString()));
+            }
+        }
+        if (isset($filters['search'])) {
+            $search = '%'.addcslashes($filters['search'], '\\%_').'%';
+            $query->where(fn ($q) => $q->where('m2_class.class_code', 'like', $search)
+                ->orWhereHas('timetableSlot.class.courseOffering.course', fn ($c) => $c->where('code', 'like', $search)->orWhere('name', 'like', $search)));
+        }
+        if (isset($filters['window_state'])) {
+            $windows = AttendanceWindow::select('class_session_id');
+            if ($filters['window_state'] === 'not_recorded') {
+                $query->whereNotIn('class_sessions.id', $windows);
+            } else {
+                $filters['window_state'] === 'suspended' ? $windows->whereNotNull('suspended_at')
+                    : $windows->whereNull('suspended_at')->where('state', $filters['window_state']);
+                $query->whereIn('class_sessions.id', $windows);
+            }
+        }
+        if (isset($filters['verification_status'])) {
+            $windows = AttendanceWindow::select('class_session_id');
+            if ($filters['verification_status'] === 'not_recorded') {
+                $query->whereNotIn('class_sessions.id', $windows);
+            } else {
+                $verified = $filters['verification_status'] === 'verified';
+                $windows->whereHas('records');
+                $verified ? $windows->whereDoesntHave('records', fn ($r) => $r->where('verification_status', 'pending'))
+                    : $windows->whereHas('records', fn ($r) => $r->where('verification_status', 'pending'));
+                $query->whereIn('class_sessions.id', $windows);
+            }
+        }
+
+        return $query->orderBy('class_sessions.starts_at', ($filters['direction'] ?? 'asc') === 'desc' ? 'desc' : 'asc')->orderBy('class_sessions.id');
     }
 
     public function window(ClassSession $session): ?AttendanceWindow

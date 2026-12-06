@@ -82,7 +82,8 @@ class AttendanceLifecycleService
                     ['credentials_rotated' => true], 'Tutor regenerated credentials.');
             }
 
-            return ['window_id' => $window->id, 'pin' => $window->pin_ciphertext,
+            return ['window_id' => $window->id, 'session_id' => $current->id, 'server_time' => CarbonImmutable::now('UTC')->toIso8601String(),
+                'pin_expires_at' => $window->scheduled_ends_at->toIso8601String(), 'pin' => $window->pin_ciphertext,
                 'qr' => $this->qr->issue($window, CarbonImmutable::now('UTC'))];
         });
         abort_if(isset($result['error']), 409, 'Attendance credentials are unavailable.');
