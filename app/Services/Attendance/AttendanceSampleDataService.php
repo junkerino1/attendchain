@@ -121,6 +121,21 @@ class AttendanceSampleDataService
             // No historical membership ledger exists. Require unchanged authority and membership rows predating the lesson.
             $evidence = $roster->all();
             $evidence[] = $session->timetableSlot->class;
+            $links = DB::table('class_groups')->where('class_id', $session->timetableSlot->class_id)->get();
+            $linksReliable = $links->isNotEmpty() && $links->every(function ($link) use ($schedule) {
+                $epochs = DB::getDriverName() === 'mysql'
+                    ? DB::table('class_groups')->where('id', $link->id)
+                        ->selectRaw('UNIX_TIMESTAMP(created_at) created_epoch, UNIX_TIMESTAMP(updated_at) updated_epoch')->first() : null;
+                foreach (['created_at', 'updated_at'] as $column) {
+                    $epoch = $epochs === null ? ($link->$column === null ? null : CarbonImmutable::parse($link->$column, 'UTC')->getTimestamp())
+                        : ($column === 'created_at' ? $epochs->created_epoch : $epochs->updated_epoch);
+                    if ($epoch === null || (int) $epoch > $schedule['starts_at']->getTimestamp()) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
             $reliable = collect($evidence)->every(function ($row) use ($schedule) {
                 // MySQL TIMESTAMP values are returned in the connection timezone; compare epochs, not UTC-labelled raw clocks.
                 $epochs = $row->getConnection()->getDriverName() === 'mysql'
@@ -137,7 +152,7 @@ class AttendanceSampleDataService
 
                 return true;
             });
-            if (! $reliable) {
+            if (! $reliable || ! $linksReliable) {
                 $skips['historical_eligibility_not_established'][] = $session->id;
 
                 continue;
@@ -151,13 +166,12 @@ class AttendanceSampleDataService
                     'course_faculty_id' => $session->timetableSlot->class->courseOffering->course->faculty_id,
                     'course_offering_id' => $session->timetableSlot->class->course_offering_id,
                     'class_id' => $session->timetableSlot->class_id];
-                // Stable profiles add good, late-prone and low-attendance students without quotas.
-                $profile = $rosterIndex % 20;
-                $roll = hexdec(substr(hash('sha256', $session->id.':'.$membership->student_id), 0, 6)) % 100;
-                $outcome = $profile === 0 ? 'present'
-                    : ($profile === 1 ? ($week % 2 === 0 ? 'absent' : 'present')
-                        : ($profile === 2 ? (in_array($week, [2, 3], true) ? 'late' : 'present')
-                            : ($roll < 4 ? 'absent' : ($roll < 11 ? 'late' : 'present'))));
+                // Stable independent hashes vary students/courses/weeks without a repeated roster-position formula.
+                $profile = $this->variation('profile:'.$membership->student_id, 20);
+                $roll = $this->variation('outcome:'.$session->id.':'.$membership->student_id, 100);
+                $absent = $profile === 0 ? 0 : ($profile === 1 ? 25 : 5);
+                $late = $profile === 2 ? 25 : 8;
+                $outcome = $roll < $absent ? 'absent' : ($roll < $absent + $late ? 'late' : 'present');
                 $probe = (new AttendanceRecord)->forceFill(['student_id' => $membership->student_id,
                     'class_session_id' => $session->id, 'academic_snapshot' => $snapshot]);
                 $leave = $this->leaves->applicable($probe);
@@ -168,7 +182,18 @@ class AttendanceSampleDataService
                     $outcome = 'present';
                 }
                 $verified = $fullyVerified || $rosterIndex % 2 === 0;
-                $rows[] = compact('session', 'membership', 'snapshot', 'schedule', 'week', 'outcome', 'verified', 'leave');
+                $openedAt = $schedule['starts_at']->subSeconds(60 + $this->variation('open:'.$session->id, 780));
+                $presentEnd = $schedule['starts_at']->addMinutes(15)->min($schedule['ends_at']->subSecond());
+                $checkedIn = match ($outcome) {
+                    'present' => $openedAt->addSeconds($this->variation('present:'.$session->id.':'.$membership->student_id,
+                        (int) $openedAt->diffInSeconds($presentEnd) + 1)),
+                    'late' => $schedule['starts_at']->addSeconds(901 + $this->variation('late:'.$session->id.':'.$membership->student_id,
+                        (int) $schedule['starts_at']->diffInSeconds($schedule['ends_at']) - 901)),
+                    default => null,
+                };
+                // The eligibility cutoff requires at least a minute after closure, so simulated verification is never future-dated.
+                $verifiedAt = $verified ? $schedule['ends_at']->addSeconds(1 + $this->variation('verify:'.$session->id.':'.$membership->student_id, 59)) : null;
+                $rows[] = compact('session', 'membership', 'snapshot', 'schedule', 'week', 'outcome', 'verified', 'leave', 'openedAt', 'checkedIn', 'verifiedAt');
             }
         }
         $summary = ['generator' => self::GENERATOR, 'database' => DB::connection()->getDatabaseName(),
@@ -179,7 +204,7 @@ class AttendanceSampleDataService
             'teaching_classes' => count(array_unique(array_column(array_column($rows, 'snapshot'), 'class_id'))),
             'windows' => count(array_unique(array_map(fn ($r) => $r['session']->id, $rows))), 'records' => count($rows),
             'outcomes' => array_fill_keys(['present', 'late', 'absent', 'excused'], 0),
-            'verification' => ['pending' => 0, 'verified' => 0], 'skipped' => $skips];
+            'verification' => ['pending' => 0, 'verified' => 0], 'skipped' => $skips, 'distribution_version' => 2];
         for ($week = 1; $week <= $termWeeks; $week++) {
             $day = CarbonImmutable::parse($start)->addDays(($week - 1) * 7);
             $summary['weeks'][$week] = ['from' => $day->toDateString(), 'to' => $day->addDays(6)->toDateString(), 'records' => 0];
@@ -189,9 +214,11 @@ class AttendanceSampleDataService
             $summary['verification'][$row['verified'] ? 'verified' : 'pending']++;
             $summary['weeks'][$row['week']]['records']++;
         }
+        $summary['history_records'] = $summary['windows'] * 2 + $summary['records'] + $summary['verification']['verified'];
         $summary['plan_hash'] = hash('sha256', json_encode([$summary, array_map(fn ($r) => [
             $r['session']->id, $r['membership']->id, $r['snapshot'], $r['outcome'], $r['verified'], $r['leave']?->id,
             $r['schedule']['starts_at']->toIso8601String(), $r['schedule']['ends_at']->toIso8601String(),
+            $r['openedAt']->toIso8601String(), $r['checkedIn']?->toIso8601String(), $r['verifiedAt']?->toIso8601String(),
         ], $rows)], JSON_THROW_ON_ERROR));
 
         return ['summary' => $summary, 'rows' => $rows];
@@ -219,6 +246,7 @@ class AttendanceSampleDataService
                 $demo = ['generator' => self::GENERATOR, 'run_id' => $run, 'synthetic' => true,
                     'reference_date' => $plan['summary']['reference_date'], 'week' => $first['week'],
                     'generated_at' => CarbonImmutable::now('UTC')->toIso8601String(),
+                    'distribution_version' => 2,
                     'simulated_authority_user_id' => $tutor->user_id,
                     'notice' => 'Synthetic assignment demonstration; not evidence of actual student or tutor activity.'];
                 $window = (new AttendanceWindow)->forceFill([
@@ -226,8 +254,8 @@ class AttendanceSampleDataService
                     'assigned_tutor_user_id' => $tutor->user_id, 'scheduled_starts_at' => $schedule['starts_at'],
                     'scheduled_ends_at' => $schedule['ends_at'], 'schedule_timezone' => $schedule['schedule_timezone'],
                     'schedule_semantics' => $schedule['schedule_semantics'], 'correction_deadline_at' => $schedule['correction_deadline_at'],
-                    'first_opened_at' => $schedule['starts_at']->subMinutes(5), 'late_deadline_at' => $schedule['starts_at']->addMinutes(15),
-                    'roster_frozen_at' => $schedule['starts_at']->subMinutes(5), 'closed_at' => $schedule['ends_at'],
+                    'first_opened_at' => $first['openedAt'], 'late_deadline_at' => $schedule['starts_at']->addMinutes(15),
+                    'roster_frozen_at' => $first['openedAt'], 'closed_at' => $schedule['ends_at'],
                     'finalized_at' => $schedule['ends_at'], 'close_reason' => self::GENERATOR.':'.$run,
                     'pin_hash' => null, 'pin_ciphertext' => null, 'pin_version' => 0, 'credential_version' => 0,
                 ]);
@@ -235,10 +263,7 @@ class AttendanceSampleDataService
                 $this->history->record($window, null, null, 'attendance.demo.opened', null,
                     ['demo' => $demo, 'roster_count' => $rows->count()], $demo['notice'], $run);
                 foreach ($rows as $row) {
-                    $checkedIn = match ($row['outcome']) {
-                        'present' => $schedule['starts_at'],
-                        'late' => $schedule['starts_at']->addMinutes(20), default => null,
-                    };
+                    $checkedIn = $row['checkedIn'];
                     $record = (new AttendanceRecord)->forceFill([
                         'attendance_window_id' => $window->id, 'class_session_id' => $session->id,
                         'student_id' => $row['membership']->student_id, 'student_group_id' => $row['membership']->id,
@@ -249,7 +274,7 @@ class AttendanceSampleDataService
                         'verification_status' => $row['verified'] ? 'verified' : 'pending',
                         // Synthetic authority reference only, explicitly labelled in immutable demo metadata.
                         'verified_by_user_id' => $row['verified'] ? $tutor->user_id : null,
-                        'verified_at' => $row['verified'] ? $schedule['ends_at']->addSeconds(30) : null,
+                        'verified_at' => $row['verifiedAt'],
                         'leave_request_id' => $row['outcome'] === 'excused' ? $row['leave']->id : null,
                     ]);
                     $record->save();
@@ -266,6 +291,12 @@ class AttendanceSampleDataService
 
             return $plan['summary'] + ['run_id' => $run, 'inserted' => true];
         });
+    }
+
+    /** A deterministic bounded sample, never used to generate operational credentials. */
+    private function variation(string $key, int $range): int
+    {
+        return (int) (hexdec(substr(hash('sha256', $key), 0, 7)) % max(1, $range));
     }
 
     /** Withdraw only pristine generated windows from official reports; immutable history is never deleted. */

@@ -24,7 +24,7 @@ class AttendanceCompletionTest extends AttendanceTestCase
 {
     protected function historicalEvidence(): void
     {
-        foreach (['classes', 'student_group'] as $table) {
+        foreach (['classes', 'student_group', 'class_groups'] as $table) {
             DB::table($table)->update(['created_at' => '2026-01-01', 'updated_at' => '2026-01-01']);
         }
     }
