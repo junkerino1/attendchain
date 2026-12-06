@@ -1,5 +1,8 @@
 <?php
 
+// Author: LIM SHEREEN (2509846) | Additive M2 API registration.
+require __DIR__.'/attendance.php';
+
 /**
  * Author: Chaw Chun Jia (2509815), Ooi Jun Kang (2509855), Chen Zhi Yi (2509817), Leong Kai Sheng
  * Module: Module 1 (Course & Timetable), Module 3 (Leave & Quota Management),
