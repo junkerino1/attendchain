@@ -16,6 +16,11 @@ class AttendanceWindowPolicy
     public function viewSession(User $actor, ClassSession $session): bool
     {
         $window = AttendanceWindow::where('class_session_id', $session->id)->first();
+        if ($actor->getRawOriginal('role') === 'admin' && $window !== null) {
+            $facultyId = $actor->admin?->faculty_id;
+
+            return $facultyId !== null && $window->records()->where('academic_snapshot->course_faculty_id', $facultyId)->exists();
+        }
         if ($this->eligibility->assignedTutor($actor, $session) || $this->eligibility->adminCanView($actor, $session)) {
             return true;
         }
@@ -40,5 +45,12 @@ class AttendanceWindowPolicy
     public function open(User $actor, ClassSession $session): bool
     {
         return $this->eligibility->assignedTutor($actor, $session);
+    }
+
+    /** Only tutors have an existing management entitlement. Admin writes need an M7-owner decision. */
+    public function manage(User $actor, ClassSession $session, AttendanceWindow $window): bool
+    {
+        return $actor->getRawOriginal('role') === 'tutor'
+            && ($this->eligibility->assignedTutor($actor, $session) || (int) $window->assigned_tutor_user_id === (int) $actor->id);
     }
 }

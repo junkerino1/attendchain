@@ -6,12 +6,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Attendance\AttendanceIndexRequest;
+use App\Http\Requests\Attendance\AttendanceReportRequest;
 use App\Http\Requests\Attendance\OpenAttendanceRequest;
 use App\Http\Resources\AttendanceRecordResource;
 use App\Http\Resources\AttendanceWindowResource;
 use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
 use App\Services\Attendance\AttendanceEligibilityService;
+use App\Services\Attendance\AttendanceReportingService;
 use App\Services\Attendance\AttendanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,12 +50,13 @@ class AttendanceSessionApiController extends Controller
         return response()->json($data);
     }
 
-    public function roster(AttendanceIndexRequest $request, ClassSession $session): JsonResponse
+    public function roster(AttendanceReportRequest $request, ClassSession $session): JsonResponse
     {
         Gate::forUser($request->user())->authorize('viewRoster', [AttendanceWindow::class, $session]);
         $window = $this->attendance->window($session);
         abort_unless($window?->roster_frozen_at !== null, 409, 'No frozen attendance roster has been recorded.');
-        $records = $window->records()->orderBy('student_id')->paginate($request->integer('per_page', 20));
+        $query = app(AttendanceReportingService::class)->orderedRecords($request->user(), false, $request->validated());
+        $records = $query->where('attendance_window_id', $window->id)->paginate($request->integer('per_page', 20));
 
         return response()->json([
             'records' => AttendanceRecordResource::collection($records->getCollection())->resolve($request),

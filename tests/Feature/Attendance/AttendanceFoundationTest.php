@@ -4,121 +4,25 @@
 
 namespace Tests\Feature\Attendance;
 
+use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceRecordChange;
 use App\Models\AttendanceWindow;
-use App\Models\ClassSession;
 use App\Models\StudentGroup;
-use App\Models\User;
 use App\Policies\AttendanceRecordPolicy;
 use App\Services\ApiJwt;
 use App\Services\Attendance\AttendanceEligibilityService;
 use App\Services\Attendance\AttendanceService;
 use Carbon\CarbonImmutable;
+use Firebase\JWT\JWT;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use LogicException;
-use Tests\TestCase;
 
-class AttendanceFoundationTest extends TestCase
+class AttendanceFoundationTest extends AttendanceTestCase
 {
-    private bool $fixtureDatabaseReady = false;
-    private User $tutor;
-
-    private User $student;
-
-    private ClassSession $session;
-
-    private int $groupId;
-
-    private int $termId;
-
-    private int $facultyId;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        // Explicit isolated connection: never migrate the developer's configured database.
-        $this->configureDatabase();
-        config(['cache.default' => 'array', 'logging.default' => 'stderr',
-            'app.key' => 'base64:'.base64_encode(str_repeat('m', 32)),
-            'attendchain.integration.mode' => 'stub', 'attendance.academic_time_semantics' => 'malaysia_wall_clock',
-            'attendance.opening_enabled' => true]);
-        Artisan::call('migrate', ['--database' => 'm2_test', '--force' => true]);
-        // All fixture rows are rolled back. This also permits repeatable MySQL verification.
-        DB::beginTransaction();
-        $this->fixtureDatabaseReady = true;
-        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 02:00:00', 'UTC'));
-        $this->facultyId = $this->row('faculties', ['code' => 'M2', 'name' => 'Computing']);
-        $programme = $this->row('programmes', ['faculty_id' => $this->facultyId, 'code' => 'M2P', 'name' => 'Programme']);
-        $cohort = $this->row('cohorts', ['programme_id' => $programme, 'intake_code' => '2026']);
-        $level = $this->row('academic_levels', ['programme_id' => $programme, 'year_number' => 1, 'semester_number' => 1]);
-        $this->termId = $this->row('academic_terms', ['code' => 'M2TERM', 'start_date' => '2026-12-01', 'end_date' => '2026-12-31']);
-        $this->groupId = $this->row('academic_groups', ['cohort_id' => $cohort, 'academic_level_id' => $level,
-            'academic_term_id' => $this->termId, 'group_number' => 1]);
-        $this->tutor = $this->user('tutor');
-        $tutorId = $this->row('tutors', ['user_id' => $this->tutor->id, 'faculty_id' => $this->facultyId, 'staff_number' => 'M2T']);
-        $this->student = $this->user('student');
-        $studentId = $this->row('students', ['user_id' => $this->student->id, 'cohort_id' => $cohort, 'student_number' => 'M2S']);
-        $this->row('student_group', ['student_id' => $studentId, 'academic_group_id' => $this->groupId, 'academic_term_id' => $this->termId]);
-        $course = $this->row('courses', ['faculty_id' => $this->facultyId, 'code' => 'M2COURSE', 'name' => 'Course']);
-        $offering = $this->row('course_offerings', ['course_id' => $course, 'academic_term_id' => $this->termId, 'offering_code' => 'M2OFF']);
-        $class = $this->row('classes', ['course_offering_id' => $offering, 'tutor_id' => $tutorId, 'class_code' => 'M2C',
-            'class_type' => 'lecture', 'duration_minutes' => 120, 'required_venue_type' => 'hall']);
-        $this->row('class_groups', ['class_id' => $class, 'academic_group_id' => $this->groupId]);
-        $venue = $this->row('venues', ['code' => 'M2V', 'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
-        $timetable = $this->row('timetables', ['academic_term_id' => $this->termId, 'version' => 1, 'status' => 'published']);
-        $slot = $this->row('timetable_slots', ['timetable_id' => $timetable, 'class_id' => $class,
-            'venue_id' => $venue, 'day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']);
-        $this->session = ClassSession::create(['timetable_slot_id' => $slot, 'session_date' => '2026-12-06',
-            'starts_at' => '2026-12-06 10:00:00', 'ends_at' => '2026-12-06 12:00:00', 'status' => 'scheduled']);
-    }
-
-    protected function tearDown(): void
-    {
-        CarbonImmutable::setTestNow();
-        if ($this->fixtureDatabaseReady && DB::connection('m2_test')->transactionLevel() > 0) {
-            DB::connection('m2_test')->rollBack();
-        }
-        if ($this->fixtureDatabaseReady) {
-            DB::purge('m2_test');
-        }
-        parent::tearDown();
-    }
-
-    protected function configureDatabase(): void
-    {
-        config(['database.default' => 'm2_test', 'database.connections.m2_test' => [
-            'driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true,
-        ]]);
-    }
-
-    private function row(string $table, array $values): int
-    {
-        return DB::table($table)->insertGetId($values);
-    }
-
-    private function user(string $role): User
-    {
-        $user = new User;
-        $user->forceFill(['name' => 'M2 '.$role, 'email' => uniqid('m2', true).'@example.test', 'role' => $role, 'status' => 'active'])->save();
-
-        return $user;
-    }
-
-    private function open(): AttendanceWindow
-    {
-        return app(AttendanceService::class)->open($this->tutor, $this->session);
-    }
-
-    private function api(string $path = ''): string
-    {
-        return '/api/attendance/sessions'.$path;
-    }
-
     public function test_opening_freezes_roster_schedule_pin_and_pending_event(): void
     {
         $window = $this->open();
@@ -331,7 +235,7 @@ class AttendanceFoundationTest extends TestCase
 
     public function test_existing_jwt_authentication_resolves_student_identity(): void
     {
-        config(['services.api_jwt_secret' => str_repeat('c', 64)]);
+
         $token = app(ApiJwt::class)->issue($this->student);
         $this->withToken($token)->getJson($this->api())->assertOk()->assertJsonCount(1, 'data.sessions');
     }
@@ -409,5 +313,59 @@ class AttendanceFoundationTest extends TestCase
         $this->assertSame(0, AttendanceWindow::count());
         $this->assertSame(0, AttendanceRecord::count());
         $this->assertSame(0, AttendanceRecordChange::count());
+    }
+
+    public function test_existing_development_login_contract_and_bearer_access_for_all_roles(): void
+    {
+        $admin = $this->user('admin');
+        $this->row('admins', ['user_id' => $admin->id, 'staff_number' => 'M2LOGIN', 'faculty_id' => $this->facultyId]);
+        $parent = $this->user('parent');
+        foreach ([$this->student, $this->tutor, $admin, $parent] as $actor) {
+            $login = $this->postJson('/api/auth/dev-login', ['email' => $actor->email])->assertOk();
+            $login->assertJsonStructure(['status', 'success', 'message', 'meta' => ['timestamp'],
+                'data' => ['access_token', 'token_type', 'expires_in', 'user' => ['id', 'name', 'email', 'role', 'id_number']]]);
+            $this->assertSame('Bearer', $login->json('data.token_type'));
+            $this->assertSame($actor->getRawOriginal('role'), $login->json('data.user.role'));
+            $this->assertSame($actor->id, $login->json('data.user.id'));
+            $this->assertStringContainsString('no-store', (string) $login->headers->get('Cache-Control'));
+            $token = $login->json('data.access_token');
+            $this->assertIsString($token);
+            $attendance = $this->withToken($token)->getJson($this->api());
+            if ($actor->getRawOriginal('role') === 'parent') {
+                $attendance->assertForbidden();
+            } else {
+                $attendance->assertOk()->assertJsonStructure(['status', 'success', 'message', 'data' => ['sessions', 'pagination'], 'meta']);
+                $attendance->assertJsonCount(1, 'data.sessions');
+            }
+        }
+        $this->assertSame('faculty_admin', app(UserAccessGatewayInterface::class)->resolveRole($admin));
+    }
+
+    public function test_invalid_and_expired_bearer_tokens_are_rejected(): void
+    {
+        $this->withToken('invalid.'.bin2hex(random_bytes(12)))->getJson($this->api())->assertUnauthorized();
+        $expired = JWT::encode([
+            'iss' => config('app.url'), 'aud' => 'attendchain-api', 'sub' => (string) $this->student->id,
+            'iat' => time() - 120, 'exp' => time() - 60,
+        ], hex2bin(config('services.api_jwt_secret')), 'HS256');
+        $this->withToken($expired)->getJson($this->api())->assertUnauthorized();
+    }
+
+    public function test_database_role_overrides_jwt_role_claim_and_staff_email_domain(): void
+    {
+        $this->student->forceFill(['email' => 'm2-staff-domain@tarc.edu.my'])->save();
+        $token = JWT::encode([
+            'iss' => config('app.url'), 'aud' => 'attendchain-api', 'sub' => (string) $this->student->id,
+            'iat' => time(), 'exp' => time() + 60, 'role' => 'admin',
+        ], hex2bin(config('services.api_jwt_secret')), 'HS256');
+        $this->withToken($token)->getJson($this->api())->assertOk()->assertJsonCount(1, 'data.sessions');
+        $this->postJson($this->api('/'.$this->session->id.'/open'))->assertForbidden();
+    }
+
+    public function test_suspended_account_is_rejected_even_with_a_previously_valid_jwt(): void
+    {
+        $token = app(ApiJwt::class)->issue($this->student);
+        $this->student->forceFill(['status' => 'suspended'])->save();
+        $this->withToken($token)->getJson($this->api())->assertUnauthorized();
     }
 }

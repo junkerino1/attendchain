@@ -9,8 +9,10 @@ return [
     'early_open_minutes' => 15,
     'late_grace_minutes' => 15,
     'correction_days' => 10,
-    // The opening foundation stays disabled until the complete check-in/closure workflow exists.
-    'opening_enabled' => false,
+    // Opening still fails closed until M1 timestamp semantics are explicitly configured.
+    'opening_enabled' => true,
+    // Requires M6 owner approval for identity, privacy and retry semantics before enabling.
+    'audit_delivery_enabled' => false,
     // Test-only credentials: never change the application's default DB connection.
     'mysql_test' => [
         'enabled' => (bool) env('M2_MYSQL_TEST_ENABLED', false),
