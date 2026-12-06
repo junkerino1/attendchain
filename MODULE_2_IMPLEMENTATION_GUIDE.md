@@ -2179,7 +2179,7 @@ Paths below are relative to `C:\xampp\htdocs\IP-frontend`. New M2 source headers
 | src/pages/tutor/TutorAttendancePage.tsx | ?session=id; select/open/refresh; action/history state | Actual lessons, deadlines/server-time remaining, policy capabilities, QR/PIN and close/review/history. Ten-second detail refresh, no full reload. |
 | src/pages/tutor/TutorRosterPage.tsx | ?session=id, filters, selected action/record | Actual roster/counts/manual/finalise/close/verify/correct/history. Polls roster only while open; preserves filters and dialogs. Uses actual unopened eligible students or frozen unresolved records. |
 | src/pages/tutor/TutorDashboard.tsx (attendance only) | Actual latest scoped session card | Removes old M2 mock helper dependency; unrelated timetable/dashboard content and current portal overview are preserved. This file is not registered as a new global dashboard. |
-| src/pages/student/StudentCheckInPage.tsx | selected session, six-character PIN, decoded QR; submit/receipt | Authorises decoded session before actual check-in; shows real outcome/Pending/time/method/reference. No student identity body field or fake blockchain receipt. |
+| src/pages/student/StudentCheckInPage.tsx | selected session, six-character PIN, decoded QR; submit/receipt | Requires an explicitly selected session and rejects a QR for another session before actual check-in; shows real outcome/Pending/time/method/reference. QR/PIN tabs share the selection. No student identity body field or fake blockchain receipt. |
 | src/pages/student/StudentAttendancePage.tsx | Own AttendanceRecords wrapper | Personal persisted history and check-in link. Required by existing registered route. |
 | src/pages/student/StudentDashboard.tsx (M2 portions only) | Actual AttendanceSummary and attendance/evidence links | Removes fake attendance rates/register strips and blockchain claims from the legacy fallback overview. Existing unrelated student/course/leave/parent sections remain preserved; normal live PortalOverview is unchanged. |
 | src/pages/student/StudentAnalyticsPage.tsx | Own AttendanceSummary wrapper | M2 personal attendance summary, separate from global M4 analytics. |
@@ -2240,7 +2240,7 @@ These changes supply frontend presentation and filters while preserving the same
 
 Tutor: select scoped lesson → inspect schedule/deadlines → open only when server permits → show genuine QR/PIN → monitor persisted roster → close with reason → classify unresolved Absent/applicable Excused → review/verify → correct within ten days using reason/current version → inspect immutable before/after evidence. Manual recording of an unopened ended lesson freezes the actual roster, records only the selected student and requires explicit finalisation for remaining rows. Recording is separate from verification.
 
-Student: existing login → select eligible session for PIN or start camera/choose readable QR image → strict envelope decode → authorised session fetch → actual credential submission → actual outcome/Pending reference → own history/summary/evidence. Server checks identity, frozen eligibility, signature/expiry, late deadline, duplicates and attempt limits. Foreign QR is rejected before submission. No another-student ID is accepted as identity.
+Student: existing login → select eligible class session → choose QR or PIN tab → strict QR decode with selected-session match, or six-digit PIN → authorised selected-session fetch → actual credential submission → actual outcome/Pending reference → own history/summary/evidence. Server checks identity, frozen eligibility, signature/expiry, late deadline, duplicates and attempt limits. Foreign QR is rejected before submission. No another-student ID is accepted as identity.
 
 Faculty Admin: existing role/profile establishes faculty → actual scoped sessions/records → read roster/history/summary → filters/order/page/export loaded records. No open/verify/correct entitlement is granted. Server restrictions remain independent of UI visibility.
 
@@ -2380,3 +2380,122 @@ Assignment evidence includes real React/TSX, authenticated REST, MVC/Service Lay
 Phase 6 final source review: eleven backend paths and thirty-one frontend paths differ from the clean starting inventories, all within M2 or documented minimal shared registrations. Existing frontend package versions are unchanged; sixty lockfile entries were added for approved QR/test dependencies. Parent presentation, authentication, shared layout/navigation, backend teammate files and the pre-existing backend package-lock.json retain original fingerprints. Generated dist/node_modules and TEMP databases/router/QR files are excluded from Git. No changes were staged and no additional learning guide was created. All 59 authored/registered M2 PHP files pass syntax checks.
 
 Final preservation verification: all forty-eight shared base tables were compared using sorted row-content digests. Forty-seven match exactly, including all four M2 tables and every academic/user/leave/notification/history table. Only the framework cache digest changed during the observation interval; no restoration or unsupported attribution was made. M2 verification used read-only transactions/sessions and process-only array cache. All 58 M2-owned PHP files pass Pint; 59 authored/registered PHP files pass syntax. The unchanged mixed-module routes/api.php was excluded from the M2 formatting scope. No credentials matched the changed-file secret-value scan, and .env remains ignored.
+
+
+### Final continuation verification — 7 December 2026
+
+Verification resumed after the earlier tool approval-service usage limit without restarting implementation. Existing user-side commits were found: backend shereen `661109eadfd6dbdd757fa98e3b86e558e31d88f8` (wiring with frontend), frontend shereen `9994f1c6e8f52d37fecb94569bc1d256c6024fe9` (wiring frontend with module 2 - attendance). These commits were not created by the agent. Both working trees were clean before this guide update. All eleven backend and thirty-one frontend Phase 6 paths are included in those commits; preserve them.
+
+Complete suites rerun against these revisions: SQLite/unit 148 tests/735 assertions; guarded local MariaDB 125 tests/731 assertions; combined 273 tests/1,466 assertions, no failures/skips. Frontend 33 tests pass; strict TypeScript and production build pass. No existing lint command is present. Build reports a non-failing bundle-size warning. Configured-secret scanning across both repositories' Phase 6 paths found zero matches; .env remains ignored and JWT is configured without exposing its value.
+
+Read-only shared verification reconfirmed mysql/attendchain, MySQL 8.4.13, four InnoDB tables, twenty foreign keys, original migrations in batch 11 and unchanged M2 counts: 12 windows, 48 records, 116 changes, zero PIN attempts. Present 38, Late 4, Absent 6, Excused 0; Verified 44, Pending 4. No migration, sample insertion, maintenance run, environment/global-timezone change, teammate implementation change or external delivery occurred in continuation. Physical-camera and successful live QR check-in verification remain unclaimed; prior isolated PIN/lifecycle and protected shared-browser evidence remains applicable.
+
+### Current Git review and optional guide-only staging — NOT EXECUTED
+
+Source is already committed in the existing revisions. Do not duplicate or rewrite those commits. The only new continuation change is this final guide update. Review the prior source changes through the existing revisions:
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+git status --short
+git diff ecb5b80 661109e --stat
+git diff ecb5b80 661109e --name-only
+git diff -- MODULE_2_IMPLEMENTATION_GUIDE.md
+git diff --check
+# Optional, after your review; staging/commit commands were NOT executed:
+git add -- MODULE_2_IMPLEMENTATION_GUIDE.md
+git diff --cached --check
+git diff --cached
+# git commit -m "Document final M2 frontend and shared verification"
+
+Set-Location C:\xampp\htdocs\IP-frontend
+git status --short
+git diff 673e016 9994f1c --stat
+git diff 673e016 9994f1c --name-only
+# Clean working tree: nothing new to stage or commit.
+```
+
+For equivalent reviewed source commits in another checkout, suitable separate messages are "Complete M2 frontend API contracts and verification" and "Integrate M2 attendance workflows with authenticated APIs". Never stage .env, backups, local databases, TEMP QR/router artifacts, vendor, node_modules or generated dist. No automatic commit or push was performed.
+
+
+## Phase 6 final refinement — first, session-based attendance approach
+
+This section supersedes earlier descriptions that permit QR decoding to choose a session. The first approach requires the student to select an eligible class session before either check-in method. The QR session identifier is used only to validate that selection; it never automatically changes it. No centralised/session-independent check-in, new endpoint or login system has been implemented. All nine M2 routes and twenty backend operations are preserved.
+
+### Final check-in interface and request handling
+
+`C:\xampp\htdocs\IP-frontend\src\pages\student\StudentCheckInPage.tsx` now places the existing SessionBrowser above two segmented tabs: QR Check-In (default) and PIN Check-In. Only the selected panel is mounted. Existing segmented-bar/segmented-item styling, Card, Button and TextField components maintain the existing design and mobile sizing. Tab/tabpanel relationships, selected states, roving focus and arrow/Home/End keyboard selection are explicit.
+
+QR shows existing camera controls, local QR-image decoding and concise instructions. PIN shows the six-character numeric field and Check In button. Selected session is retained when switching methods; PIN remains a string so leading zeros survive. Inputs remain unavailable without an eligible selected open session, while a request is pending, or when attendance is already recorded.
+
+`changeMethod` clears obsolete submission errors and invalidates the prior request generation; conditionally unmounting AttendanceCamera invokes its existing scanner/timer/media-track cleanup. Session changes remount the scanner with a new key. `submit` retains the shared pending ref, fetches the selected session and invokes the existing session-specific check-in endpoint. It does not start a write if the preflight context has changed; results/errors from an already-sent write cannot overwrite another method/session view. A successful persisted write refreshes session data even when its old receipt is suppressed. Unmount guards prevent state updates after leaving the page. Existing polling remains abortable; no full-page refresh, scroll reset or backend rewrite is introduced.
+
+`scan` uses the existing strict QR decoder and requires its session_id to equal the explicitly selected ID. A different-session QR produces a clear error without a check-in request or automatic selection. Invalid and expired credentials still undergo the existing backend validation. No PIN/QR secret is generated in the browser or stored persistently.
+
+Focused source review confirmed the tutor's existing manual/finalise/close/verify/correct/history actions and faculty read-only scope remain wired to actual M2 APIs. No additional backend changes were necessary; administrative write restrictions are unchanged. Existing QR/PIN handlers and camera component are reused rather than rebuilt.
+
+### Modified files and targeted verification
+
+| File | Actual refinement |
+|---|---|
+| C:\xampp\htdocs\IP-frontend\src\pages\student\StudentCheckInPage.tsx | Session-first selection, accessible single-method tabs, selected-session QR validation, camera unmount, cleared errors and stale-request guards |
+| C:\xampp\htdocs\IP-frontend\tests\attendance\check-in-tabs.test.tsx | Ten focused regressions for default/exclusive panels, ordering/mobile classes, selected session, leading-zero PIN, cleanup, wrong-session rejection, QR wiring/duplicates, stale success/error, error clearing, image decoding and keyboard selection |
+| C:\xampp\htdocs\IP-frontend\tests\attendance\workflows.test.tsx | Existing affected student scenarios now select the PIN tab or explicit QR session; other test cases unchanged |
+| C:\xampp\htdocs\attendchain\MODULE_2_IMPLEMENTATION_GUIDE.md | This relevant refinement and manual demonstration procedure; prior uncommitted guide content preserved |
+
+Targeted results: ten new tab regressions pass. Four directly affected existing student workflow tests pass. Nine unrelated cases in the selected existing file were excluded by the test-name filter, not failed or claimed as rerun. The prior complete suites (273 backend tests / 1,466 assertions and 33 frontend tests) are accepted as their historical baseline; the full suites and backend tests were intentionally not rerun for this frontend-only refinement. This is fourteen targeted passing executions, not a new full-suite total.
+
+Commands executed:
+
+```powershell
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2 -- tests/attendance/check-in-tabs.test.tsx
+npm run test:m2 -- tests/attendance/workflows.test.tsx -t 'Student check-in|routes a decoded QR|rejects a foreign QR'
+npm run build
+```
+
+Camera startup is now manually confirmed by the user. Actual physical scanning of a genuine attendance QR remains pending the user's test. No further camera-startup troubleshooting or complete E2E replay was performed. Responsive tab layout is covered by existing mobile sizing/design classes and focused rendering checks; no additional physical-device layout claim is made.
+
+### Obtain and scan a genuine currently valid QR
+
+Read-only shared availability check at 2026-12-07 01:20 Asia/Kuala_Lumpur found no current opening/check-in session for existing tutor `tutor.ong@tarc.edu.my` and eligible student `student.hui@tarc.edu.my`. Do not change shared academic dates, clocks or attendance records to manufacture one. Therefore use the existing isolated demonstration procedure below when ready to test. These commands are instructions only: no fixtures/accounts/attendance were created during this refinement.
+
+1. In a dedicated test terminal, use the already implemented guarded fixture helper and start the isolated backend. Keep normal shared .env unchanged:
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+$env:APP_BASE_PATH = (Get-Location).Path
+$env:APP_ENV = 'testing'
+$env:DB_CONNECTION = 'sqlite'
+$env:DB_DATABASE = Join-Path $env:TEMP ('attendchain_m2_browser_' + [guid]::NewGuid().ToString('N') + '.sqlite')
+$env:API_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$env:CACHE_STORE = 'array'
+$env:SESSION_DRIVER = 'array'
+$env:QUEUE_CONNECTION = 'sync'
+$env:ATTENDCHAIN_INTEGRATION_MODE = 'stub'
+$env:ATTENDCHAIN_DEMO_FIXTURES = 'false'
+$env:ATTENDCHAIN_CORS_ALLOWED_ORIGINS = 'http://localhost:3001,http://127.0.0.1:3001'
+& C:\xampp\php\php.exe tests/Support/AttendanceBrowserFixture.php
+if ($LASTEXITCODE -ne 0) { throw 'Fixture creation refused; stop.' }
+& C:\xampp\php\php.exe artisan serve --host=127.0.0.1 --port=8002
+```
+
+The helper refuses to overwrite an existing TEMP fixture or use shared MySQL. It prints qr_session and qr_ends_at. The first session is normally ID 1 in this new isolated database; use the actual printed ID. It ends thirty minutes after fixture creation, so perform the manual test within that real window. This does not override time. If an older fixture has expired, do not edit its academic dates; use the existing helper procedure only when you choose to prepare a new isolated demonstration.
+
+2. Start a separate frontend process using process-only configuration:
+
+```powershell
+Set-Location C:\xampp\htdocs\IP-frontend
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:8002/api'
+npm run dev -- --host=127.0.0.1 --port=3001 --strictPort
+```
+
+3. Use two separate browser profiles/private contexts so student login does not replace the tutor's authentication. Tutor account: `m2.tutor@example.test`. Corresponding eligible student: `m2.student@example.test`. Use the existing development email login. These accounts belong only to that isolated fixture, not shared MySQL.
+4. Tutor opens `http://127.0.0.1:3001/tutor/session?session=1` (replace ID with printed qr_session), checks the actual selected lesson and clicks Open attendance. The existing tutor interface obtains the real backend credential and displays the scannable QR. Keep this page open; it rotates automatically every thirty seconds. Do not regenerate a static token or reuse an old screenshot.
+5. Student opens `http://127.0.0.1:3001/student/check-in?session=1` in the other context, explicitly selects the same lesson if needed, leaves QR Check-In selected and starts the camera. Aim it at the currently displayed tutor QR. The image option also remains available, but a transferred screenshot can expire during transfer.
+6. Expected successful result: Attendance recorded with the actual selected course/session, server check-in time, method qr, record reference and Pending verification. Scanning promptly after opening should produce Present; after the server's late deadline it produces Late. Verification is a separate tutor operation. Check the tutor roster and the student's own attendance history to confirm the same persisted record. Repeating the scan must not create a duplicate.
+
+A phone's localhost is the phone itself. For physical cross-device scanning, use the already authorised HTTPS development setup that successfully opens the camera and route both clients to this same isolated backend through that setup. Do not assume the loopback URLs above are reachable from a phone, bypass camera security, expose shared secrets or change normal shared .env. A single computer can also use separate browser profiles and a camera aimed at a second display. The exact device/HTTPS hosting arrangement remains user-controlled; no new server exposure was configured here.
+
+Normal operation continues using shared MySQL. Close the disposable test terminals afterward; do not launch normal operation from their test environment. Database population, additional shared writes, sample generation changes, migrations and maintenance remain outside this refinement. No second attendance approach is implemented.
+
+Final refinement verification: TypeScript and the production build passed after the fourteen targeted checks; only the existing non-failing bundle-size warning remains. Git whitespace checks pass. No backend implementation/configuration, routes, dependencies, sample generator, SQL export, migrations or other-module code changed. Only the M2 check-in page, its existing affected tests, one new targeted test file and this previously modified master guide are changed. No accounts/fixtures/attendance were created, no shared maintenance ran and no staging/commit/push occurred. Camera startup is user-confirmed; actual physical attendance QR scanning remains pending.
