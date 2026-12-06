@@ -17,6 +17,7 @@ use App\Http\Resources\NotificationResource;
 use App\Models\NotificationRecord;
 use App\Models\User;
 use App\Services\Notifications\NotificationDispatchService;
+use App\Support\StandardApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -53,12 +54,24 @@ class NotificationApiController extends Controller
         $perPage = (int) ($validated['per_page'] ?? 20);
         $paginated = $query->paginate($perPage);
 
+        $unreadQuery = NotificationRecord::query()->unread();
+
+        if (! ($scope === 'all' && $role === 'faculty_admin')) {
+            $unreadQuery->forRecipient($user->id);
+        }
+
+        $unreadCount = $unreadQuery->count();
+
         return NotificationResource::collection($paginated)
-            ->additional(['status' => 'ok'])
-            ->response();
+            ->additional([
+                'status' => 'ok',
+                'unread_count' => $unreadCount,
+            ])
+            ->response()
+            ->header('X-Request-Id', StandardApiResponse::resolveRequestId($request));
     }
 
-    public function markRead(NotificationRecord $notification): JsonResponse
+    public function markRead(Request $request, NotificationRecord $notification): JsonResponse
     {
         Gate::authorize('markRead', $notification);
 
@@ -69,6 +82,8 @@ class NotificationApiController extends Controller
         return response()->json([
             'status' => 'ok',
             'data' => new NotificationResource($notification->fresh()),
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
         ]);
     }
 
@@ -84,6 +99,8 @@ class NotificationApiController extends Controller
             'data' => [
                 'updated_count' => $updated,
             ],
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
         ]);
     }
 
@@ -110,10 +127,12 @@ class NotificationApiController extends Controller
         return response()->json([
             'status' => 'ok',
             'data' => new NotificationResource($record),
-        ], 201);
+        ], 201, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
+        ]);
     }
 
-    public function retry(NotificationRecord $notification): JsonResponse
+    public function retry(Request $request, NotificationRecord $notification): JsonResponse
     {
         Gate::authorize('retry', $notification);
         abort_if($notification->event_type === NotificationRecord::EVENT_LOW_ATTENDANCE, 409, 'Re-evaluate verified attendance before sending a low-attendance alert.');
@@ -123,6 +142,8 @@ class NotificationApiController extends Controller
         return response()->json([
             'status' => 'ok',
             'data' => new NotificationResource($updated),
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
         ]);
     }
 }

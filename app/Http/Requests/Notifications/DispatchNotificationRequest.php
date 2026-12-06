@@ -36,6 +36,8 @@ class DispatchNotificationRequest extends FormRequest
             'leave_request_id' => ['nullable', 'integer', 'min:1'],
             'class_replacement_request_id' => ['nullable', 'integer', 'min:1'],
             'metadata' => ['nullable', 'array'],
+            'request_id' => ['nullable', 'string', 'max:64'],
+            'timestamp' => ['nullable', 'date'],
         ];
     }
 }

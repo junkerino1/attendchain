@@ -13,6 +13,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\NotificationResource;
 use App\Models\Student;
 use App\Services\ParentPortal\ParentPortalService;
+use App\Support\StandardApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -40,8 +41,10 @@ class ParentPortalApiController extends Controller
                 'programme_code' => $student->cohort?->programme?->code,
                 'faculty_code' => $student->cohort?->programme?->faculty?->code,
                 'intake_code' => $student->cohort?->intake_code,
+                'link_status' => 'active',
+                'linked_at' => $student->getAttribute('linked_at'),
             ])->values(),
-        ]);
+        ])->header('X-Request-Id', StandardApiResponse::resolveRequestId($request));
     }
 
     public function studentOverview(Request $request, Student $student): JsonResponse
@@ -56,6 +59,6 @@ class ParentPortalApiController extends Controller
         return response()->json([
             'status' => 'ok',
             'data' => $overview,
-        ]);
+        ])->header('X-Request-Id', StandardApiResponse::resolveRequestId($request));
     }
 }

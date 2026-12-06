@@ -16,6 +16,7 @@ use App\Models\CourseOffering;
 use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
+use App\Models\TeachingClass;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Leave\LeaveManagementService;
 use Illuminate\Support\Facades\Schema;
@@ -29,9 +30,12 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
 
     public function getLeaveAndReplacementTrends(AnalyticsFilter $filter): array
     {
-        // The Module 3 aggregate has no class-level authorization filter.
         if (request()->user()?->getRawOriginal('role') === 'tutor') {
-            return ['source' => 'unavailable_scoped', 'leave_summary' => [], 'replacement_summary' => [], 'monthly_trends' => [], 'by_course' => []];
+            if (! $this->apiProxy->isModuleHttpEnabled('leave') && $this->hasLiveModule3Records()) {
+                return $this->buildTutorScopedTrends($filter);
+            }
+
+            return $this->unavailableScopedResponse();
         }
         if ($this->apiProxy->isModuleHttpEnabled('leave')) {
             $remote = $this->apiProxy->get('leave', 'trends', $filter->toArray());
@@ -193,5 +197,240 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
         return LeaveRequest::query()->exists()
             || LeaveQuota::query()->exists()
             || (Schema::hasTable('class_replacement_requests') && ClassReplacementRequest::query()->exists());
+    }
+
+    /**
+     * @return array{source: string, leave_summary: array<string, mixed>, replacement_summary: array<string, mixed>, monthly_trends: array<int, array<string, mixed>>, by_course: array<int, array<string, mixed>>}
+     */
+    private function unavailableScopedResponse(): array
+    {
+        return [
+            'source' => 'unavailable_scoped',
+            'leave_summary' => [],
+            'replacement_summary' => [],
+            'monthly_trends' => [],
+            'by_course' => [],
+        ];
+    }
+
+    /**
+     * Compute strictly tutor-scoped leave and class-replacement analytics from live Module 3 tables.
+     *
+     * @return array{source: string, leave_summary: array<string, mixed>, replacement_summary: array<string, mixed>, monthly_trends: array<int, array<string, mixed>>, by_course: array<int, array<string, mixed>>}
+     */
+    private function buildTutorScopedTrends(AnalyticsFilter $filter): array
+    {
+        $tutorId = (int) (request()->user()?->tutor?->id ?? 0);
+        if ($tutorId <= 0) {
+            return $this->unavailableScopedResponse();
+        }
+
+        $classesQuery = TeachingClass::query()
+            ->where('tutor_id', $tutorId)
+            ->with([
+                'courseOffering.course:id,code,name',
+                'courseOffering.academicTerm:id,code',
+                'academicGroups.students:id',
+                'timetableSlots.classSessions:id,timetable_slot_id',
+            ]);
+
+        if ($filter->academicTermId !== null) {
+            $classesQuery->whereHas('courseOffering', static function ($q) use ($filter): void {
+                $q->where('academic_term_id', $filter->academicTermId);
+            });
+        }
+        if ($filter->courseOfferingId !== null) {
+            $classesQuery->where('course_offering_id', $filter->courseOfferingId);
+        }
+        if ($filter->facultyId !== null) {
+            $classesQuery->whereHas('courseOffering.course', static function ($q) use ($filter): void {
+                $q->where('faculty_id', $filter->facultyId);
+            });
+        }
+
+        $classes = $classesQuery->get();
+
+        /** @var array<int, array<int, int>> $offeringStudentIds */
+        $offeringStudentIds = [];
+        /** @var array<int, true> $allStudentLookup */
+        $allStudentLookup = [];
+        /** @var array<int, true> $allowedSessionLookup */
+        $allowedSessionLookup = [];
+        /** @var array<int, CourseOffering> $offeringsById */
+        $offeringsById = [];
+
+        foreach ($classes as $teachingClass) {
+            $offering = $teachingClass->courseOffering;
+            if ($offering === null) {
+                continue;
+            }
+
+            $offeringId = (int) $offering->id;
+            $offeringsById[$offeringId] = $offering;
+            $offeringStudentIds[$offeringId] ??= [];
+
+            foreach ($teachingClass->academicGroups as $group) {
+                foreach ($group->students as $student) {
+                    $sid = (int) $student->id;
+                    $offeringStudentIds[$offeringId][$sid] = $sid;
+                    $allStudentLookup[$sid] = true;
+                }
+            }
+
+            foreach ($teachingClass->timetableSlots as $slot) {
+                foreach ($slot->classSessions as $session) {
+                    $allowedSessionLookup[(int) $session->id] = true;
+                }
+            }
+        }
+
+        foreach ($offeringStudentIds as $offeringId => $studentMap) {
+            $offeringStudentIds[$offeringId] = array_values($studentMap);
+        }
+
+        $offerings = collect($offeringsById)->sortBy('offering_code')->values();
+        $offeringIds = $offerings->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+        $allTutorStudentIds = array_keys($allStudentLookup);
+
+        if ($offeringIds === []) {
+            $allLeaves = collect();
+        } else {
+            $leaveQuery = LeaveRequest::query()->whereIn('course_offering_id', $offeringIds);
+            if ($filter->academicTermId !== null) {
+                $leaveQuery->where('academic_term_id', $filter->academicTermId);
+            }
+            if ($filter->dateFrom !== null) {
+                $leaveQuery->whereDate('start_date', '>=', $filter->dateFrom);
+            }
+            if ($filter->dateTo !== null) {
+                $leaveQuery->whereDate('end_date', '<=', $filter->dateTo);
+            }
+
+            $allLeaves = $leaveQuery->get()->filter(
+                static function (LeaveRequest $leave) use ($offeringStudentIds, $allowedSessionLookup): bool {
+                    $offeringId = (int) $leave->course_offering_id;
+                    $allowedStudents = $offeringStudentIds[$offeringId] ?? [];
+                    if (! in_array((int) $leave->student_id, $allowedStudents, true)) {
+                        return false;
+                    }
+
+                    return $leave->class_session_id === null
+                        || isset($allowedSessionLookup[(int) $leave->class_session_id]);
+                }
+            )->values();
+        }
+
+        $hasScopeFilters = $filter->academicTermId !== null
+            || $filter->courseOfferingId !== null
+            || $filter->facultyId !== null;
+
+        if (! Schema::hasTable('class_replacement_requests') || ($offeringIds === [] && $hasScopeFilters)) {
+            $allReplacements = collect();
+        } else {
+            $replacementQuery = ClassReplacementRequest::query()->where('tutor_id', $tutorId);
+            if ($offeringIds !== []) {
+                $replacementQuery->whereIn('course_offering_id', $offeringIds);
+            }
+            if ($filter->dateFrom !== null) {
+                $replacementQuery->whereDate('proposed_date', '>=', $filter->dateFrom);
+            }
+            if ($filter->dateTo !== null) {
+                $replacementQuery->whereDate('proposed_date', '<=', $filter->dateTo);
+            }
+
+            $allReplacements = $replacementQuery->get();
+        }
+
+        $totalLeaves = $allLeaves->count();
+        $approvedLeaves = $allLeaves->where('status', LeaveRequest::STATUS_APPROVED)->count();
+        $rejectedLeaves = $allLeaves->where('status', LeaveRequest::STATUS_REJECTED)->count();
+        $pendingLeaves = $allLeaves->where('status', LeaveRequest::STATUS_PENDING)->count();
+
+        $totalReplacements = $allReplacements->count();
+        $approvedReplacements = $allReplacements->where('status', ClassReplacementRequest::STATUS_APPROVED)->count();
+        $pendingReplacements = $allReplacements->where('status', ClassReplacementRequest::STATUS_PENDING)->count();
+
+        $avgQuotaUtil = 0.0;
+        if ($allTutorStudentIds !== [] && Schema::hasTable('leave_quotas')) {
+            $studentQuotas = LeaveQuota::query()
+                ->whereIn('student_id', $allTutorStudentIds)
+                ->when($filter->academicTermId !== null, fn ($q) => $q->where('academic_term_id', $filter->academicTermId))
+                ->get();
+
+            if ($studentQuotas->isNotEmpty()) {
+                $avgQuotaUtil = round((float) $studentQuotas->avg(static function (LeaveQuota $q): float {
+                    $limit = $q->effectiveTotalLimit();
+
+                    return $limit > 0 ? (($q->used_days + $q->pending_days) / $limit) * 100 : 0.0;
+                }), 2);
+            }
+        }
+
+        $byCourse = [];
+        foreach ($offerings as $offering) {
+            $courseLeaves = $allLeaves->where('course_offering_id', $offering->id);
+            $courseReps = $allReplacements->where('course_offering_id', $offering->id);
+
+            $byCourse[] = [
+                'course_offering_id' => $offering->id,
+                'offering_code' => $offering->offering_code,
+                'course_code' => $offering->course?->code ?? '',
+                'course_name' => $offering->course?->name ?? '',
+                'term_code' => $offering->academicTerm?->code ?? '',
+                'leave_requests_total' => $courseLeaves->count(),
+                'leave_approved' => $courseLeaves->where('status', LeaveRequest::STATUS_APPROVED)->count(),
+                'leave_rejected' => $courseLeaves->where('status', LeaveRequest::STATUS_REJECTED)->count(),
+                'leave_pending' => $courseLeaves->where('status', LeaveRequest::STATUS_PENDING)->count(),
+                'replacement_requests_total' => $courseReps->count(),
+                'replacement_approved' => $courseReps->where('status', ClassReplacementRequest::STATUS_APPROVED)->count(),
+                'replacement_pending' => $courseReps->where('status', ClassReplacementRequest::STATUS_PENDING)->count(),
+            ];
+        }
+
+        $months = collect();
+        foreach ($allLeaves as $leave) {
+            if ($leave->start_date !== null) {
+                $months->push($leave->start_date->format('Y-m'));
+            }
+        }
+        foreach ($allReplacements as $rep) {
+            if ($rep->proposed_date !== null) {
+                $months->push($rep->proposed_date->format('Y-m'));
+            }
+        }
+
+        $monthlyTrends = $months->unique()->sort()->values()->map(
+            static function (string $month) use ($allLeaves, $allReplacements): array {
+                return [
+                    'month' => $month,
+                    'leave_requests' => $allLeaves->filter(
+                        static fn (LeaveRequest $l): bool => $l->start_date?->format('Y-m') === $month
+                    )->count(),
+                    'replacements' => $allReplacements->filter(
+                        static fn (ClassReplacementRequest $r): bool => $r->proposed_date?->format('Y-m') === $month
+                    )->count(),
+                ];
+            }
+        )->values()->all();
+
+        return [
+            'source' => 'eloquent_module3_tutor_scoped',
+            'leave_summary' => [
+                'total' => $totalLeaves,
+                'approved' => $approvedLeaves,
+                'rejected' => $rejectedLeaves,
+                'pending' => $pendingLeaves,
+                'approval_rate' => $totalLeaves > 0 ? round(($approvedLeaves / $totalLeaves) * 100, 2) : 0.0,
+                'avg_quota_utilization_pct' => $avgQuotaUtil,
+            ],
+            'replacement_summary' => [
+                'total' => $totalReplacements,
+                'approved' => $approvedReplacements,
+                'pending' => $pendingReplacements,
+                'approval_rate' => $totalReplacements > 0 ? round(($approvedReplacements / $totalReplacements) * 100, 2) : 0.0,
+            ],
+            'monthly_trends' => $monthlyTrends,
+            'by_course' => $byCourse,
+        ];
     }
 }

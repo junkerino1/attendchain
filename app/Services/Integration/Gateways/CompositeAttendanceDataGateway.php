@@ -40,6 +40,7 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
                                 (int) ($row['student_id'] ?? 0) === (int) $enrollment['student_id']);
                         })->values()->all()
                         : $remote['records'],
+                    'recent_sessions' => is_array($remote['recent_sessions'] ?? null) ? $remote['recent_sessions'] : [],
                 ];
             }
         }
@@ -92,6 +93,16 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
         $summaryResult = $this->getAttendanceSummaries($filter, $allEnrollments);
 
         $courses = collect($summaryResult['records'])
+            ->filter(static function (mixed $row) use ($student): bool {
+                if (! is_array($row)) {
+                    return false;
+                }
+                if (array_key_exists('student_id', $row) && $row['student_id'] !== null) {
+                    return (int) $row['student_id'] === (int) $student->id;
+                }
+
+                return true;
+            })
             ->groupBy('course_offering_id')
             ->map(function (Collection $items): array {
                 $first = $items->first();
@@ -104,11 +115,11 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
 
                 return [
                     'course_offering_id' => $first['course_offering_id'],
-                    'offering_code' => $first['offering_code'],
-                    'course_code' => $first['course_code'],
-                    'course_name' => $first['course_name'],
-                    'academic_term_id' => $first['academic_term_id'],
-                    'academic_term_code' => $first['academic_term_code'],
+                    'offering_code' => $first['offering_code'] ?? '',
+                    'course_code' => $first['course_code'] ?? '',
+                    'course_name' => $first['course_name'] ?? '',
+                    'academic_term_id' => $first['academic_term_id'] ?? null,
+                    'academic_term_code' => $first['academic_term_code'] ?? '',
                     'total_sessions' => $total,
                     'present_count' => $present,
                     'late_count' => $late,
@@ -120,20 +131,39 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             ->values()
             ->all();
 
-        $recentSessions = collect($summaryResult['source'] === 'stub_fixture' ? $schedule['sessions'] : [])
-            ->take(10)
-            ->values()
-            ->map(function (array $session, int $idx) use ($student): array {
-                $statuses = ['present', 'present', 'late', 'present', 'absent'];
-                $statusIndex = (crc32($student->student_number.'|'.($session['session_id'] ?? $idx)) & 0x7fffffff) % count($statuses);
+        if ($summaryResult['source'] === 'module2_api' && ! empty($summaryResult['recent_sessions'])) {
+            $recentSessions = collect($summaryResult['recent_sessions'])
+                ->filter(static function (mixed $row) use ($student): bool {
+                    if (! is_array($row)) {
+                        return false;
+                    }
+                    if (array_key_exists('student_id', $row) && $row['student_id'] !== null) {
+                        return (int) $row['student_id'] === (int) $student->id;
+                    }
 
-                return array_merge($session, [
-                    'attendance_status' => $session['status'] === 'completed'
-                        ? $statuses[$statusIndex]
-                        : 'pending',
-                ]);
-            })
-            ->all();
+                    return true;
+                })
+                ->take(10)
+                ->values()
+                ->all();
+        } elseif ($summaryResult['source'] === 'stub_fixture') {
+            $recentSessions = collect($schedule['sessions'])
+                ->take(10)
+                ->values()
+                ->map(function (array $session, int $idx) use ($student): array {
+                    $statuses = ['present', 'present', 'late', 'present', 'absent'];
+                    $statusIndex = (crc32($student->student_number.'|'.($session['session_id'] ?? $idx)) & 0x7fffffff) % count($statuses);
+
+                    return array_merge($session, [
+                        'attendance_status' => $session['status'] === 'completed'
+                            ? $statuses[$statusIndex]
+                            : 'pending',
+                    ]);
+                })
+                ->all();
+        } else {
+            $recentSessions = [];
+        }
 
         return [
             'source' => $summaryResult['source'],

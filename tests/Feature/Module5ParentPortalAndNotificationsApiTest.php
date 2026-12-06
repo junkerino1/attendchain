@@ -280,7 +280,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         /** @var UserAccessGatewayInterface $userGateway */
         $userGateway = $this->app->make(UserAccessGatewayInterface::class);
         $this->assertSame('faculty_admin', $userGateway->resolveRole($user));
-        $this->assertSame('users_table', $userGateway->sourceName());
+        $this->assertSame('module7_api', $userGateway->sourceName());
 
         Http::assertSent(function ($request): bool {
             return $request->hasHeader('Authorization', 'Bearer '.config('attendchain.integration.internal_api_token'));

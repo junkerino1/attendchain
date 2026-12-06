@@ -39,6 +39,10 @@ return [
         'internal_api_token' => env('ATTENDCHAIN_INTERNAL_API_TOKEN', ''),
         'http_timeout_seconds' => (int) env('ATTENDCHAIN_API_TIMEOUT', 5),
         'http_retry_times' => (int) env('ATTENDCHAIN_API_RETRIES', 2),
+        'allowed_hosts' => array_values(array_filter(array_map(
+            static fn (string $host): string => strtolower(trim($host)),
+            explode(',', (string) env('ATTENDCHAIN_INTERNAL_ALLOWED_HOSTS', '127.0.0.1,localhost'))
+        ), static fn (string $host): bool => $host !== '')),
 
         'modules' => [
             'course_timetable' => [
@@ -74,6 +78,13 @@ return [
                 ],
             ],
         ],
+    ],
+
+    'rate_limits' => [
+        'analytics_read' => (int) env('ATTENDCHAIN_ANALYTICS_READ_LIMIT', 60),
+        'analytics_write' => (int) env('ATTENDCHAIN_ANALYTICS_WRITE_LIMIT', 15),
+        'portal_read' => (int) env('ATTENDCHAIN_PORTAL_READ_LIMIT', 60),
+        'notification_write' => (int) env('ATTENDCHAIN_NOTIFICATION_WRITE_LIMIT', 20),
     ],
 
     /*

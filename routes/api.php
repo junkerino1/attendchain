@@ -99,7 +99,7 @@ Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
     });
 
 // Module 4: Academic Analytics (Faculty Admin + scoped Tutor read access)
-Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor'])
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor', 'throttle:module4-analytics-read'])
     ->prefix('analytics')
     ->group(function (): void {
         Route::get('/overview', [AnalyticsApiController::class, 'overview']);
@@ -111,15 +111,16 @@ Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor'])
         Route::get('/policies', [AlertPolicyApiController::class, 'index']);
     });
 
-Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
-    ->prefix('analytics')
+Route::prefix('analytics')
     ->group(function (): void {
-        Route::put('/policies', [AlertPolicyApiController::class, 'upsert']);
-        Route::post('/low-attendance/notify', [AnalyticsApiController::class, 'notifyLowAttendance']);
+        Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin', 'throttle:module4-analytics-write', 'audit.auto:analytics,alert_policy_updated'])
+            ->put('/policies', [AlertPolicyApiController::class, 'upsert']);
+        Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin', 'throttle:module4-analytics-write', 'audit.auto:analytics,low_attendance_alerts_triggered'])
+            ->post('/low-attendance/notify', [AnalyticsApiController::class, 'notifyLowAttendance']);
     });
 
 // Module 5: Parent Portal (Strictly Linked Parents only)
-Route::middleware(['attendchain.api', 'attendchain.role:parent'])
+Route::middleware(['attendchain.api', 'attendchain.role:parent', 'throttle:module5-portal-read'])
     ->prefix('parent')
     ->group(function (): void {
         Route::get('/students', [ParentPortalApiController::class, 'students']);
@@ -127,18 +128,20 @@ Route::middleware(['attendchain.api', 'attendchain.role:parent'])
     });
 
 // Module 5: Notifications (User inbox + Admin/Service dispatch & retry)
-Route::middleware(['attendchain.api'])
-    ->prefix('notifications')
+Route::prefix('notifications')
     ->group(function (): void {
-        Route::get('/', [NotificationApiController::class, 'index']);
-        Route::post('/read-all', [NotificationApiController::class, 'markAllRead']);
-        Route::patch('/{notification}/read', [NotificationApiController::class, 'markRead']);
+        Route::middleware(['attendchain.api', 'throttle:module5-portal-read'])
+            ->get('/', [NotificationApiController::class, 'index']);
+        Route::middleware(['attendchain.api', 'throttle:module5-notification-write'])
+            ->post('/read-all', [NotificationApiController::class, 'markAllRead']);
+        Route::middleware(['attendchain.api', 'throttle:module5-notification-write'])
+            ->patch('/{notification}/read', [NotificationApiController::class, 'markRead']);
     });
 
-Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service'])
+Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service', 'throttle:module5-notification-write', 'audit.auto:notifications,notification_dispatched'])
     ->post('/notifications/dispatch', [NotificationApiController::class, 'dispatch']);
 
-Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
+Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin', 'throttle:module5-notification-write', 'audit.auto:notifications,notification_retried'])
     ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
 
 // Module 6: Blockchain Audit, Logging & AI Management (Leong Kai Sheng)
