@@ -3,12 +3,16 @@
 /** Author: LIM SHEREEN (2509846) | Module: M2 - Isolated MariaDB concurrency test worker; not an application endpoint. */
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
+use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
 use App\Models\User;
+use App\Services\Attendance\AttendanceCheckInGuard;
+use App\Services\Attendance\AttendanceCheckInResolver;
 use App\Services\Attendance\AttendanceLifecycleService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\Support\AttendanceMySqlTestGuard;
 
@@ -32,6 +36,11 @@ try {
     flush();
     $service = app(AttendanceLifecycleService::class);
     match ($payload['operation']) {
+        'central-pin' => app(AttendanceCheckInResolver::class)->submit($actor, 'pin', $payload['credential']),
+        'collide' => app(AttendanceCheckInGuard::class)->credentials(function () use ($payload) {
+            $window = AttendanceWindow::where('class_session_id', $payload['session_id'])->lockForUpdate()->firstOrFail();
+            $window->forceFill(['pin_hash' => Hash::make($payload['credential']), 'pin_ciphertext' => $payload['credential']])->save();
+        }),
         'check-in' => $service->checkIn($actor, $session, 'pin', $payload['credential']),
         'close' => $service->close($actor, $session, 'Concurrent isolated test closure.'),
         'regenerate' => $service->credentials($actor, $session, true),

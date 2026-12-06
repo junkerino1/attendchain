@@ -4,12 +4,15 @@
 
 namespace App\Services\Attendance;
 
+use App\Models\AcademicTerm;
+use App\Models\AnalyticsAlertPolicy;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\CourseOffering;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class AttendanceReportingService
 {
@@ -189,6 +192,68 @@ class AttendanceReportingService
                 'pending_verification_sessions' => $records->filter(fn ($r) => ! $this->reportable($r) && $r->classSession->status !== 'cancelled')->pluck('class_session_id')->unique()->count(),
                 'reportable_sessions' => $records->filter(fn ($r) => $this->reportable($r))->pluck('class_session_id')->unique()->count()],
             'pagination' => ['limit' => $limit, 'total_groups' => $rows->count(), 'truncated' => $rows->count() > $limit]];
+    }
+
+    /** Complete student-only aggregation, independent of history pagination and consumer row limits. */
+    public function studentOverview(User $actor, array $filters): array
+    {
+        return DB::transaction(fn () => $this->studentOverviewProtected($actor, $filters));
+    }
+
+    private function studentOverviewProtected(User $actor, array $filters): array
+    {
+        abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
+        // This endpoint admits only academic scope; never let row/outcome filters redefine official totals.
+        $filters = array_intersect_key($filters, array_flip(['academic_term_id', 'student_id']));
+        $visible = $this->attendance->sessions($actor, [])->get();
+        $termIds = $visible->map(fn ($s) => $s->timetableSlot->timetable->academic_term_id)->unique();
+        $terms = AcademicTerm::whereIn('id', $termIds)->orderByDesc('start_date')->get();
+        $today = CarbonImmutable::now('Asia/Kuala_Lumpur')->toDateString();
+        $term = isset($filters['academic_term_id']) ? $terms->firstWhere('id', (int) $filters['academic_term_id'])
+            : ($terms->first(fn ($t) => $t->start_date->toDateString() <= $today && $t->end_date->toDateString() >= $today) ?? $terms->first());
+        abort_if(isset($filters['academic_term_id']) && ! $term, 403, 'Academic term is outside your attendance scope.');
+        $threshold = (float) AnalyticsAlertPolicy::resolveEffectivePolicy($term?->id)['min_attendance_percentage'];
+        $metrics = static function ($items) use ($threshold) {
+            $counts = ['present' => 0, 'late' => 0, 'absent' => 0, 'excused' => 0];
+            foreach ($items as $r) {
+                $counts[$r->outcome->value]++;
+            }
+            $n = count($items);
+            $attended = $counts['present'] + $counts['late'] + $counts['excused'];
+            $checkins = $counts['present'] + $counts['late'];
+
+            return $counts + ['total_sessions' => $n, 'attendance_percentage' => $n ? round($attended / $n * 100, 2) : null,
+                'punctuality_percentage' => $checkins ? round($counts['present'] / $checkins * 100, 2) : null, 'threshold' => $threshold, 'meets_requirement' => $n ? ($attended / $n * 100 >= $threshold) : null];
+        };
+        $records = $term ? $this->records($actor, false, ['academic_term_id' => $term->id] + array_intersect_key($filters, ['student_id' => true]))->get()->unique('class_session_id') : collect();
+        $eligible = $records->filter(fn ($r) => $this->reportable($r));
+        $subjects = collect();
+        foreach ($visible->filter(fn ($s) => $term && $s->timetableSlot->timetable->academic_term_id === $term->id) as $session) {
+            $course = $session->timetableSlot->class->courseOffering->course;
+            $subjects->put($course->id, ['course_id' => $course->id, 'course_code' => $course->code, 'course_name' => $course->name]);
+        }
+        // Preserve recorded historical subjects even if source assignment later changes.
+        foreach ($records as $r) {
+            $course = $r->classSession->timetableSlot->class->courseOffering->course;
+            $subjects->put($course->id, ['course_id' => $course->id, 'course_code' => $course->code, 'course_name' => $course->name]);
+        }
+        $subjectRows = $subjects->map(fn ($c) => $c + $metrics($eligible->filter(fn ($r) => $r->classSession->timetableSlot->class->courseOffering->course_id === $c['course_id'])))->values();
+        $weekly = [];
+        if ($term) {
+            $weeks = (int) floor($term->start_date->diffInDays($term->end_date) / 7) + 1;
+            for ($week = 1; $week <= $weeks; $week++) {
+                $from = $term->start_date->copy()->addDays(($week - 1) * 7);
+                $to = $from->copy()->addDays(6)->min($term->end_date);
+                $items = $eligible->filter(fn ($r) => substr($r->classSession->getRawOriginal('session_date'), 0, 10) >= $from->toDateString() && substr($r->classSession->getRawOriginal('session_date'), 0, 10) <= $to->toDateString());
+                $weekly[] = ['week' => $week, 'from' => $from->toDateString(), 'to' => $to->toDateString()] + $metrics($items);
+            }
+        }
+
+        return ['overall' => $metrics($eligible), 'subjects' => $subjectRows, 'weekly' => $weekly,
+            'pending_sessions' => $records->filter(fn ($r) => ! $this->reportable($r) && $r->classSession->status !== 'cancelled')->count(),
+            'selected_term_id' => $term?->id, 'terms' => $terms->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'start_date' => $t->start_date->toDateString(), 'end_date' => $t->end_date->toDateString(),
+                'current_week' => $today < $t->start_date->toDateString() ? 0 : (int) floor($t->start_date->diffInDays(CarbonImmutable::parse(min($today, $t->end_date->toDateString())), false) / 7) + 1]),
+            'server_time' => CarbonImmutable::now('UTC')->toIso8601String()];
     }
 
     private function visibleSessions(?User $actor, bool $internal, array $filters): Builder

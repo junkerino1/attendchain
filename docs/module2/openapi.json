@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AttendChain M2 Attendance API",
-    "version": "1.1.0",
-    "description": "Author: LIM SHEREEN (2509846). M2-owned contract; existing M7 JWT required. No secrets or sample credentials."
+    "version": "2.0.0",
+    "description": "Author: LIM SHEREEN (2509846). M2-owned contract; existing M7 JWT required. No secrets or sample credentials. Phase 7: 23 operations. Central PIN guard migration prepared locally only."
   },
   "servers": [
     {
@@ -3050,6 +3050,176 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "attendance.records.show",
+        "summary": "Read one authorised attendance record and its session",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-portal-roles": [
+          "student",
+          "tutor",
+          "faculty_admin"
+        ],
+        "description": "Existing record policy and scoped reporting; own student, assigned tutor or faculty scope. Supports history deep links.",
+        "parameters": [
+          {
+            "name": "record",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful M2 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "record",
+                            "session"
+                          ],
+                          "properties": {
+                            "record": {
+                              "type": "object"
+                            },
+                            "session": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "meta": {
+                    "timestamp": "<server UTC ISO timestamp>"
+                  },
+                  "status": 200,
+                  "data": {
+                    "record": {
+                      "id": 1,
+                      "student_id": 1,
+                      "class_session_id": 1,
+                      "outcome": "present",
+                      "verification_status": "pending",
+                      "recording_method": "qr",
+                      "version": 1,
+                      "checked_in_at": "2026-12-07T02:00:00Z"
+                    },
+                    "session": {
+                      "student_id": 1,
+                      "session_id": 1,
+                      "course_code": "EXAMPLE",
+                      "course_name": "Illustrative course",
+                      "class_code": "EXAMPLE-T1",
+                      "class_type": "tutorial",
+                      "session_date": "2026-12-07",
+                      "venue_code": null,
+                      "status": "scheduled",
+                      "starts_at": "2026-12-07T02:00:00Z",
+                      "ends_at": "2026-12-07T04:00:00Z",
+                      "demonstration": null,
+                      "attendance_status": "present",
+                      "verification_status": "pending",
+                      "checked_in_at": "2026-12-07T02:00:00Z",
+                      "official_reportable": false
+                    }
+                  },
+                  "message": "Request completed successfully.",
+                  "success": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role, object ownership, faculty scope or correction deadline denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate/stale state, cancelled/suspended/finalisation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation or academic/timing eligibility failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request/PIN attempt limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Academic time semantics unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/attendance/analytics-summary": {
@@ -3415,6 +3585,357 @@
           }
         }
       }
+    },
+    "/attendance/check-ins": {
+      "post": {
+        "operationId": "attendance.check-ins",
+        "summary": "Automatically identify a student attendance session from a signed QR or PIN",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-portal-roles": [
+          "student"
+        ],
+        "description": "Authenticated user determines student identity. QR window hint is authenticated then revalidated under lifecycle locks. PIN checks only eligible active frozen rosters, at most 32 candidates. More than one match is 409. Session-specific endpoint remains compatible. Central PIN requires migration 2026_12_07_000403, not yet deployed to shared MySQL. No client identity or session fields accepted.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "method",
+                  "credential"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "qr",
+                      "pin"
+                    ]
+                  },
+                  "credential": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "description": "Signed server QR credential or exactly six ASCII digits as a string."
+                  }
+                }
+              },
+              "examples": {
+                "pin": {
+                  "value": {
+                    "method": "pin",
+                    "credential": "012345"
+                  },
+                  "description": "Illustrative only, not an actual credential."
+                },
+                "qr": {
+                  "value": {
+                    "method": "qr",
+                    "credential": "<actual scanned signed credential>"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Existing lifecycle returns data.record with actual outcome/Pending verification and data.session with identified course/class/date/UTC schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "record",
+                            "session"
+                          ],
+                          "properties": {
+                            "record": {
+                              "type": "object"
+                            },
+                            "session": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "meta": {
+                    "timestamp": "<server UTC ISO timestamp>"
+                  },
+                  "status": 201,
+                  "data": {
+                    "record": {
+                      "id": 1,
+                      "student_id": 1,
+                      "class_session_id": 1,
+                      "outcome": "present",
+                      "verification_status": "pending",
+                      "recording_method": "qr",
+                      "version": 1,
+                      "checked_in_at": "2026-12-07T02:00:00Z"
+                    },
+                    "session": {
+                      "student_id": 1,
+                      "session_id": 1,
+                      "course_code": "EXAMPLE",
+                      "course_name": "Illustrative course",
+                      "class_code": "EXAMPLE-T1",
+                      "class_type": "tutorial",
+                      "session_date": "2026-12-07",
+                      "venue_code": null,
+                      "status": "scheduled",
+                      "starts_at": "2026-12-07T02:00:00Z",
+                      "ends_at": "2026-12-07T04:00:00Z",
+                      "demonstration": null,
+                      "attendance_status": "present",
+                      "verification_status": "pending",
+                      "checked_in_at": "2026-12-07T02:00:00Z",
+                      "official_reportable": false
+                    }
+                  },
+                  "message": "Request completed successfully.",
+                  "success": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role, object ownership, faculty scope or correction deadline denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate attendance or ambiguous eligible PIN. Ambiguity never selects a session; scan tutor QR instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid/expired/tampered QR, invalid six-digit PIN or no matching eligible active window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Five failed PIN resolutions per authenticated student per UTC minute across both endpoints, plus original per-window limits. One central failure counts once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Central PIN security migration is not deployed, or academic/storage availability failed. Legacy session API and central QR retain existing validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attendance/my-overview": {
+      "get": {
+        "operationId": "attendance.my-overview",
+        "summary": "Complete own official overall, subject and weekly attendance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-portal-roles": [
+          "student"
+        ],
+        "description": "Aggregates complete authorised records before pagination. Never averages subject percentages. Reuses fully verified/finalised/ended/published/non-cancelled rules. Late and Excused count attended. Null means no official denominator. Includes term metadata, effective configured threshold and pending count.",
+        "parameters": [
+          {
+            "name": "academic_term_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Omit for current authorised term or most recent. Outside-scope term is 403."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful M2 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/StudentAttendanceOverview"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "meta": {
+                    "timestamp": "<server UTC ISO timestamp>"
+                  },
+                  "status": 200,
+                  "data": {
+                    "overall": {
+                      "present": 0,
+                      "late": 0,
+                      "absent": 0,
+                      "excused": 0,
+                      "total_sessions": 0,
+                      "attendance_percentage": null,
+                      "punctuality_percentage": null,
+                      "threshold": 80,
+                      "meets_requirement": null
+                    },
+                    "subjects": [],
+                    "weekly": [],
+                    "pending_sessions": 0,
+                    "selected_term_id": null,
+                    "terms": [],
+                    "server_time": "2026-12-07T02:00:00Z"
+                  },
+                  "message": "Request completed successfully.",
+                  "success": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role, object ownership, faculty scope or correction deadline denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource absent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate/stale state, cancelled/suspended/finalisation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation or academic/timing eligibility failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request/PIN attempt limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Academic time semantics unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3707,6 +4228,85 @@
                 ]
               }
             }
+          }
+        }
+      },
+      "AttendanceMetrics": {
+        "type": "object",
+        "properties": {
+          "present": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "late": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "absent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excused": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attendance_percentage": {
+            "type": "number",
+            "nullable": true
+          },
+          "punctuality_percentage": {
+            "type": "number",
+            "nullable": true
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "meets_requirement": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "StudentAttendanceOverview": {
+        "type": "object",
+        "properties": {
+          "overall": {
+            "$ref": "#/components/schemas/AttendanceMetrics"
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Metrics grouped by course_id across classes without duplicated student sessions."
+            }
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Term-anchored week/from/to plus metrics; no-data percentages null."
+            }
+          },
+          "selected_term_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "pending_sessions": {
+            "type": "integer"
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

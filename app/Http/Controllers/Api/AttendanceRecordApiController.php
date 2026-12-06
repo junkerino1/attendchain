@@ -23,6 +23,14 @@ class AttendanceRecordApiController extends Controller
     public function __construct(private readonly AttendanceLifecycleService $lifecycle,
         private readonly AttendanceReportingService $reports) {}
 
+    public function show(Request $request, AttendanceRecord $record): JsonResponse
+    {
+        Gate::forUser($request->user())->authorize('view', $record);
+        $current = $this->reports->records($request->user(), false, [])->findOrFail($record->id);
+
+        return response()->json(array_merge((new AttendanceRecordResource($current))->resolve($request), $this->reports->sessionDetail($current)));
+    }
+
     public function credentials(Request $request, ClassSession $session): JsonResponse
     {
         return response()->json($this->lifecycle->credentials($request->user(), $session))
