@@ -2,7 +2,7 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
-Current status: Phase 5 M2 backend completion and actual academic-progress synchronisation; operational default remains shared MySQL. Malaysia wall-clock semantics retained. See the Phase 5 evidence section for current counts and tests.
+Current status: Phase 6 M2 frontend and backend implementation completed within confirmed permissions. Shared MySQL remains operational. Final evidence: 273 backend tests / 1,466 assertions and 33 frontend tests; TypeScript/build pass. See the Phase 6 section for browser evidence, hardware limitations and dynamic Week 10 data.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.
 
@@ -37,13 +37,17 @@ This is the single master learning, technical-reference and viva document for M2
 27. [Known Limitations and Pending Issues](#27-known-limitations-and-pending-issues)
 28. [Development History and Changes by Phase](#28-development-history-and-changes-by-phase)
 
-[Current Phase 5 implementation and verification](#phase-5--final-m2-backend-and-real-academic-progress)
+[Historical Phase 5 backend evidence](#phase-5--final-m2-backend-and-real-academic-progress)
+
+[Current Phase 6 implementation and verification](#phase-6--final-m2-frontend-and-functional-integration)
+
+Earlier phase sections preserve historical evidence. The Phase 6 section governs current frontend operation, commands and completion claims.
 
 ## 1. Module Overview and Objectives
 
 M2 connects an actual dated M1 ClassSession to a frozen eligible roster, student check-in evidence, tutor verification, corrections and official reporting. Outcomes and verification are separate: Present/Late/Absent/Excused describe attendance; Pending/Verified describe review.
 
-Phase 2 implements the backend lifecycle and local integration contracts. React/TSX remains on hold. M2 now uses evidence-established malaysia_wall_clock semantics; timing still fails closed if the setting is absent or invalid. The four M2 tables are now deployed on shared MySQL (batch 11). The approved Phase 4 switch now selects shared MySQL. Protected shared reads and explicitly labelled sample imports passed. Live current-session and browser demonstrations are separate from backend completion.
+Phase 2 implements the backend lifecycle and local integration contracts. M2 React/TSX wiring is now implemented in Phase 6. M2 now uses evidence-established malaysia_wall_clock semantics; timing still fails closed if the setting is absent or invalid. The four M2 tables are now deployed on shared MySQL (batch 11). The approved Phase 4 switch now selects shared MySQL. Protected shared reads and explicitly labelled sample imports passed. Live current-session and browser demonstrations are separate from backend completion.
 
 M1 owns academic data; M3 owns leave/replacements; M4 owns analytics thresholds; M5 owns parents/notifications; M6 owns hashing/blockchain/AI; M7 owns OAuth/JWT/users. M2 consumes their existing interfaces without changing their implementations.
 
@@ -68,14 +72,14 @@ PHP: C:\xampp\php\php.exe, version 8.2.12. Laravel is locked at 12.72.0. PHPUnit
 
 The installed PHP supports PDO SQLite/MySQL, mbstring and OpenSSL. Composer install uses the existing lockfile, not composer update. A pre-existing composer.json/lock content-hash mismatch warning remains; do not update all packages merely to hide it.
 
-The frontend is confirmed React/TypeScript but frozen. No JSX/TSX, frontend scripts/styles, Blade, package.json or frontend lockfiles are changed by M2.
+The frontend uses React 19 and strict TypeScript. Phase 6 authorises M2 pages/components, API registration, QR dependencies and focused tests. Shared authentication/layouts and non-M2 implementations are preserved.
 
 ## 4. Implementation Progress
 
 | Capability | Current implementation | Evidence / operational status |
 |---|---|---|
 | Frozen roster, snapshots, nullable outcomes | Implemented | Preserved Phase 1 tests on both databases |
-| Opening and live timing | Implemented | Boundaries tested; real interpretation remains unconfigured |
+| Opening and live timing | Implemented | Malaysia wall-clock semantics verified; isolated timed lifecycle and shared historical reads tested |
 | Dynamic QR / six-digit PIN | Implemented | HMAC, 30-second rotation, expiry, regeneration and secret-hiding tests |
 | Authenticated check-in | Implemented | Server identity, Present/Late boundary, duplicate and concurrent tests |
 | Closure and scheduled expiry | Implemented | Idempotent finalisation; no unopened automatic absences |
@@ -88,7 +92,7 @@ The frontend is confirmed React/TypeScript but frozen. No JSX/TSX, frontend scri
 | Local immutable history/outbox | Implemented | Atomic events; failure metadata tests |
 | M6 external delivery | Adapter prepared, disabled | No anchoring/AI; unresolved actor/privacy/idempotency |
 | Shared deployment | Both M2 migrations applied in batch 11 | Four InnoDB tables/20 FKs verified; zero attendance rows; existing data unchanged |
-| Existing teammate frontend | Inspected read-only; M2 live wiring missing | No frontend files or dependencies changed |
+| M2 React frontend | Implemented and tested in Phase 6 | Nine routes, real requests, QR/PIN, verification, correction, evidence and scoped reports; physical camera verification is separate |
 
 ## 5. Complete M2 Folder and File Structure
 
@@ -661,7 +665,7 @@ AttendanceHistory::record writes UUID event_id/operation_id and before/after val
 
 ### MVC / existing model hooks
 
-Models encapsulate relationships/casts and immutable evidence hooks; controllers route HTTP to services; Resources present JSON for a future frontend. The existing Eloquent updating/deleting hooks protect frozen values and local history. No new Laravel Observer class or domain event bus is claimed. Explicit history calls make the transaction boundary clear and avoid duplicating M6 observers.
+Models encapsulate relationships/casts and immutable evidence hooks; controllers route HTTP to services; Resources present JSON consumed by the Phase 6 M2 frontend. The existing Eloquent updating/deleting hooks protect frozen values and local history. No new Laravel Observer class or domain event bus is claimed. Explicit history calls make the transaction boundary clear and avoid duplicating M6 observers.
 
 ## 16. Security Measures and Implementation
 
@@ -695,7 +699,7 @@ M4/M5 consume GET /api/attendance/analytics-summary. Existing identity, term, fa
 
 M6 integration is a disabled delivery adapter behind durable local AttendanceHistory events. Event UUID, operation UUID, before/after state, reason, actor and timestamps are committed atomically with attendance. The prepared external payload contains event/operation IDs only; anchoring/AI are not enabled. Actorless events are deferred and ambiguous retries require a confirmed idempotency contract. Synthetic provenance permanently excludes sample-window events, including later operations on those windows. No blockchain anchoring is claimed.
 
-The existing frontend remains outside this backend phase. The M2-owned OpenAPI specification and Section 14 describe its supported HTTP contract. No frontend/browser end-to-end verification is claimed. External authentication, consumer, delivery and presentation operation is distinct from tested M2 backend functionality.
+Phase 6 M2 pages consume the same supported contract through the existing authenticated transport. Shared historical browser reads and isolated state-changing browser workflows are verified separately. External consumer/delivery activation remain separate integration boundaries.
 
 ## 18. Database Configuration and Test Database Isolation
 
@@ -823,13 +827,7 @@ AttendanceFoundationTest and AttendanceMySqlFoundationTest preserve the original
 
 The MariaDB concurrency case commits isolated fixtures only after server/name/empty-data safeguards. Separate PHP workers connect to the same guarded local schema, announce READY, and wait behind the parent session row lock. Tests cover duplicate check-in (one success/one 409), check-in versus close, and check-in versus PIN regeneration. Test-only cleanup removes only fixtures in the verified dedicated schema, retaining migrations and the M1 infrastructure lock. This is engine-level concurrency evidence, not a claim that all cross-module races are solved.
 
-The selected teammate failures remain in tests/Feature/TimetableGenerationTest.php:
-- Two errors call removed Course::eligibleTeachers().
-- Two errors instantiate nonexistent App\Models\Teacher.
-- Two failures submit stale test-token credentials and get correct 401 instead of expected 422/409.
-M2 uses current Tutor and academic relationships and existing JWT authentication. No teammate implementation/test is changed. Simulated SES “Transport failed” test logging is expected failure-path exercise, not an actual mail delivery claim.
-
-M6 provider failure is mocked at its facade boundary; real blockchain/AI delivery is disabled. Google interactive login, shared attendance writes and remote concurrent traffic are not tested. Shared M2 migration execution succeeded and its structure/data-preservation checks passed; no shared automated tests ran.
+M2 verification remains isolated from unrelated module test suites. Current complete M2 results are recorded in Phase 6.
 
 ## 20. Installation and Execution Commands
 
@@ -1234,7 +1232,7 @@ Never run migrate:fresh, refresh, db:wipe, seeders or automated tests against sh
 | Inclusive ten-day tutor limit | Confirmed business rule; no invented admin bypass |
 | DB-backed fixed-minute limiter | Works independently of array cache across PHP workers; boundary semantics documented |
 | Local durable outbox, external flag off | Attendance survives provider outages while M6 contracts remain unresolved |
-| No production sample inserts | Reuse real academic/user data only after authorised deployment; tests provide disposable examples |
+| Guarded project sample inserts | Explicitly labelled, idempotent M2 samples reference real academic relationships; official university attendance is outside this demonstration context |
 | Separate read-only shared preflight | Verifies FK compatibility without default DB switch or remote writes |
 | No M3/M4/M5 patches | Strict module ownership; owner changes are reported explicitly |
 
@@ -1250,7 +1248,7 @@ Never run migrate:fresh, refresh, db:wipe, seeders or automated tests against sh
 | Web services | REST JSON endpoints using existing status/success/message/data/meta envelope and integration contracts |
 | Testing | SQLite/unit/guard suites, actual MariaDB suites, API auth misuse and real concurrent workers |
 
-M6's blockchain, AI and hashing are teammate work, not claimed as LIM SHEREEN's implementation. React frontend is a later authorised phase.
+M6's blockchain, AI and hashing are teammate work, not claimed as LIM SHEREEN's implementation. M2 React frontend integration is completed in Phase 6.
 
 
 ### Phase 4 assignment evidence and remaining submission requirements
@@ -1258,19 +1256,19 @@ M6's blockchain, AI and hashing are teammate work, not claimed as LIM SHEREEN's 
 | Requirement | Actual individual M2 evidence to show | Practical explanation / limit |
 |---|---|---|
 | PHP/Laravel/MySQL | app/Services/Attendance/*; four tables deployed by the two named migrations; runtime default now MySQL | I wrote M2 business logic in PHP and reused the shared academic/auth schema; deployment is not a claim of live check-in writes |
-| MVC / ORM | AttendanceSessionApiController and AttendanceRecordApiController delegate to services; AttendanceWindow/Record/RecordChange model relationships/casts; Resources present JSON | Controller handles HTTP; service enforces rules; ORM queries persistent relationships; frontend remains teammate work |
+| MVC / ORM | AttendanceSessionApiController and AttendanceRecordApiController delegate to services; AttendanceWindow/Record/RecordChange model relationships/casts; Resources present JSON | Controller handles HTTP; service enforces rules; ORM queries persistent relationships; M2 frontend integration is documented in Phase 6 |
 | Strategy Pattern | AttendanceCheckInStrategy::valid; QrCheckInStrategy and PinCheckInStrategy | Different credential validation, same lifecycle/identity/timing/persistence; no invented Observer class |
 | Service Layer / outbox | AttendanceLifecycleService, AttendanceLeaveService, AttendanceHistory::record, AttendanceAuditDeliveryService | Atomic evidence plus durable pending delivery, not a replacement blockchain |
 | Secure coding | Form Requests, policies, existing JWT middleware, HMAC/expiry, PIN hash/encryption/limits, server identity/time, versioning and unique/FK constraints | Show wrong actor/time/token tests, not only successful UI controls |
 | Transactions / concurrency | ClassSessionLock::acquire; lifecycle transaction and row-lock order; actual concurrent MariaDB workers | The same window cannot accept duplicate writes while closure/regeneration races; SQLite alone is insufficient proof |
 | Web services / errors | routes/attendance.php, 18 operations, existing response envelope; M3 internal endpoint and M4/M5 summary | HTTP statuses explain auth/scope/state/validation; reason/version fields preserve integrity |
 | Data relationships / SQL | database/sql/module2_schema.sql and migrations 000401/000402; ER diagrams above | Three evidence entities plus attempt counters, referencing existing M1/M3/M7 IDs rather than duplicate tables |
-| Sample data / demonstrations | AttendanceTestCase fixture graph and actual feature requests run on disposable SQLite or guarded local MariaDB | No fake shared records. A standalone SQL sample INSERT script is NOT supplied; if the individual rubric explicitly requires that deliverable, it remains outstanding and must be guarded for isolated data |
+| Sample data / demonstrations | AttendanceTestCase fixture graph and actual feature requests run on disposable SQLite or guarded local MariaDB | No fake shared records. database/sql/module2_sample_data.sql supplies the labelled demonstration export; dependency/identity checks and generator usage are documented in Phase 5 |
 | Validation / audit | AttendanceActionRequest, OpenAttendanceRequest, AttendanceReportRequest, immutable model hooks/history | Genuine check-in and manual decisions differ; corrections keep prior verification in history; external anchoring remains disabled |
 
-The teammate OAuth/JWT implementation, M1 generation, M3 approval rules, M4 analytics thresholds, M5 portal/notifications and M6 blockchain/AI are reused dependencies, not claimed as LIM SHEREEN's individual source contribution. The existing frontend was neither created nor changed by M2 during this work.
+The teammate OAuth/JWT implementation, M1 generation, M3 approval rules, M4 analytics thresholds, M5 portal/notifications and M6 blockchain/AI are reused dependencies, not claimed as LIM SHEREEN's individual source contribution. The original design and non-M2 frontend are reused; M2 pages and wiring are completed in Phase 6.
 
-Final demonstration readiness: isolated full backend workflow and concurrency can be shown now; real shared identity/scoped reads are verified. Shared attendance writes require separate controlled-demo approval and M1 time confirmation; browser M2 workflows need approved frontend wiring. The full system is therefore not certified as fully integrated.
+Final demonstration readiness: isolated full backend workflow and concurrency can be shown now; real shared identity/scoped reads are verified. Shared live attendance writes require controlled-demo permission and a legitimate current session; browser M2 workflows are now wired and tested as detailed in Phase 6. The full system is therefore not certified as fully integrated.
 
 ## 24. Tutor Viva Questions and Answers
 
@@ -1306,7 +1304,7 @@ The short answer is suitable to speak. The technical explanation connects it to 
 
 **Short answer:** The controller handles HTTP, models persist data and resources present JSON.
 
-**Technical explanation:** Business rules are in services; the React frontend is intentionally on hold. API Resources present the backend JSON representation.
+**Technical explanation:** Business rules are in services; the M2 React frontend consumes authenticated API Resources. API Resources present the backend JSON representation.
 
 **Source:** AttendanceSessionApiController; AttendanceWindowResource.
 
@@ -1442,7 +1440,7 @@ The short answer is suitable to speak. The technical explanation connects it to 
 
 **Short answer:** An authenticated client calls HTTP endpoints and receives structured JSON.
 
-**Technical explanation:** The same endpoints can be consumed by Postman, PowerShell or the later TSX frontend, independently of server-rendered pages.
+**Technical explanation:** The same endpoints can be consumed by Postman, PowerShell or the M2 TSX frontend, independently of server-rendered pages.
 
 **Source:** Section 14.
 
@@ -1608,9 +1606,9 @@ The short answer is suitable to speak. The technical explanation connects it to 
 
 ### 42. What remains to implement?
 
-**Short answer:** Independent M2 backend contracts are implemented and tested. Live presentation, consumer activation and external delivery remain distinct operational boundaries.
+**Short answer:** M2 frontend/backend are implemented and tested within confirmed permissions. Physical camera verification and external activation remain distinct boundaries.
 
-**Technical explanation:** Official summary endpoints and scoped shared reads are operational. The shared default is active; HTTP consumption and presentation are separate systems. External delivery remains disabled and frontend files remain read-only.
+**Technical explanation:** Official summary endpoints and scoped shared reads are operational. The shared default is active; HTTP consumption and presentation are separate systems. External delivery remains disabled; M2 frontend wiring is implemented and tested in Phase 6.
 
 **Source:** Sections 4 and 27.
 
@@ -1774,11 +1772,11 @@ The short answer is suitable to speak. The technical explanation connects it to 
 
 ### 62. Why does the existing frontend still show attendance as unavailable?
 
-**Short answer:** Its live routes deliberately show placeholder pages and its old attendance helpers never call M2.
+**Short answer:** That was the historical Phase 3 state. Phase 6 replaces M2 placeholders with functional attendance pages.
 
-**Technical explanation:** src/App.tsx selects UnavailablePage for tutor/student attendance. api.getAttendanceSession, updateAttendance and submitStudentCheckIn use local StorageStore. Backend aliases cannot activate an absent request or make the decorative SVG a real QR encoder. Actual frontend API wiring needs explicit approval; no frontend file was edited.
+**Technical explanation:** Nine existing M2 routes now use typed API calls. Real QR/PIN, roster management, verification, corrections, student history/summary/evidence and read-only faculty reports are implemented. The M2 local-storage attendance helper is removed.
 
-**Source:** C:\xampp\htdocs\IP-frontend\src\App.tsx; src/services/api.ts; Section 17 compatibility matrix.
+**Source:** C:\xampp\htdocs\IP-frontend\src\App.tsx; src/services/attendance.ts; Phase 6 inventory.
 
 ### 63. Why did you initially hold deployment, and what changed?
 
@@ -1839,11 +1837,11 @@ The short answer is suitable to speak. The technical explanation connects it to 
 
 ### 70. What is your final module completion claim?
 
-**Short answer:** The M2 backend is implemented, locally tested and reading the shared database, but the whole module is not fully integrated.
+**Short answer:** M2 frontend and backend are implemented and tested within confirmed permissions; complete external application integration is not claimed.
 
-**Technical explanation:** The shared default, scoped JWT reads, 48 labelled attendance records and the single guarded maintenance run are verified. The final independent backend suite contains 265 tests and 1,402 assertions. Frontend/browser presentation, external consumer activation and blockchain delivery are separate boundaries, not claimed complete.
+**Technical explanation:** 273 backend tests/1,466 assertions and 33 frontend tests pass. Shared browser reads and isolated browser PIN/lifecycle/QR display/rotation pass. Physical camera capture and successful live browser QR check-in remain unverified; external consumer/blockchain activation remain separate. Shared data remains twelve windows, forty-eight records and 116 changes.
 
-**Source:** MODULE_2_IMPLEMENTATION_GUIDE.md Sections 4, 17, 19, 20, 26 and 27.
+**Source:** Phase 6 evidence and source inventory below.
 
 ## 25. Source Code Walkthrough
 
@@ -1891,7 +1889,7 @@ Manual Postman demonstration requires authorised accounts, assigned sessions and
 - Revocation of already-applied approved leave requires an explicit business rule.
 - Summary aggregation is eager-loaded in memory and bounded at response level. Very large authorised datasets may require a separately designed streaming/pagination contract.
 - Runtime installation of a background scheduler is distinct from command implementation/testing. The M2-only maintenance command avoids executing unrelated schedules.
-- Browser integration, real Google OAuth, external notifications and external blockchain/AI delivery are not certified by backend tests.
+- Browser integration has separate Phase 6 evidence. Physical camera capture, real Google OAuth and external notification/blockchain/AI delivery are not certified by backend tests.
 - The original assignment rubric/formal report template is unavailable; this guide documents actual technical evidence without certifying unseen requirements.
 
 ## 28. Development History and Changes by Phase
@@ -1934,7 +1932,7 @@ Final source/ownership verification: the captured 406-file backend inventory has
 
 ## Phase 5 — Final M2 backend and real academic progress
 
-This is the authoritative current implementation record. It replaces the former Week-4 operational assumption; earlier phase test counts and deployment records above are historical evidence. The operational connection remains shared MySQL, database attendchain, on branch shereen at the existing 55c51d0 commit. No environment variable was changed in Phase 5. M2_ACADEMIC_TIME_SEMANTICS remains malaysia_wall_clock, display/academic timezone is Asia/Kuala_Lumpur, and the global Laravel timezone remains UTC.
+This is the historical Phase 5 record, superseded by Phase 6 below. It replaces the former Week-4 operational assumption; earlier phase test counts and deployment records above are historical evidence. The operational connection remains shared MySQL, database attendchain, on branch shereen at the existing 55c51d0 commit. No environment variable was changed in Phase 5. M2_ACADEMIC_TIME_SEMANTICS remains malaysia_wall_clock, display/academic timezone is Asia/Kuala_Lumpur, and the global Laravel timezone remains UTC.
 
 ### Real academic progress and incremental samples
 
@@ -2129,3 +2127,256 @@ All seventy original viva questions remain. Current clarifications: question 42'
 Final timezone evidence refinement: MySQL membership/class created_at and updated_at are TIMESTAMP values rendered in the database connection's session timezone. Sample historical eligibility now compares UNIX_TIMESTAMP epochs, preventing an eight-hour false exclusion near a lesson boundary. SQLite fixture timestamps are interpreted as UTC in their controlled test context. This does not alter M1 academic DATETIME handling, existing attendance rows or global timezone. A dedicated local MariaDB +08:00 regression verifies a membership at 09:00 Malaysia precedes a 10:00 Malaysia lesson.
 
 Final quality/ownership record: 55 M2-owned PHP files pass syntax and Pint checks; Git whitespace passes. The shared API remains mysql/attendchain and .env stays ignored. Phase 5 adds seven M2 functional/source artifacts and modifies sixteen existing M2/guide paths, with no removed source file. All 266 frontend source fingerprints match their baseline; its Git status is clean. Teammate files/documentation and the pre-existing backend package-lock.json remain unchanged. No commit, push, merge, reset, branch switch, new migration or continuous scheduler was executed. The only committed shared writes were the approved sixteen-record M2 sample increment; the separately approved one-shot maintenance run was a verified no-op. All seventy viva questions retain their short answers and technical explanations; code fences remain balanced.
+## Phase 6 — Final M2 frontend and functional integration
+
+### Current completion and ownership
+
+This section supersedes historical statements about frozen frontend files, M2 placeholders and future frontend implementation. All seventy original viva questions remain. LIM SHEREEN (2509846) implemented the M2 frontend integration using the existing design system, layout, navigation, controls, authentication and transport. This does not claim authorship of the original portals or login. Physical camera verification and external integration boundaries are distinguished from implementation.
+
+Actual starting repositories: backend `C:\xampp\htdocs\attendchain`, branch `shereen`, existing commit `ecb5b80`; frontend `C:\xampp\htdocs\IP-frontend`, branch `shereen`, existing commit `673e016`. Both initial working trees were clean. The newer backend commit already contained earlier M2 work and was preserved. No stage, commit, push, merge, reset, branch switch or stash was performed.
+
+Operational default remains `mysql`, database `attendchain`. The ignored existing .env, team keys, SQLite file, local test configuration, global timezone and existing shared records are preserved. No migration or shared attendance write was executed in Phase 6. M2 continues using `malaysia_wall_clock` semantics and Asia/Kuala_Lumpur display. UTC instants are converted exactly once for presentation.
+
+### Actual architecture and request execution
+
+```mermaid
+sequenceDiagram
+    actor U as Signed-in user
+    participant P as M2 TSX page
+    participant C as Typed attendance client
+    participant A as Existing authenticated transport
+    participant B as Laravel M2 policy/controller/service
+    participant D as MySQL
+    U->>P: Choose session or confirm action
+    P->>C: Filters / reason / version / credential
+    C->>A: REST request, no-store, optional AbortSignal
+    A->>B: Existing M7 JWT Bearer token
+    B->>B: Scope, timing, eligibility and lifecycle checks
+    B->>D: Bound query or atomic attendance/history transaction
+    D-->>P: Persisted result through standard envelope
+    P-->>U: Actual outcome and targeted refresh
+```
+
+The browser is not an attendance database. The old M2 StorageStore session property and three mock attendance functions were removed. Unrelated stores and shared mock fixtures remain outside M2 ownership. No normal M2 page imports mockData, selects a hardcoded student or assumes an academic week. Existing authentication storage remains unchanged; QR/PIN values exist only in component memory.
+
+### Complete M2 frontend source inventory and explanation
+
+Paths below are relative to `C:\xampp\htdocs\IP-frontend`. New M2 source headers identify LIM SHEREEN. Shared-file authorship is preserved.
+
+| File | Inputs, functions and returned behaviour | Purpose, callers, security and removal impact |
+|---|---|---|
+| src/services/attendance.ts | `createAttendanceApi(transport)` provides nineteen user-facing methods; Session/Record/Credentials/Summary/Change types; `query`, `encodeAttendanceQr`, `decodeAttendanceQr`, `serverNow` | Single typed REST contract. Validates response collections/expiry, preserves six-digit strings, rejects foreign/oversized QR envelopes and estimates server time offset. All M2 pages depend on it. Removing it breaks actual API integration. |
+| src/services/api.ts (M2 sections only) | Registers `attendance: createAttendanceApi(apiRequest)`; M2 errors retain HTTP status | Reuses existing API base URL, Bearer token and error handling. Removes M2 mock operations/local storage only. No replacement authentication or other-module behaviour. |
+| src/hooks/useAttendanceQuery.ts | key, loader(signal), pollMs → data/error/loading/reload | Abortable, debounced M2 reads. Cancels stale/unmounted requests, polls only after completion, skips hidden-document polls and retains data on refresh. Removing it loses request lifecycle protection. |
+| src/components/attendance/AttendanceCommon.tsx | `label`, `time`, `rate`, `Status`, `Notice`, `Pager`, `RecordFilters`, `HistoryDialog` | Existing Badge/Modal/Field/Button composition. History fetches authorised record or session events. Null percentage never becomes 100. No fabricated hashes or injected HTML. |
+| src/components/attendance/SessionBrowser.tsx | selected ID and onSelect; term/week/date/course/class/window/verification/status/search/order/page | Actual scoped lessons and filter metadata; options remain stable during reload. Used by tutor/student/faculty pages. Removing it removes real session discovery. |
+| src/components/attendance/TutorCredentials.tsx | session/onChanged; refresh and regenerate | Genuine QRCodeSVG, six-digit PIN, server-expiry countdown, non-overlapping expiry-based refresh, abort/timer cleanup and confirmed regeneration. Expired values hidden; no storage. Removing it removes tutor credentials. |
+| src/components/attendance/AttendanceCamera.tsx | onDecoded/disabled; start/stop/image decoder | Lazy ZXing rear-camera preference, user-initiated permission, secure-context checks, duplicate-decode/generation guards, track/control cleanup and 15-second startup timeout. Image decoding is local. Removing it removes QR capture, not server checks. |
+| src/components/attendance/AttendanceActionDialog.tsx | action/session/record/eligible students/callbacks; submit | Manual/correct/close/finalize/review/individual/bulk confirmation. Mandatory reasons, current correction version, duplicate-submit guard; errors keep the form open. Recording never auto-verifies. |
+| src/components/attendance/AttendanceRecords.tsx | student/evidence flags; filters/history/export | Own or faculty-scoped persisted records; actual schedule/check-in/method/status/version/provenance and paginated history. CSV covers loaded page only with quoting/formula protection. |
+| src/components/attendance/AttendanceSummary.tsx | student flag; term/search; server summary | Actual counts, attendance/punctuality, low-attendance, pending/unrecorded/provenance. Honest null/no-data and truncated-result notice. Not a replacement M4 analytics implementation. |
+| src/components/attendance/FacultySessions.tsx | scoped selection/details/roster/history | Read-only faculty inspector. No administrative write controls. Used by class/tutor attendance wrappers. |
+| src/pages/tutor/TutorAttendancePage.tsx | ?session=id; select/open/refresh; action/history state | Actual lessons, deadlines/server-time remaining, policy capabilities, QR/PIN and close/review/history. Ten-second detail refresh, no full reload. |
+| src/pages/tutor/TutorRosterPage.tsx | ?session=id, filters, selected action/record | Actual roster/counts/manual/finalise/close/verify/correct/history. Polls roster only while open; preserves filters and dialogs. Uses actual unopened eligible students or frozen unresolved records. |
+| src/pages/tutor/TutorDashboard.tsx (attendance only) | Actual latest scoped session card | Removes old M2 mock helper dependency; unrelated timetable/dashboard content and current portal overview are preserved. This file is not registered as a new global dashboard. |
+| src/pages/student/StudentCheckInPage.tsx | selected session, six-character PIN, decoded QR; submit/receipt | Authorises decoded session before actual check-in; shows real outcome/Pending/time/method/reference. No student identity body field or fake blockchain receipt. |
+| src/pages/student/StudentAttendancePage.tsx | Own AttendanceRecords wrapper | Personal persisted history and check-in link. Required by existing registered route. |
+| src/pages/student/StudentDashboard.tsx (M2 portions only) | Actual AttendanceSummary and attendance/evidence links | Removes fake attendance rates/register strips and blockchain claims from the legacy fallback overview. Existing unrelated student/course/leave/parent sections remain preserved; normal live PortalOverview is unchanged. |
+| src/pages/student/StudentAnalyticsPage.tsx | Own AttendanceSummary wrapper | M2 personal attendance summary, separate from global M4 analytics. |
+| src/pages/student/StudentReceiptsPage.tsx | Evidence AttendanceRecords wrapper | Actual references and history; clearly distinguishes recording from blockchain anchoring. |
+| src/pages/admin/AttendanceReportPage.tsx | Scoped records plus summary | Existing faculty entry: actual filters/CSV/history/metrics, no new write rights or M4 changes. |
+| src/pages/admin/AdminClassAttendancePage.tsx | FacultySessions wrapper | Actual scoped class attendance. |
+| src/pages/admin/AdminTutorAttendancePage.tsx | FacultySessions wrapper | Academic tutor-supervised sessions; no invented employment attendance. |
+| src/App.tsx (nine route expressions) | Existing guards now render completed M2 pages | Existing sidebar/role/auth/non-M2 routes stay intact. No duplicate login or navigation. |
+| package.json / package-lock.json | Runtime QR and focused test dependencies/script | qrcode.react ^4.2.0 renders genuine QR; @zxing/browser ^0.2.1 decodes camera/images. Vitest/jsdom/Testing Library provide isolated tests. Existing dependency declarations preserved. |
+| vitest.attendance.config.ts | Scoped jsdom tests and reset settings | Adds M2 testing without changing teammate tests. |
+| tests/attendance/fixtures.ts | Typed isolated Session/Record/Credentials | Test-only, never operational imports. Removing it breaks tests only. |
+| tests/attendance/client.test.ts | Endpoint/query/body/parsing/error/QR checks | Mock transport verifies client contract; not a shared-database test. |
+| tests/attendance/workflows.test.tsx | Tutor/student/scanner/summary components | Reasons/version/separate verification, leading-zero PIN, errors, QR submission, foreign QR, camera denial/timeout. Scanner controls are mocked; no physical camera claim. |
+| tests/attendance/lifecycle-controls.test.tsx | Cancellation/non-overlap/expiry/timer/action checks | Protects asynchronous lifecycle and exact close/finalize/review/verification calls. |
+| tests/attendance/qr-codec.test.ts | Real QR bit matrix → ZXing → strict envelope | Genuine software round trip, distinct from mocked UI scanner and hardware verification. |
+
+How to explain this to the tutor: pages collect intent; the typed client builds requests; existing transport supplies JWT; Laravel independently checks every operation before MySQL changes. A disabled button improves usability and never replaces policy enforcement. Each component exists to present or submit one part of that same backend lifecycle, not a parallel attendance implementation.
+### Activated routes and all twenty operation contracts
+
+| Existing route | Page and actual functionality |
+|---|---|
+| /tutor/session | TutorAttendancePage: real session listing/details/open/QR/PIN/close/review/history |
+| /tutor/session/roster | TutorRosterPage: real roster/manual/finalise/verify/correct/history |
+| /student/check-in | StudentCheckInPage: camera/image QR decoder and PIN submission |
+| /student/attendance | StudentAttendancePage: own records |
+| /student/attendance/trends | StudentAnalyticsPage: own M2 summary |
+| /student/attendance/receipts | StudentReceiptsPage: actual evidence |
+| /admin/attendance | AttendanceReportPage: faculty records/summary |
+| /admin/attendance/classes | AdminClassAttendancePage: faculty class attendance |
+| /admin/attendance/tutors | AdminTutorAttendancePage: faculty tutor-supervised attendance |
+
+Existing aliases continue redirecting. Existing sidebar and section tabs are reused. Direct URLs/refresh retain selected session through ?session=. M5 parent presentation and M4 global analytics remain separate contracts.
+
+All twenty backend operations were reviewed. Nineteen user-facing operations are connected: GET sessions, session detail, roster, records, my-records, record changes, session changes, credentials and analytics-summary; POST open, check-ins, review, close, finalize, PIN regenerate, manual records, session verify and individual verify; PATCH record correction. The twentieth, POST excuse-from-leave, remains internal service-only and is intentionally absent from the browser client.
+
+Illustrative bodies: manual `{student_id:<eligible>,outcome:"present",reason:<reviewed reason>}`; correction `{outcome:"late",reason:<reviewed reason>,version:<current>}`; check-in `{method:"pin",credential:<six-character entered string>}` or method qr with the server credential. No real credential is published here. QR content is `{type:"attendchain.attendance.v1",session_id:<selected>,credential:<server value>}`. Backend alone generates/validates secrets. Client uses qr.expires_at, pin_expires_at and server_time; deadlines display in Malaysia time. Regeneration invalidates the previous credential version.
+
+Existing Bearer transport and status/success/message/data/meta envelope remain. 401 is missing/expired authentication; 403 wrong role/scope; 404 unavailable resource; 409 duplicate/stale state; 422 invalid input/credential; 429 request/PIN limit; 503 unavailable academic/storage state. Safe existing error messages are shown, failed forms remain open and stale corrections require reload. Success is displayed only after the real response.
+
+### M2 backend additions and their exact responsibilities
+
+| Backend path | Actual methods/change and why necessary |
+|---|---|
+| app/Http/Controllers/Api/AttendanceSessionApiController.php | index adds scoped terms/classes, server_time and dynamic current_week; sessionData supplies actual course/group/tutor/venue, UTC schedule/deadlines, verification/count metadata and policy capabilities. show returns eligible students only to authorised tutor/admin before freeze, without creating a roster. Student privacy and timing fail-closed remain. |
+| app/Http/Requests/Attendance/AttendanceIndexRequest.php | Validates academic_week with required term, course_id/class_id/search/academic_status/window_state/verification_status/direction; actor-supplied identity remains prohibited. |
+| app/Services/Attendance/AttendanceService.php::sessions | Applies those filters inside existing authorised published scope; term-anchored seven-day week boundaries, bound search and allowlisted sorting. Stored open can include expired awaiting closure; UI explains this filter. |
+| app/Services/Attendance/AttendanceLifecycleService.php::credentials | Adds session_id/server_time/pin_expires_at to existing tutor-only response. Existing HMAC/PIN hashing/expiry/limits are unchanged. |
+| app/Http/Controllers/Api/AttendanceRecordApiController.php::mine | Uses existing orderedRecords pipeline for scheduled-time sorting and filters, retaining own-student scope. |
+| tests/Feature/Attendance/AttendanceFrontendContractTest.php | Four new SQLite cases: metadata/eligible-roster read-only behaviour, student privacy/capabilities, filters/current week, protected credentials/expiry. |
+| tests/Feature/Attendance/AttendanceMySqlFrontendContractTest.php | Executes the same four cases with existing loopback/schema/hostname/fixture guards. |
+| tests/Feature/Attendance/AttendanceCompletionTest.php | Replaces stale hardcoded expected week with actual MySQL server date; controlled SQLite date remains isolated. |
+| tests/Support/AttendanceBrowserFixture.php | CLI-only fixture builder: testing + SQLite + exclusive new named file inside system TEMP required. Reuses M2 fixture graph and existing M7 dev-login. Creates relative-current sessions only in disposable data; no operational route, bypass or clock override. |
+| docs/module2/openapi.json | Version 1.1.0 adds real filters, metadata, capabilities, eligible roster and credential expiry. Still twenty operations; shared Swagger unchanged. |
+
+These changes supply frontend presentation and filters while preserving the same lifecycle, official formulas, deadlines, database structure and external contracts. Existing M2 service/model/policy/SQL inventories above remain applicable. The original two migrations remain deployed; no Phase 6 migration is needed.
+
+### Actual user flows, security and design
+
+Tutor: select scoped lesson → inspect schedule/deadlines → open only when server permits → show genuine QR/PIN → monitor persisted roster → close with reason → classify unresolved Absent/applicable Excused → review/verify → correct within ten days using reason/current version → inspect immutable before/after evidence. Manual recording of an unopened ended lesson freezes the actual roster, records only the selected student and requires explicit finalisation for remaining rows. Recording is separate from verification.
+
+Student: existing login → select eligible session for PIN or start camera/choose readable QR image → strict envelope decode → authorised session fetch → actual credential submission → actual outcome/Pending reference → own history/summary/evidence. Server checks identity, frozen eligibility, signature/expiry, late deadline, duplicates and attempt limits. Foreign QR is rejected before submission. No another-student ID is accepted as identity.
+
+Faculty Admin: existing role/profile establishes faculty → actual scoped sessions/records → read roster/history/summary → filters/order/page/export loaded records. No open/verify/correct entitlement is granted. Server restrictions remain independent of UI visibility.
+
+Existing AppLayout/Page/Card/Button/Badge/Field/SelectField/Modal components, typography and semantic colour tokens are reused. Responsive cards avoid forced wide tables. Desktop 1280px and mobile 390px checks had no horizontal page overflow; existing sidebar/mobile More navigation and confirmation controls work. No unrelated layout, auth, navigation or other-module design was rewritten.
+
+Security: credentials stay in memory, response cache is no-store, expiry hides QR/PIN, timers/requests/scanner tracks clean up, stale generation guards prevent obsolete async updates, mutations have duplicate guards and mandatory confirmation/reasons, correction sends current version and failed forms retain evidence. Camera start requires user action, secure context and permission; 15-second startup timeout prevents an indefinite spinner. No credential is logged or persisted and no blockchain transaction is fabricated.
+
+### Actual verification results and limitations
+
+| Layer | Actual evidence |
+|---|---|
+| Complete SQLite/unit M2 | 148 tests / 735 assertions, zero failures/skips |
+| Complete guarded local MariaDB | 125 tests / 731 assertions, zero failures/skips; actual separate-process concurrency retained |
+| Combined backend | 273 tests / 1,466 assertions; prior 265 preserved plus eight new frontend-contract executions |
+| Frontend | 33 tests across four test files pass; typed client, user actions, leading zeros, QR envelope/software decoding, errors, denial/timeout, cancellation, non-overlap and expiry |
+| TypeScript/build | npm run build passes: tsc -b then vite build. Large-bundle warning is informational. Existing package has no lint script/config; no lint pass is claimed. |
+| PHP quality | Changed M2 PHP files pass syntax and Pint. Final whitespace/ownership review follows. |
+| Isolated real browser | Existing tutor/student/admin login, session listing/details/open, genuine rendered QR, automatic QR-pattern rotation with fixed PIN, regeneration, successful Present/Pending PIN check-in, close/Excused, bulk verification, correction Verified→Pending/history, individual re-verification, manual recording/finalise/Absent, own calculated summary and read-only faculty reports. Writes remained in guarded TEMP SQLite fixtures. |
+| Actual shared browser | Temporary loopback frontend 3002/API 8004 with MySQL session READ ONLY and non-read method blocking except existing dev-login. Student sees twelve real persisted records and 50% for each course; tutor sees session 1127 four records/two Pending and eight synthetic history events; faculty report shows persisted records and no write actions. No fake operational data. |
+| Shared HTTP-kernel/JWT | Existing student/tutor/admin/linked-parent logins 200; scoped sessions/history/summary 200; cross-student 403; admin tutor-credential request 403; missing/invalid Bearer 401. Tokens stayed in memory. |
+| Camera/QR live limits | In-app browser supplied no working camera stream. Start/stop and new 15-second timeout/PIN fallback were verified. PNG image decoding reached the real backend, which rejected the expired transferred credential; a later SVG file was unreadable. No successful physical-camera scan or successful live browser QR check-in is claimed. Software decoding and submission wiring pass independently. Physical mobile testing remains necessary. |
+
+An initial server-enforced read-only kernel probe returned safe 503 because Laravel constructed its database rate limiter before the runtime cache override; no table changed. Process-only CACHE_STORE=array selected before bootstrap resolved the verification harness issue. Subsequent shared reads passed. Temporary read-only browser server similarly used array cache/session before bootstrap, without changing source, .env or authentication. Isolated signing secrets were random/process-only and never printed.
+
+### Actual shared academic progress and persistent data
+
+Database-derived reference date is 2026-12-07 Asia/Kuala_Lumpur. Term 2 (`2026-10`) starts 2026-10-05 and ends 2027-01-24. Dynamic current week is 10, 2026-12-07 through 2026-12-13. No runtime week is hardcoded. The separate future term correctly reports current_week=0.
+
+Read-only sample preview proposes zero new windows/records. Existing twelve windows are preserved. The source timetable supplies no additional eligible completed Week-10 lesson; six historical sessions lack reliable unchanged eligibility and two source sessions fall outside the term. No new sample write or maintenance run is necessary.
+
+| Shared persisted data | Before | After |
+|---|---:|---:|
+| attendance_windows | 12 | 12 |
+| attendance_records | 48 | 48 |
+| attendance_record_changes | 116 | 116 |
+| attendance_pin_attempts | 0 | 0 |
+| Present / Late / Absent / Excused | 38 / 4 / 6 / 0 | 38 / 4 / 6 / 0 |
+| Verified / Pending | 44 / 4 | 44 / 4 |
+
+Weeks 1, 2, 3, 4, 8 and 9 each have eight persisted records; Weeks 5–7 and 10 have zero. Four students, two classes and twelve sessions are covered. Explicit provenance identifies assignment demonstration data rather than genuine student/tutor activity. Synthetic notifications/external blockchain delivery remain disabled. No legitimate current shared lesson exists for the demonstration accounts; timed writes used isolated current fixtures rather than modifying M1 dates or the computer clock.
+### Exact PowerShell startup, tests and safe demonstration
+
+Use separate fresh terminals for normal operation and tests. Never start normal operation from a test shell retaining DB overrides. Existing .env selects shared MySQL and contains team secrets; do not print it.
+
+```powershell
+# Terminal 1: normal backend using existing shared .env
+Set-Location C:\xampp\htdocs\attendchain
+$env:APP_BASE_PATH = (Get-Location).Path
+& C:\xampp\php\php.exe artisan serve --host=127.0.0.1 --port=8000
+
+# Terminal 2: normal frontend; open http://localhost:3000
+Set-Location C:\xampp\htdocs\IP-frontend
+$env:VITE_API_BASE_URL = 'http://localhost:8000/api'
+npm run dev -- --port=3000 --strictPort
+# If occupied, reuse the existing authorised process rather than starting another.
+
+# Fresh backend test terminal: bootstrap and fixtures explicitly isolated
+Set-Location C:\xampp\htdocs\attendchain
+$env:APP_BASE_PATH = (Get-Location).Path
+$env:APP_ENV = 'testing'
+$env:DB_CONNECTION = 'sqlite'
+$env:DB_DATABASE = ':memory:'
+$env:CACHE_STORE = 'array'
+$php = 'C:\xampp\php\php.exe'
+& $php vendor/bin/phpunit --no-progress --do-not-cache-result tests/Unit/Attendance tests/Feature/Attendance/AttendanceFoundationTest.php tests/Feature/Attendance/AttendanceLifecycleTest.php tests/Feature/Attendance/AttendanceSampleDataTest.php tests/Feature/Attendance/AttendanceCompletionTest.php tests/Feature/Attendance/AttendanceFrontendContractTest.php
+& $php vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceMySqlFoundationTest.php tests/Feature/Attendance/AttendanceMySqlLifecycleTest.php tests/Feature/Attendance/AttendanceMySqlSampleDataTest.php tests/Feature/Attendance/AttendanceMySqlCompletionTest.php tests/Feature/Attendance/AttendanceMySqlFrontendContractTest.php
+# MariaDB subclasses use only existing M2_MYSQL_TEST_* settings and guard checks.
+# Close the test terminal after completion.
+
+# Frontend tests, strict TypeScript and production build
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2
+npm run build
+
+# Normal backend terminal: read-only actual academic-progress preview
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe artisan attendance:sample-data --connection=mysql --term=2
+```
+
+Do not start an unrestricted scheduler or continuous shared maintenance for the demonstration. The existing attendance:maintain command is M2-only, but additional shared maintenance remains a separately authorised operation. Maintenance/finalisation/reconciliation are tested in isolated suites. External audit remains disabled.
+
+Reproduce safe write demonstrations with a fresh guarded browser fixture:
+
+```powershell
+# Dedicated disposable backend terminal ONLY
+Set-Location C:\xampp\htdocs\attendchain
+$env:APP_BASE_PATH = (Get-Location).Path
+$env:APP_ENV = 'testing'
+$env:DB_CONNECTION = 'sqlite'
+$env:DB_DATABASE = Join-Path $env:TEMP ('attendchain_m2_browser_' + [guid]::NewGuid().ToString('N') + '.sqlite')
+$env:API_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$env:CACHE_STORE = 'array'
+$env:SESSION_DRIVER = 'array'
+$env:QUEUE_CONNECTION = 'sync'
+$env:ATTENDCHAIN_INTEGRATION_MODE = 'stub'
+$env:ATTENDCHAIN_DEMO_FIXTURES = 'false'
+$env:ATTENDCHAIN_CORS_ALLOWED_ORIGINS = 'http://localhost:3001,http://127.0.0.1:3001'
+& C:\xampp\php\php.exe tests/Support/AttendanceBrowserFixture.php
+if ($LASTEXITCODE -ne 0) { throw 'Fixture creation refused; stop.' }
+& C:\xampp\php\php.exe artisan serve --host=127.0.0.1 --port=8002
+
+# Separate disposable frontend terminal
+Set-Location C:\xampp\htdocs\IP-frontend
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:8002/api'
+npm run dev -- --host=127.0.0.1 --port=3001 --strictPort
+```
+
+Isolated accounts are m2.tutor@example.test, m2.student@example.test, m2.student2@example.test and m2.admin@example.test, created only in the guarded TEMP database. Use existing local email development login, not another API. Helper prints actual session IDs: open QR scenario, observe rotation/PIN, check in as first student, close after class end, review second student's approved leave, verify/correct/history. The ended manual scenario supports recording/finalisation immediately. Helper refuses to overwrite an existing fixture. Never point it at an application database. Close disposable servers afterward; they do not change the normal shared default.
+
+Normal shared demonstration: sign in with an existing authorised account; show own records and course summary, tutor Pending roster/history and faculty scoped records. Labels identify synthetic evidence. Avoid writes without current authorisation. For physical QR capture, display tutor QR on one device and scan on a student phone using authorised HTTPS hosting. A phone's localhost is not the desktop, and LAN HTTP generally does not satisfy camera secure-context requirements. Do not bypass browser security or lengthen QR validity. PIN remains available if permission/hardware is unavailable.
+
+### Final completion checklist and presentation answers
+
+| Area | Actual classification |
+|---|---|
+| M2 backend lifecycle, scope, history, reporting and maintenance | IMPLEMENTED AND TESTED |
+| Nine frontend routes and nineteen user-facing API methods | IMPLEMENTED AND TESTED |
+| QR rendering/rotation, PIN/regeneration and successful browser PIN submission | IMPLEMENTED AND TESTED in isolated browser; shared historical reads verified separately |
+| Physical mobile camera capture / successful live browser QR check-in | IMPLEMENTED BUT NOT LIVE-VERIFIED; software decoder/submission pass; hardware/transfer limits above |
+| Shared schema/default and persisted historical frontend reads | IMPLEMENTED AND TESTED; no Phase 6 shared attendance writes |
+| Faculty reads and denied writes | IMPLEMENTED AND TESTED within confirmed entitlements |
+| Broader admin write entitlement | APPROVAL REQUIRED; remains denied |
+| Linked-parent summary and committed-leave endpoint | IMPLEMENTED AND TESTED M2 contracts; not a duplicate parent portal |
+| External consumers/notifications/blockchain/AI activation | EXTERNAL DEPENDENCY; not enabled by M2 |
+| Real Google OAuth browser round trip | IMPLEMENTED BUT NOT LIVE-VERIFIED by this task; existing M7 reused |
+| Additional migrations/schema recreation | NOT APPLICABLE; existing deployment preserved |
+| Original formal assignment rubric/report template | Unavailable; unseen submission criteria cannot be certified |
+
+Updated answer to viva question 70: I completed M2 frontend and backend within confirmed permissions, verified shared persisted reads, and tested timed writes in isolated real-browser fixtures. I do not claim physical-camera capture or external blockchain anchoring. This is evidence-based completion rather than treating test counts as proof of every external system.
+
+Frontend presentation answer: qrcode.react renders the server credential; ZXing decodes camera/image input; decodeAttendanceQr checks its public structure; the backend alone checks identity/roster/signature/expiry/timing/duplicates. The browser cannot grant attendance or verification.
+
+Polling answer: reads are abortable and scheduled after completion; hidden documents do not trigger periodic reads, and credential refresh follows server expiry. Mutations preserve failure state and prevent duplicate submits. Credentials disappear on expiry/unmount and are never stored.
+
+Assignment evidence includes real React/TSX, authenticated REST, MVC/Service Layer/Eloquent, QR/PIN Strategy implementations, locks/transactions/unique constraints/version protection, MySQL persistence, immutable local history, existing SQL creation/sample export, OpenAPI, focused tests and this guide. Original design/auth/academic dependencies are reused rather than claimed as individual work. SQL files remain functional submission artifacts and are not run against already-deployed shared tables.
+
+Phase 6 final source review: eleven backend paths and thirty-one frontend paths differ from the clean starting inventories, all within M2 or documented minimal shared registrations. Existing frontend package versions are unchanged; sixty lockfile entries were added for approved QR/test dependencies. Parent presentation, authentication, shared layout/navigation, backend teammate files and the pre-existing backend package-lock.json retain original fingerprints. Generated dist/node_modules and TEMP databases/router/QR files are excluded from Git. No changes were staged and no additional learning guide was created. All 59 authored/registered M2 PHP files pass syntax checks.
+
+Final preservation verification: all forty-eight shared base tables were compared using sorted row-content digests. Forty-seven match exactly, including all four M2 tables and every academic/user/leave/notification/history table. Only the framework cache digest changed during the observation interval; no restoration or unsupported attribution was made. M2 verification used read-only transactions/sessions and process-only array cache. All 58 M2-owned PHP files pass Pint; 59 authored/registered PHP files pass syntax. The unchanged mixed-module routes/api.php was excluded from the M2 formatting scope. No credentials matched the changed-file secret-value scan, and .env remains ignored.

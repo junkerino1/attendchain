@@ -44,7 +44,9 @@ class AttendanceCompletionTest extends AttendanceTestCase
         $this->historicalEvidence();
         DB::table('academic_terms')->where('id', $this->termId)->update(['start_date' => '2026-10-05', 'end_date' => '2027-01-24']);
         $samples = app(AttendanceSampleDataService::class);
-        $this->assertSame(9, $samples->plan($this->termId)['summary']['current_academic_week']);
+        $clock = DB::getDriverName() === 'mysql' ? CarbonImmutable::parse(DB::selectOne('SELECT UTC_TIMESTAMP() utc_now')->utc_now, 'UTC') : CarbonImmutable::now('UTC');
+        $expected = max(0, $samples->week('2026-10-05', min($clock->setTimezone('Asia/Kuala_Lumpur')->toDateString(), '2027-01-24')));
+        $this->assertSame($expected, $samples->plan($this->termId)['summary']['current_academic_week']);
         // SQLite uses the controlled clock; MariaDB deliberately uses the actual server clock.
         $p = $samples->plan($this->termId, 1, null, '2026-11-01')['summary'];
         $this->assertSame(4, $p['current_academic_week']);

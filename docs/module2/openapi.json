@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AttendChain M2 Attendance API",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Author: LIM SHEREEN (2509846). M2-owned contract; existing M7 JWT required. No secrets or sample credentials."
   },
   "servers": [
@@ -25,7 +25,7 @@
           "tutor",
           "faculty_admin"
         ],
-        "description": "Existing M7 authentication and object-level M2 policies apply. Admin write access is restricted. Demonstration provenance is additive; no external anchoring is implied.",
+        "description": "Existing M7 authentication and object-level M2 policies apply. Admin write access is restricted. Demonstration provenance is additive; no external anchoring is implied. Returns authorised terms/classes, dynamic current_week and server_time. Metadata is not a global academic directory.",
         "parameters": [
           {
             "name": "academic_term_id",
@@ -82,6 +82,104 @@
               "type": "integer"
             },
             "description": "Where supported by the operation: dates ISO Y-m-d; page>=1; per_page<=100; limit<=500; scope never expands permissions."
+          },
+          {
+            "name": "academic_week",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "course_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "class_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "academic_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "completed",
+                "cancelled",
+                "replacement"
+              ]
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "window_state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "not_recorded",
+                "open",
+                "closed",
+                "suspended"
+              ]
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "verification_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "not_recorded"
+              ]
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "description": "Filters authorised scope only. academic_week requires academic_term_id. Open is persisted state and may include expired windows awaiting closure."
           }
         ],
         "responses": {
@@ -90,7 +188,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceSessionsPage"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "meta": {
@@ -217,7 +327,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceSession"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "meta": {
@@ -2113,7 +2235,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCredentials"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "meta": {
@@ -2238,7 +2372,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCredentials"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "meta": {
@@ -3312,6 +3458,255 @@
           "meta": {
             "type": "object",
             "additionalProperties": true
+          }
+        }
+      },
+      "AttendanceSession": {
+        "type": "object",
+        "description": "Safe M2 academic UTC projection; academic_*_raw are explicitly labelled M1 wall clocks. Never includes PIN/QR secrets.",
+        "properties": {
+          "session_id": {
+            "type": "integer"
+          },
+          "class_id": {
+            "type": "integer"
+          },
+          "course_id": {
+            "type": "integer"
+          },
+          "course_offering_id": {
+            "type": "integer"
+          },
+          "academic_term_id": {
+            "type": "integer"
+          },
+          "academic_week": {
+            "type": "integer"
+          },
+          "course_code": {
+            "type": "string",
+            "nullable": false
+          },
+          "course_name": {
+            "type": "string",
+            "nullable": false
+          },
+          "class_code": {
+            "type": "string",
+            "nullable": false
+          },
+          "academic_term_code": {
+            "type": "string",
+            "nullable": false
+          },
+          "tutor_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "venue_code": {
+            "type": "string",
+            "nullable": true
+          },
+          "academic_status": {
+            "type": "string",
+            "nullable": false
+          },
+          "attendance_status": {
+            "type": "string",
+            "nullable": false
+          },
+          "verification_status": {
+            "type": "string",
+            "nullable": false
+          },
+          "academic_starts_at_raw": {
+            "type": "string",
+            "nullable": false
+          },
+          "academic_ends_at_raw": {
+            "type": "string",
+            "nullable": false
+          },
+          "starts_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "ends_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "earliest_open_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "correction_deadline_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "server_time": {
+            "type": "string",
+            "nullable": false
+          },
+          "capabilities": {
+            "type": "object",
+            "readOnly": true,
+            "description": "UI affordances only. Every mutation independently rechecks policy and business rules.",
+            "properties": {
+              "open": {
+                "type": "boolean"
+              },
+              "manual": {
+                "type": "boolean"
+              },
+              "close": {
+                "type": "boolean"
+              },
+              "finalize": {
+                "type": "boolean"
+              },
+              "verify": {
+                "type": "boolean"
+              },
+              "correct": {
+                "type": "boolean"
+              },
+              "credentials": {
+                "type": "boolean"
+              },
+              "review": {
+                "type": "boolean"
+              }
+            }
+          },
+          "eligible_students": {
+            "type": "array",
+            "description": "Only scoped tutor/admin details before roster freeze. Omitted for students.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "student_id": {
+                  "type": "integer"
+                },
+                "student_name": {
+                  "type": "string"
+                },
+                "student_number": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "attendance_counts": {
+            "type": "object",
+            "nullable": true,
+            "description": "Tutor/admin only; students do not receive class-wide counts."
+          },
+          "window": {
+            "type": "object",
+            "nullable": true
+          },
+          "academic_groups": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "AttendanceSessionsPage": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceSession"
+            }
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "start_date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "end_date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "current_week": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "is_current": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Authorised class/course filter identities"
+            }
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pagination": {
+            "type": "object"
+          }
+        }
+      },
+      "AttendanceCredentials": {
+        "type": "object",
+        "description": "Managing tutor only; no-store/private. Sensitive values are runtime-only and must not be logged or persisted by the browser.",
+        "properties": {
+          "session_id": {
+            "type": "integer"
+          },
+          "window_id": {
+            "type": "integer"
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pin_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pin": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "Keep leading zeros. No real example credential is included."
+          },
+          "qr": {
+            "type": "object",
+            "properties": {
+              "credential": {
+                "type": "string"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "rotation_seconds": {
+                "type": "integer",
+                "enum": [
+                  30
+                ]
+              }
+            }
           }
         }
       }
