@@ -25,9 +25,9 @@ class AttendanceService
         private readonly AttendanceWindowPolicy $policy,
     ) {}
 
-    public function sessions(User $actor, array $filters): Builder
+    public function publishedSessions(): Builder
     {
-        $query = ClassSession::query()->select('class_sessions.*')
+        return ClassSession::query()->select('class_sessions.*')
             ->join('timetable_slots as m2_slot', 'm2_slot.id', '=', 'class_sessions.timetable_slot_id')
             ->join('timetables as m2_timetable', 'm2_timetable.id', '=', 'm2_slot.timetable_id')
             ->join('classes as m2_class', 'm2_class.id', '=', 'm2_slot.class_id')
@@ -35,6 +35,11 @@ class AttendanceService
             ->where('m2_timetable.status', 'published')
             ->whereColumn('m2_offering.academic_term_id', 'm2_timetable.academic_term_id')
             ->with(AttendanceEligibilityService::RELATIONS);
+    }
+
+    public function sessions(User $actor, array $filters): Builder
+    {
+        $query = $this->publishedSessions();
         $role = $actor->getRawOriginal('role');
         if ($role === 'tutor') {
             $query->where(function ($q) use ($actor): void {
@@ -56,7 +61,14 @@ class AttendanceService
                     });
             });
         } elseif ($role === 'admin' && $actor->admin?->faculty_id !== null) {
-            $query->whereHas('timetableSlot.class.courseOffering.course', fn ($q) => $q->where('faculty_id', $actor->admin->faculty_id));
+            $query->where(function ($q) use ($actor): void {
+                $q->whereIn('class_sessions.id', AttendanceRecord::select('class_session_id')
+                    ->where('academic_snapshot->course_faculty_id', $actor->admin->faculty_id))
+                    ->orWhere(function ($unfrozen) use ($actor): void {
+                        $unfrozen->whereNotIn('class_sessions.id', AttendanceWindow::select('class_session_id'))
+                            ->whereHas('timetableSlot.class.courseOffering.course', fn ($course) => $course->where('faculty_id', $actor->admin->faculty_id));
+                    });
+            });
         } else {
             abort(403, 'Attendance access requires a supported role and faculty assignment.');
         }
@@ -80,14 +92,14 @@ class AttendanceService
         return AttendanceWindow::where('class_session_id', $session->id)->first();
     }
 
-    /** Foundation only: public opening remains disabled until Phase 2 supplies the full lifecycle. */
-    public function open(User $actor, ClassSession $session): AttendanceWindow
+    /** Freeze once for self-service opening or an explicit manual roster. */
+    public function open(User $actor, ClassSession $session, bool $selfService = true): AttendanceWindow
     {
         abort_unless($this->policy->open($actor, $session), 403, 'Only the assigned tutor may open attendance.');
-        abort_unless(config('attendance.opening_enabled') === true, 503,
-            'Attendance opening is not enabled until the Phase 2 check-in and closure workflow is complete.');
+        abort_unless(! $selfService || config('attendance.opening_enabled') === true, 503,
+            'Attendance opening is disabled by M2 operational configuration.');
 
-        return DB::transaction(function () use ($actor, $session): AttendanceWindow {
+        return DB::transaction(function () use ($actor, $session, $selfService): AttendanceWindow {
             // Lock the existing parent even before an attendance window exists: serializes first-open requests.
             $current = ClassSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
             $current->load(AttendanceEligibilityService::RELATIONS);
@@ -97,22 +109,26 @@ class AttendanceService
                 'Attendance already has a window; the original opening and roster are preserved.');
             $schedule = $this->times->resolve($current);
             $now = CarbonImmutable::now('UTC');
-            $this->times->assertOpeningAllowed($schedule, $now);
+            if ($selfService) {
+                $this->times->assertOpeningAllowed($schedule, $now);
+            } else {
+                abort_unless($now->gte($schedule['starts_at']) && $now->lte($schedule['correction_deadline_at']), 422, 'Manual recording is outside the authorised period.');
+            }
             $roster = $this->eligibility->roster($current);
             abort_if($roster->isEmpty(), 409, 'Attendance cannot open with an empty eligible roster.');
             $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
             $window = new AttendanceWindow;
             $window->forceFill([
-                'class_session_id' => $current->id, 'state' => AttendanceWindowState::Open,
+                'class_session_id' => $current->id, 'state' => $selfService ? AttendanceWindowState::Open : AttendanceWindowState::NotOpened,
                 'assigned_tutor_id' => $current->timetableSlot->class->tutor_id,
                 'assigned_tutor_user_id' => $current->timetableSlot->class->tutor->user_id,
                 'scheduled_starts_at' => $schedule['starts_at'], 'scheduled_ends_at' => $schedule['ends_at'],
                 'schedule_timezone' => $schedule['schedule_timezone'], 'schedule_semantics' => $schedule['schedule_semantics'],
                 'correction_deadline_at' => $schedule['correction_deadline_at'],
-                'first_opened_at' => $now, 'opened_by_user_id' => $actor->id,
-                'late_deadline_at' => $this->times->lateDeadline($schedule, $now),
-                'roster_frozen_at' => $now, 'pin_hash' => Hash::make($pin),
-                'pin_ciphertext' => $pin, 'pin_version' => 1, 'credential_version' => 1,
+                'first_opened_at' => $selfService ? $now : null, 'opened_by_user_id' => $selfService ? $actor->id : null,
+                'late_deadline_at' => $selfService ? $this->times->lateDeadline($schedule, $now) : null,
+                'roster_frozen_at' => $now, 'pin_hash' => $selfService ? Hash::make($pin) : null,
+                'pin_ciphertext' => $selfService ? $pin : null, 'pin_version' => 1, 'credential_version' => 1,
             ])->save();
             foreach ($roster as $membership) {
                 $group = $membership->academicGroup;
@@ -137,12 +153,12 @@ class AttendanceService
             $change = new AttendanceRecordChange;
             $change->forceFill([
                 'event_id' => (string) Str::uuid(), 'operation_id' => (string) Str::uuid(),
-                'attendance_window_id' => $window->id, 'event_type' => 'attendance.opened',
+                'attendance_window_id' => $window->id, 'event_type' => $selfService ? 'attendance.opened' : 'attendance.manual_roster_created',
                 'actor_user_id' => $actor->id, 'actor_type' => 'human', 'before_values' => null,
                 'after_values' => [
-                    'state' => 'open', 'class_session_id' => $current->id,
-                    'roster_count' => $roster->count(), 'first_opened_at' => $now->toIso8601String(),
-                    'late_deadline_at' => $window->late_deadline_at->toIso8601String(),
+                    'state' => $selfService ? 'open' : 'not_opened', 'class_session_id' => $current->id,
+                    'roster_count' => $roster->count(), 'first_opened_at' => $selfService ? $now->toIso8601String() : null,
+                    'late_deadline_at' => $window->late_deadline_at?->toIso8601String(),
                 ],
                 'occurred_at' => $now, 'audit_delivery_status' => 'pending',
             ])->save();
@@ -157,7 +173,7 @@ class AttendanceService
         if ($session->status === 'cancelled') {
             return 'cancelled';
         }
-        if ($window === null || $window->first_opened_at === null) {
+        if ($window === null) {
             return 'not_recorded';
         }
         if ($window->suspended_at !== null) {
@@ -166,14 +182,27 @@ class AttendanceService
         if (! in_array(config('attendance.academic_time_semantics'), ['utc_instant', 'malaysia_wall_clock'], true)) {
             return 'timezone_unconfigured';
         }
+        $session->loadMissing(AttendanceEligibilityService::RELATIONS);
+        $slot = $session->timetableSlot;
+        if ($slot?->timetable?->status !== 'published'
+            || $slot->class->courseOffering->academic_term_id !== $slot->timetable->academic_term_id
+            || $slot->class->academicGroups->contains(fn ($group) => $group->academic_term_id !== $slot->timetable->academic_term_id)) {
+            return 'academic_changed';
+        }
         $schedule = $this->times->resolve($session);
         if ($schedule['schedule_semantics'] !== $window->schedule_semantics
             || ! $schedule['starts_at']->equalTo($window->scheduled_starts_at)
             || ! $schedule['ends_at']->equalTo($window->scheduled_ends_at)) {
             return 'schedule_changed';
         }
+        if ((int) $session->timetableSlot->class->tutor_id !== (int) $window->assigned_tutor_id) {
+            return 'assignment_changed';
+        }
         if ($window->state === AttendanceWindowState::Closed) {
             return 'closed';
+        }
+        if ($window->first_opened_at === null) {
+            return 'manual_recording';
         }
         if (CarbonImmutable::now('UTC')->gte($window->scheduled_ends_at)) {
             return 'expired';

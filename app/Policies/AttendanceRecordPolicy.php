@@ -20,14 +20,14 @@ class AttendanceRecordPolicy
         return $this->windows->viewRoster($actor, $record->classSession);
     }
 
-    // No verified admin write entitlement exists yet. Phase 1 exposes no mutation of records.
+    // Scoped viewing does not grant Faculty Admin management permission.
     public function update(User $actor, AttendanceRecord $record): bool
     {
-        return false;
+        return $this->windows->manage($actor, $record->classSession, $record->window);
     }
 
     public function verify(User $actor, AttendanceRecord $record): bool
     {
-        return false;
+        return $this->windows->manage($actor, $record->classSession, $record->window);
     }
 }

@@ -16,6 +16,12 @@ class AcademicSessionTimeResolver
         $semantics = config('attendance.academic_time_semantics');
         abort_unless(in_array($semantics, ['utc_instant', 'malaysia_wall_clock'], true), 503,
             'M2 academic timezone interpretation is unconfigured; M1 confirmation is required.');
+        foreach (['starts_at', 'ends_at'] as $column) {
+            $raw = $session->getRawOriginal($column);
+            if (! is_string($raw) || ! CarbonImmutable::hasFormat($raw, 'Y-m-d H:i:s')) {
+                throw ValidationException::withMessages(['session' => 'The academic schedule requires valid stored date and time values.']);
+            }
+        }
         $sourceZone = $semantics === 'utc_instant' ? 'UTC' : 'Asia/Kuala_Lumpur';
         $start = CarbonImmutable::parse($session->getRawOriginal('starts_at'), $sourceZone)->utc();
         $end = CarbonImmutable::parse($session->getRawOriginal('ends_at'), $sourceZone)->utc();

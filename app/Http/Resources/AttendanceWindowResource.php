@@ -4,6 +4,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\Attendance\AttendanceSampleDataService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -13,6 +14,7 @@ class AttendanceWindowResource extends JsonResource
     {
         return [
             'id' => $this->id, 'class_session_id' => (int) $this->class_session_id,
+            'is_demonstration' => $this->records()->where('academic_snapshot->demo->generator', AttendanceSampleDataService::GENERATOR)->exists(),
             'state' => $this->state->value, 'schedule_timezone' => $this->schedule_timezone,
             'schedule_semantics' => $this->schedule_semantics,
             'scheduled_starts_at' => $this->scheduled_starts_at->utc()->toIso8601String(),

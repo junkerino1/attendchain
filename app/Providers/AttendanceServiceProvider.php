@@ -8,14 +8,45 @@ use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Policies\AttendanceRecordPolicy;
 use App\Policies\AttendanceWindowPolicy;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 
 class AttendanceServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        // Laravel renders routing exceptions inside its pipeline; register a narrowly scoped M2 boundary.
+        $handler = $this->app->make(ExceptionHandler::class);
+        $isStorageFailure = static fn (\Throwable $exception): bool => $exception instanceof QueryException
+            || $exception instanceof DecryptException;
+        $handler->renderable(function (\Throwable $exception, Request $request) use ($isStorageFailure) {
+            if ($request->routeIs('attendance.*') && $isStorageFailure($exception)) {
+                return response()->json(['message' => 'Attendance storage is temporarily unavailable. Please retry safely.',
+                    'error_code' => 'attendance_storage_unavailable'], 503);
+            }
+
+            return null;
+        });
+        $handler->reportable(function (\Throwable $exception) use ($isStorageFailure) {
+            if (request()->routeIs('attendance.*') && $isStorageFailure($exception)) {
+                Log::warning('M2 attendance storage failure.', ['type' => class_basename($exception)]);
+
+                return false;
+            }
+
+            return null;
+        });
         Gate::policy(AttendanceWindow::class, AttendanceWindowPolicy::class);
         Gate::policy(AttendanceRecord::class, AttendanceRecordPolicy::class);
+        $this->app->afterResolving(Schedule::class, function (Schedule $schedule): void {
+            $schedule->command('attendance:finalize-expired')->everyMinute()->withoutOverlapping();
+            $schedule->command('attendance:reconcile-leave')->everyFiveMinutes()->withoutOverlapping();
+        });
     }
 }

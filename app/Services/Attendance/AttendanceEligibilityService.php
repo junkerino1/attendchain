@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 class AttendanceEligibilityService
 {
     public const RELATIONS = [
-        'timetableSlot.timetable', 'timetableSlot.class.courseOffering.course',
+        'timetableSlot.timetable.academicTerm', 'timetableSlot.class.courseOffering.course',
         'timetableSlot.class.tutor', 'timetableSlot.class.academicGroups',
     ];
 
@@ -23,6 +23,11 @@ class AttendanceEligibilityService
         $slot = $session->timetableSlot;
         abort_unless($slot?->timetable?->status === 'published', 409, 'Attendance requires a published timetable.');
         abort_if($session->status === 'cancelled', 409, 'Attendance is unavailable for a cancelled academic session.');
+        $term = $slot->timetable->academicTerm;
+        $date = substr((string) $session->getRawOriginal('session_date'), 0, 10);
+        if ($term === null || $date < $term->start_date->toDateString() || $date > $term->end_date->toDateString()) {
+            throw ValidationException::withMessages(['session' => 'Session date is outside its academic term.']);
+        }
         $termId = $slot->timetable->academic_term_id;
         if ($slot->class?->courseOffering?->academic_term_id !== $termId
             || $slot->class->academicGroups->contains(fn ($group) => $group->academic_term_id !== $termId)) {
@@ -47,7 +52,8 @@ class AttendanceEligibilityService
         $memberships = StudentGroup::query()->with(['student', 'academicGroup.cohort.programme'])
             ->whereIn('academic_group_id', $groupIds)->orderBy('id')->get();
         foreach ($memberships as $membership) {
-            if ((int) $membership->academic_term_id !== (int) $slot->timetable->academic_term_id
+            if ($membership->student === null || $membership->academicGroup?->cohort?->programme === null
+                || (int) $membership->academic_term_id !== (int) $slot->timetable->academic_term_id
                 || (int) $membership->student->cohort_id !== (int) $membership->academicGroup->cohort_id) {
                 throw ValidationException::withMessages(['session' => 'A roster membership has inconsistent term or cohort data.']);
             }
