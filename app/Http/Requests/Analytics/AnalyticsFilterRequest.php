@@ -32,6 +32,8 @@ class AnalyticsFilterRequest extends FormRequest
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
             'threshold' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'request_id' => ['nullable', 'string', 'max:64'],
+            'timestamp' => ['nullable', 'date'],
         ];
     }
 

@@ -117,7 +117,40 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Log::class, AuditLogPolicy::class);
         Gate::policy(User::class, UserAccountPolicy::class);
 
+        $this->registerModule4And5RateLimiters();
         $this->registerModule6And7RateLimiters();
+    }
+
+    private function registerModule4And5RateLimiters(): void
+    {
+        $bucketKey = static function (Request $request): string {
+            $bearer = $request->bearerToken();
+            if ($bearer !== null && $bearer !== '') {
+                return 'tok:'.substr(hash('sha256', $bearer), 0, 16);
+            }
+
+            if ($request->user() !== null) {
+                return 'user:'.$request->user()->id;
+            }
+
+            return 'ip:'.($request->ip() ?? '127.0.0.1');
+        };
+
+        RateLimiter::for('module4-analytics-read', static fn (Request $request) => Limit::perMinute(
+            max(1, (int) config('attendchain.rate_limits.analytics_read', 60))
+        )->by('m4-read:'.$bucketKey($request)));
+
+        RateLimiter::for('module4-analytics-write', static fn (Request $request) => Limit::perMinute(
+            max(1, (int) config('attendchain.rate_limits.analytics_write', 15))
+        )->by('m4-write:'.$bucketKey($request)));
+
+        RateLimiter::for('module5-portal-read', static fn (Request $request) => Limit::perMinute(
+            max(1, (int) config('attendchain.rate_limits.portal_read', 60))
+        )->by('m5-read:'.$bucketKey($request)));
+
+        RateLimiter::for('module5-notification-write', static fn (Request $request) => Limit::perMinute(
+            max(1, (int) config('attendchain.rate_limits.notification_write', 20))
+        )->by('m5-write:'.$bucketKey($request)));
     }
 
     private function registerModule6And7RateLimiters(): void

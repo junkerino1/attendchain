@@ -28,7 +28,7 @@
                             {{ ucwords(str_replace('_', ' ', (string) $key)) }}
                         </td>
                         <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">
-                            {{ is_scalar($value) ? (string) $value : json_encode($value) }}
+                            {{ is_bool($value) ? ($value ? 'Yes' : 'No') : (is_scalar($value) ? (string) $value : json_encode($value)) }}
                         </td>
                     </tr>
                 @endforeach

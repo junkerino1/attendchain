@@ -28,6 +28,8 @@ class UpdateAlertPolicyRequest extends FormRequest
             'late_warning_threshold' => ['required', 'integer', 'min:1', 'max:50'],
             'alert_cooldown_days' => ['required', 'integer', 'min:0', 'max:90'],
             'is_active' => ['sometimes', 'boolean'],
+            'request_id' => ['nullable', 'string', 'max:64'],
+            'timestamp' => ['nullable', 'date'],
         ];
     }
 }

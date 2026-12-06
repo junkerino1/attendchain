@@ -15,9 +15,13 @@ use App\Contracts\Integration\LeaveDataGatewayInterface;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AnalyticsAlertPolicy;
 use App\Models\NotificationRecord;
+use App\Models\ParentLinkInvitation;
 use App\Models\Student;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ParentPortalService
 {
@@ -40,11 +44,26 @@ class ParentPortalService
             return collect();
         }
 
-        return Student::query()
+        $students = Student::query()
             ->with(['cohort.programme.faculty', 'user:id,name,email'])
             ->whereIn('id', $studentIds)
             ->orderBy('student_number')
             ->get();
+
+        $linkedAtByStudentId = Schema::hasTable('parent_student')
+            ? DB::table('parent_student')
+                ->where('parent_user_id', $parentUser->id)
+                ->whereIn('student_id', $studentIds)
+                ->pluck('created_at', 'student_id')
+            : collect();
+
+        return $students->each(function (Student $student) use ($linkedAtByStudentId): void {
+            $rawLinkedAt = $linkedAtByStudentId->get($student->id);
+            $student->setAttribute(
+                'linked_at',
+                $rawLinkedAt !== null ? Carbon::parse($rawLinkedAt)->toIso8601String() : null
+            );
+        });
     }
 
     /**
@@ -52,6 +71,8 @@ class ParentPortalService
      */
     public function buildStudentOverview(User $parentUser, Student $student, ?int $academicTermId = null): array
     {
+        $isLinked = $this->userAccessGateway->isParentLinkedToStudent($parentUser, $student->id);
+        $linkSource = $this->userAccessGateway->sourceName();
         $schedule = $this->structureGateway->getStudentScheduleOverview($student->id, $academicTermId);
         $attendance = $this->attendanceGateway->getStudentAttendanceDetail($student->id, $academicTermId);
         $leaves = $this->leaveGateway->getStudentLeaveOverview($student->id, $academicTermId);
@@ -73,6 +94,25 @@ class ParentPortalService
             ->limit(15)
             ->get();
 
+        $acceptedInvitation = null;
+        if (Schema::hasTable('parent_link_invitations')) {
+            $invitation = ParentLinkInvitation::query()
+                ->where('student_id', $student->id)
+                ->where('accepted_by_parent_user_id', $parentUser->id)
+                ->latest('accepted_at')
+                ->latest('id')
+                ->first(['id', 'code_prefix', 'status', 'accepted_at']);
+
+            if ($invitation !== null) {
+                $acceptedInvitation = [
+                    'id' => (int) $invitation->id,
+                    'code_prefix' => $invitation->code_prefix,
+                    'status' => $invitation->status,
+                    'accepted_at' => $invitation->accepted_at?->toIso8601String(),
+                ];
+            }
+        }
+
         return [
             'student' => $schedule['student'],
             'policy' => $policy,
@@ -84,11 +124,21 @@ class ParentPortalService
             'weekly_timetable' => $schedule['weekly_timetable'],
             'leave_overview' => $leaves,
             'recent_alerts' => $recentAlerts,
+            'link_governance' => [
+                'is_linked' => $isLinked,
+                'link_source' => $linkSource,
+                'accepted_invitation' => $acceptedInvitation,
+                'endpoints' => [
+                    'list_links' => '/api/users/parent-links',
+                    'accept_invitation' => '/api/users/parent-links/accept',
+                    'revoke_link' => "/api/users/parent-links/{$student->id}",
+                ],
+            ],
             'data_sources' => [
                 'structure' => $this->structureGateway->sourceName(),
                 'attendance' => $attendance['source'],
                 'leave' => $leaves['source'],
-                'access' => $this->userAccessGateway->sourceName(),
+                'access' => $linkSource,
             ],
         ];
     }

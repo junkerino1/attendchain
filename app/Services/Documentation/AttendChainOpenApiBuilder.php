@@ -256,7 +256,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get combined academic analytics overview',
-                    'description' => 'Executes one or all Analytics Strategy algorithms (`turn_up`, `low_attendance`, `leave_trends`, `all`) and returns effective policy and notification stats. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Executes one or all Analytics Strategy algorithms (`turn_up`, `low_attendance`, `leave_trends`, `all`) and returns effective policy and notification stats. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $this->analyticsFilterParameters(true, ['turn_up', 'low_attendance', 'leave_trends', 'all'], 'all'),
                     'responses' => [
@@ -264,6 +264,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -271,12 +272,13 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get dropdown filter options for analytics',
-                    'description' => 'Returns academic terms, faculties, and course offerings for dashboard filter selectors. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Returns academic terms, faculties, and course offerings for dashboard filter selectors. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Analytics filter metadata', 'AnalyticsFiltersResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -284,7 +286,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Compute class turn-up rates across courses',
-                    'description' => 'Runs `TurnUpRateStrategy` across filtered sessions. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `TurnUpRateStrategy` across filtered sessions. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -292,6 +294,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -299,7 +302,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Identify students below attendance or late thresholds',
-                    'description' => 'Runs `LowAttendanceRiskStrategy` against active threshold policies or explicit `threshold` override. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `LowAttendanceRiskStrategy` against active threshold policies or explicit `threshold` override. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -307,6 +310,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -314,7 +318,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Analyze student leave & class replacement trends',
-                    'description' => 'Runs `LeaveReplacementTrendStrategy` summarizing approved/pending/rejected leaves and replacements. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `LeaveReplacementTrendStrategy` summarizing approved/pending/rejected leaves and replacements. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -322,6 +326,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -329,7 +334,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Download analytics report as CSV',
-                    'description' => 'Streams UTF-8 CSV data for the selected strategy (`low_attendance`, `turn_up`, `leave_trends`). Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Streams UTF-8 CSV data for the selected strategy (`low_attendance`, `turn_up`, `leave_trends`) with formula-injection neutralization, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Request-Id` IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $this->analyticsFilterParameters(true, ['low_attendance', 'turn_up', 'leave_trends'], 'low_attendance'),
                     'responses' => [
@@ -344,6 +349,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -351,14 +357,17 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Trigger low-attendance notifications to students & parents',
-                    'description' => 'Evaluates at-risk students via `LowAttendanceRiskStrategy` and fires Observer-based notifications while enforcing cooldown unless `force: true`. Restricted to `faculty_admin`.',
+                    'description' => 'Evaluates at-risk students via `LowAttendanceRiskStrategy` and fires Observer-based notifications while enforcing cooldown unless `force: true`. Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`analytics` / `low_attendance_alerts_triggered`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('TriggerLowAttendanceAlertRequest', false),
                     'responses' => [
-                        '200' => $this->jsonResponse('Low-attendance notification summary', 'TriggerLowAttendanceResponse'),
+                        '200' => $this->jsonResponse('Low-attendance notification summary (no new notifications created)', 'TriggerLowAttendanceResponse'),
+                        '201' => $this->jsonResponse('Low-attendance notifications created and dispatched', 'TriggerLowAttendanceResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '409' => $this->jsonResponse('Conflict — verified attendance data from Module 2 is required before sending low-attendance alerts', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -378,18 +387,19 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List active/configured alert policies and defaults',
-                    'description' => 'Returns configured term and global `AnalyticsAlertPolicy` records plus resolved effective defaults. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Returns configured term and global `AnalyticsAlertPolicy` records plus resolved effective defaults. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Policy list and effective defaults', 'AlertPolicyListResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Create or update global or term-specific alert policy',
-                    'description' => 'Upserts low-attendance threshold, late warning count, and alert cooldown days for `academic_term_id` (or global when `null`). Restricted to `faculty_admin`.',
+                    'description' => 'Upserts low-attendance threshold, late warning count, and alert cooldown days for `academic_term_id` (or global when `null`). Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`analytics` / `alert_policy_updated`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('UpdateAlertPolicyRequest', true),
                     'responses' => [
@@ -397,6 +407,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -422,6 +433,7 @@ class AttendChainOpenApiBuilder
                         '200' => $this->jsonResponse('Linked student list', 'ParentStudentListResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -429,7 +441,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get attendance, schedule, leave & alerts for a linked child',
-                    'description' => 'Returns comprehensive academic monitoring data for a linked student. Accessing an unlinked student returns `403 Forbidden` via `StudentParentPolicy`.',
+                    'description' => 'Returns comprehensive academic monitoring data for a linked student. Accessing an unlinked student returns `403 Forbidden` via `ParentStudentPolicy`.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('student', 'integer', 'Linked student ID', 1),
@@ -440,6 +452,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -459,19 +472,23 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List notification inbox or admin log',
-                    'description' => 'Returns paginated notifications scoped to the authenticated user (or all users when `scope=all` and role is `faculty_admin`), plus unread count.',
+                    'description' => 'Returns paginated notifications scoped to the authenticated user (or all users when `scope=all` and role is `faculty_admin`), plus unread count. Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'parameters' => [
                         $this->queryParam('event_type', 'string', 'Filter by event type', false, null, NotificationRecord::EVENT_TYPES),
                         $this->queryParam('status', 'string', 'Filter by delivery status', false, null, NotificationRecord::STATUSES),
                         $this->queryParam('unread_only', 'boolean', 'Return only unread notifications', false, false),
-                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 15),
+                        $this->queryParam('page', 'integer', 'Page number (>= 1)', false, 1),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 20),
                         $this->queryParam('scope', 'string', 'Scope (`mine` or `all` for faculty_admin)', false, 'mine', ['mine', 'all']),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation ID echoed in `X-Request-Id` (max 64 chars)', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA UTC request timestamp', false, null, null, 'date-time'),
                     ],
                     'responses' => [
                         '200' => $this->jsonResponse('Paginated notifications and unread_count', 'NotificationIndexResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -479,7 +496,7 @@ class AttendChainOpenApiBuilder
                 'patch' => [
                     'tags' => [$tag],
                     'summary' => 'Mark a notification as read',
-                    'description' => 'Marks a single notification belonging to the current user (or any notification for `faculty_admin`) as read via `NotificationPolicy`.',
+                    'description' => 'Marks a single notification belonging to the authenticated recipient as read via `NotificationPolicy::markRead` (recipient-owner only; other users including `faculty_admin` receive `403 Forbidden`). Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('notification', 'integer', 'Notification record ID', 1),
@@ -489,6 +506,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -496,11 +514,12 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Mark all unread notifications as read',
-                    'description' => 'Marks all unread notifications owned by the authenticated user as read and returns the updated row count.',
+                    'description' => 'Marks all unread notifications owned by the authenticated user as read and returns the updated row count. Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('All unread notifications marked read', 'MarkAllReadResponse'),
                         '401' => $this->errorRef('Unauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -508,14 +527,16 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Dispatch an in-app and/or AWS SES email notification',
-                    'description' => 'Sanitizes subject/body and executes Observer pipeline (`NotificationPersistenceObserver`, `AwsSesEmailObserver`, `LowAttendanceCooldownObserver`). Accepts `faculty_admin` or `internal_service` token.',
+                    'description' => 'Sanitizes subject/body and executes Observer pipeline (`NotificationPersistenceObserver`, `AwsSesEmailObserver`, `LowAttendanceCooldownObserver`). Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`notifications` / `notification_dispatched`). Accepts `faculty_admin` or `internal_service` token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('DispatchNotificationRequest', true),
                     'responses' => [
                         '201' => $this->jsonResponse('Notification dispatched and persisted', 'NotificationSingleResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '409' => $this->jsonResponse('Conflict — low-attendance alerts must be triggered via verified attendance analytics rather than direct dispatch', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -523,7 +544,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Retry email delivery for a failed notification',
-                    'description' => 'Re-attempts AWS SES email delivery for a notification currently in `failed` status. Restricted to `faculty_admin`.',
+                    'description' => 'Re-attempts AWS SES email delivery for a notification currently in `failed` status. Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`notifications` / `notification_retried`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('notification', 'integer', 'Failed notification ID', 1),
@@ -533,7 +554,9 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Conflict — low-attendance notifications require re-evaluating verified attendance before retrying', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -1516,6 +1539,8 @@ class AttendChainOpenApiBuilder
             $this->queryParam('date_to', 'string', 'End date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
             $this->queryParam('threshold', 'number', 'Optional minimum attendance percentage override (0-100)', false),
             $this->queryParam('limit', 'integer', 'Maximum rows to return (1-500)', false, 100),
+            $this->queryParam('request_id', 'string', 'Optional IFA correlation ID echoed in `X-Request-Id` (max 64 chars)', false),
+            $this->queryParam('timestamp', 'string', 'Optional IFA UTC request timestamp', false, null, null, 'date-time'),
         ]);
     }
 
@@ -2037,16 +2062,23 @@ class AttendChainOpenApiBuilder
             'AnalyticsOverviewResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'filter' => ['type' => 'object'],
-                    'active_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
-                    'reports' => ['type' => 'object', 'additionalProperties' => ['type' => 'object']],
-                    'notification_stats' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
                         'type' => 'object',
                         'properties' => [
-                            'total' => ['type' => 'integer'],
-                            'sent' => ['type' => 'integer'],
-                            'failed' => ['type' => 'integer'],
-                            'low_attendance_sent' => ['type' => 'integer'],
+                            'filter' => ['type' => 'object'],
+                            'active_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                            'reports' => ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/AnalyticsStrategyPayload']],
+                            'notification_stats' => [
+                                'type' => 'object',
+                                'nullable' => true,
+                                'properties' => [
+                                    'total' => ['type' => 'integer'],
+                                    'sent' => ['type' => 'integer'],
+                                    'failed' => ['type' => 'integer'],
+                                    'low_attendance_sent' => ['type' => 'integer'],
+                                ],
+                            ],
                         ],
                     ],
                 ],
@@ -2054,18 +2086,36 @@ class AttendChainOpenApiBuilder
             'AnalyticsFiltersResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'terms' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'faculties' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'course_offerings' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'terms' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'faculties' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'course_offerings' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        ],
+                    ],
+                ],
+            ],
+            'AnalyticsStrategyPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'strategy' => ['type' => 'string', 'enum' => ['turn_up', 'low_attendance', 'leave_trends']],
+                    'title' => ['type' => 'string'],
+                    'summary' => ['type' => 'object'],
+                    'rows' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'chart_data' => ['type' => 'object'],
+                    'data_sources' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+                    'data_status' => ['type' => 'string', 'enum' => ['available', 'empty', 'demo', 'unavailable']],
+                    'chart_dimension' => ['type' => 'string', 'nullable' => true, 'enum' => ['class', 'month', 'risk_band']],
+                    'generated_at' => ['type' => 'string', 'format' => 'date-time'],
                 ],
             ],
             'AnalyticsStrategyResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'strategy' => ['type' => 'string'],
-                    'summary' => ['type' => 'object'],
-                    'rows' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'meta' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/AnalyticsStrategyPayload'],
                 ],
             ],
             'TriggerLowAttendanceAlertRequest' => [
@@ -2075,22 +2125,47 @@ class AttendChainOpenApiBuilder
                     'course_offering_id' => ['type' => 'integer', 'nullable' => true],
                     'academic_term_id' => ['type' => 'integer', 'nullable' => true],
                     'force' => ['type' => 'boolean', 'default' => false],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'TriggerLowAttendanceResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'evaluated_at_risk' => ['type' => 'integer'],
-                    'notifications_created' => ['type' => 'integer'],
-                    'skipped_cooldown' => ['type' => 'integer'],
-                    'details' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'evaluated_at_risk' => ['type' => 'integer'],
+                            'notifications_created' => ['type' => 'integer'],
+                            'skipped_cooldown' => ['type' => 'integer'],
+                            'details' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        ],
+                    ],
+                ],
+            ],
+            'AlertPolicyItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer'],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true],
+                    'academic_term_code' => ['type' => 'string', 'nullable' => true],
+                    'min_attendance_percentage' => ['type' => 'number', 'format' => 'float', 'example' => $defaultMinPct],
+                    'late_warning_threshold' => ['type' => 'integer', 'example' => $defaultLate],
+                    'alert_cooldown_days' => ['type' => 'integer', 'example' => $defaultCooldown],
+                    'is_active' => ['type' => 'boolean'],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                 ],
             ],
             'AlertPolicyListResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'policies' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'effective_default' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'effective_global_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/AlertPolicyItem'],
+                    ],
                 ],
             ],
             'UpdateAlertPolicyRequest' => [
@@ -2102,13 +2177,15 @@ class AttendChainOpenApiBuilder
                     'late_warning_threshold' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50, 'example' => $defaultLate],
                     'alert_cooldown_days' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 90, 'example' => $defaultCooldown],
                     'is_active' => ['type' => 'boolean', 'default' => true],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'AlertPolicyMutationResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'message' => ['type' => 'string', 'example' => 'Alert policy saved.'],
-                    'policy' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/AlertPolicyItem'],
                 ],
             ],
         ];
@@ -2123,22 +2200,80 @@ class AttendChainOpenApiBuilder
             'ParentStudentListResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'students' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'id' => ['type' => 'integer'],
+                                'student_number' => ['type' => 'string'],
+                                'name' => ['type' => 'string'],
+                                'email' => ['type' => 'string', 'format' => 'email', 'nullable' => true],
+                                'programme_code' => ['type' => 'string', 'nullable' => true],
+                                'faculty_code' => ['type' => 'string', 'nullable' => true],
+                                'intake_code' => ['type' => 'string', 'nullable' => true],
+                                'link_status' => ['type' => 'string', 'example' => 'active'],
+                                'linked_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                            ],
+                        ],
+                    ],
                 ],
             ],
             'ParentStudentOverviewResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'student' => ['type' => 'object'],
-                    'policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
-                    'overall_attendance_percentage' => ['type' => 'number', 'format' => 'float'],
-                    'is_below_threshold' => ['type' => 'boolean'],
-                    'course_attendance' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'recent_sessions' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'weekly_timetable' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'leave_overview' => ['type' => 'object'],
-                    'recent_alerts' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/NotificationItem']],
-                    'data_sources' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'student' => ['type' => 'object'],
+                            'policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                            'attendance_status' => ['type' => 'string', 'enum' => ['available', 'empty', 'demo', 'unavailable']],
+                            'overall_attendance_percentage' => ['type' => 'number', 'format' => 'float', 'nullable' => true],
+                            'is_below_threshold' => ['type' => 'boolean', 'nullable' => true],
+                            'course_attendance' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'recent_sessions' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'weekly_timetable' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'leave_overview' => ['type' => 'object'],
+                            'recent_alerts' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/NotificationItem']],
+                            'link_governance' => [
+                                'type' => 'object',
+                                'description' => 'Module 7 parent-student link governance metadata.',
+                                'properties' => [
+                                    'is_linked' => ['type' => 'boolean', 'example' => true],
+                                    'link_source' => ['type' => 'string', 'example' => 'parent_student'],
+                                    'accepted_invitation' => [
+                                        'type' => 'object',
+                                        'nullable' => true,
+                                        'properties' => [
+                                            'id' => ['type' => 'integer'],
+                                            'code_prefix' => ['type' => 'string', 'example' => 'ATT-DEMO'],
+                                            'status' => ['type' => 'string', 'example' => 'accepted'],
+                                            'accepted_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                                        ],
+                                    ],
+                                    'endpoints' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'list_links' => ['type' => 'string', 'example' => '/api/users/parent-links'],
+                                            'accept_invitation' => ['type' => 'string', 'example' => '/api/users/parent-links/accept'],
+                                            'revoke_link' => ['type' => 'string', 'example' => '/api/users/parent-links/1'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            'data_sources' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'structure' => ['type' => 'string'],
+                                    'attendance' => ['type' => 'string'],
+                                    'leave' => ['type' => 'string'],
+                                    'access' => ['type' => 'string'],
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
             ],
             'NotificationItem' => [
@@ -2146,29 +2281,35 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'id' => ['type' => 'integer'],
                     'recipient_user_id' => ['type' => 'integer'],
+                    'recipient_email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
                     'student_id' => ['type' => 'integer', 'nullable' => true],
                     'course_offering_id' => ['type' => 'integer', 'nullable' => true],
                     'leave_request_id' => ['type' => 'integer', 'nullable' => true],
                     'class_replacement_request_id' => ['type' => 'integer', 'nullable' => true],
                     'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES],
                     'channel' => ['type' => 'string', 'enum' => NotificationRecord::CHANNELS],
-                    'recipient_email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
                     'subject' => ['type' => 'string'],
                     'message' => ['type' => 'string'],
+                    'metadata' => ['type' => 'object'],
                     'status' => ['type' => 'string', 'enum' => NotificationRecord::STATUSES],
                     'ses_message_id' => ['type' => 'string', 'nullable' => true],
                     'error_message' => ['type' => 'string', 'nullable' => true],
                     'sent_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                     'read_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'is_read' => ['type' => 'boolean'],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                 ],
             ],
             'NotificationIndexResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'notifications' => [
-                        'type' => 'object',
-                        'description' => 'Laravel LengthAwarePaginator payload containing `data` and pagination metadata.',
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/NotificationItem'],
                     ],
+                    'links' => ['type' => 'object'],
+                    'meta' => ['type' => 'object'],
                     'unread_count' => ['type' => 'integer'],
                 ],
             ],
@@ -2177,7 +2318,7 @@ class AttendChainOpenApiBuilder
                 'required' => ['recipient_user_id', 'event_type', 'subject', 'message'],
                 'properties' => [
                     'recipient_user_id' => ['type' => 'integer', 'example' => 2],
-                    'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES, 'example' => NotificationRecord::EVENT_LOW_ATTENDANCE],
+                    'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES, 'example' => NotificationRecord::EVENT_ENROLLMENT],
                     'channel' => ['type' => 'string', 'nullable' => true, 'enum' => NotificationRecord::CHANNELS, 'example' => NotificationRecord::CHANNEL_BOTH],
                     'subject' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Attendance Advisory Notice'],
                     'message' => ['type' => 'string', 'maxLength' => 5000, 'example' => 'Please review your attendance standing for this week.'],
@@ -2187,18 +2328,27 @@ class AttendChainOpenApiBuilder
                     'leave_request_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1],
                     'class_replacement_request_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1],
                     'metadata' => ['type' => 'object', 'nullable' => true],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'NotificationSingleResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'notification' => ['$ref' => '#/components/schemas/NotificationItem'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/NotificationItem'],
                 ],
             ],
             'MarkAllReadResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'updated' => ['type' => 'integer'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'updated_count' => ['type' => 'integer'],
+                        ],
+                    ],
                 ],
             ],
         ];

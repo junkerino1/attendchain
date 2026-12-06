@@ -27,6 +27,8 @@ class TriggerLowAttendanceAlertRequest extends FormRequest
             'course_offering_id' => ['nullable', 'integer', 'exists:course_offerings,id'],
             'academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id'],
             'force' => ['sometimes', 'boolean'],
+            'request_id' => ['nullable', 'string', 'max:64'],
+            'timestamp' => ['nullable', 'date'],
         ];
     }
 }
