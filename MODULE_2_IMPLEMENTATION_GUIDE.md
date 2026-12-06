@@ -2,7 +2,7 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
-Current status: Phase 7 centralised check-in and consolidated My Attendance implemented and tested locally. Shared MySQL remains the operational default. Central QR resolution retains existing storage; central PIN activation requires the prepared M2-only guard migration, which has not been deployed. See the Phase 7 section for current evidence and deployment limitations.
+Current status: Phase 8 shared-data quality review completed. Shared MySQL remains operational. Existing synthetic history is preserved; eight historically unsupported demonstration windows were withdrawn using the supported lifecycle. No new attendance was inserted because both current and future term previews contain no safely eligible missing sessions. Phase 7 central PIN shared activation still awaits its separate guard migration approval.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.
 
@@ -2615,3 +2615,126 @@ Camera startup remains manually confirmed by the user. Physical scanning of a ge
 No shared writes, sample generation, maintenance, migrations, external notifications or blockchain delivery ran in Phase 7. No dependencies, authentication settings, global timezone or academic relationships changed. Both repositories started clean at backend `1142831` and frontend `f3a5289` on `shereen`; existing work is preserved. Only M2 implementation, its tests/documentation and minimal M2 navigation/registration were changed. No staging, commit or push was performed. The shared database remains the normal operational default. Central PIN shared activation awaits the separate migration approval; this is a deployment boundary, not a claim of complete shared central PIN integration.
 
 Final Phase 7 checks: all twenty new frontend checks passed after the final keyboard navigation refinement. TypeScript and Vite production build passed; only the existing non-failing bundle-size warning remains. All fifteen changed/new M2 PHP files passed syntax checks, Pint checks passed after formatting the two affected M2 files, and both Git whitespace checks passed. OpenAPI contains exactly 23 operations with corrected central/check-in, overview and record-detail response examples. Temporary read-only review servers were stopped; no continuous scheduler was enabled.
+
+
+## Phase 8 — Shared demonstration-data quality and account coverage
+
+### Actual academic progress and target
+
+The operational default remained `mysql`, database `attendchain`, using the existing ignored environment configuration. Shared server reference `2026-12-06 23:38:15 UTC` equals **7 December 2026, 07:38:15 Asia/Kuala_Lumpur**. The final integrity check at 07:46:41 Malaysia still identified term `2026-10` (ID 2), Week 10, **7–13 December 2026**. Academic weeks remain seven-day blocks anchored to the existing term start, 5 October 2026. `M2_ACADEMIC_TIME_SEMANTICS=malaysia_wall_clock` remains unchanged. No system, database, global Laravel or academic dates were changed.
+
+The current term has 20 materialised published sessions: 12 already have frozen attendance; six missing sessions (1113, 1123, 1114, 1124, 1115, 1125) lack sufficient historical eligibility evidence; two sessions (1108, 1118) precede the term start. It has no materialised current/upcoming Week 10 session. No completed attendance can safely be added to this timetable. Both read-only previews and the final repeated preview proposed zero windows, zero records and zero new generation-history events. An empty plan was not represented as a successful insertion.
+
+The next published term `202701` (ID 1) starts **18 January 2027** and ends 25 April 2027. Its 1,108 materialised sessions are future sessions, and its academic progress is Week 0 on the reference date. They remain untouched for normal future attendance. Do not change dates or memberships to populate charts.
+
+### Named accounts: actual coverage rather than manufactured data
+
+All three named existing accounts are active and authenticated through the existing `/api/auth/dev-login` route with JWTs retained only in process memory. Existing roles/profile assignments were not altered.
+
+| Account | Actual scope | Before/new/final attendance coverage |
+|---|---|---|
+| `ooijk-wm23@student.tarc.edu.my` | Student ID 1, number 2509855, cohort 1 / RSD programme / faculty 1; membership is academic group 1 in future term `202701`. Five subjects, 12 teaching classes, 169 accessible future sessions. | 0 / 0 / 0 own records. Overview returns five real subjects with null percentages and accurate no-data weeks. History/summary are empty. |
+| `awks@tarc.edu.my` | Active tutor profile 1, staff number 8787, faculty 1. One subject BMCS2063, 11 teaching classes, 156 future sessions in `202701`. | 0 / 0 / 0 assigned attendance records. Historical records from an unrelated tutor remain forbidden. |
+| `focs@tarc.edu.my` | Active `admin` role, admin profile 1, faculty 1. Database assignment spans 81 classes / 11 subjects; populated attendance concerns two classes / two subjects. | 48 / 0 / 48 faculty-authorised records over 12 attendance sessions, including 32 retained withdrawn records. No personal admin attendance exists. |
+
+The named tutor does teach the named student in future term BMCS2063 classes, including class 11's lecture on 18 January 2027 at 10:00 Malaysia, class 2's practical on 19 January at 14:00 and class 1's tutorial on 21 January at 14:00. These dates are upcoming, not live on 7 December. Existing demonstration pair `tutor.ong@tarc.edu.my` / `student.hui@tarc.edu.my` has historical current-term relationships, but no materialised upcoming current-term session. Until a genuine eligible time window exists, use the previously documented isolated live QR/PIN demonstration procedure. No fixtures were created for a shared manual demonstration during Phase 8.
+
+### Whole-dataset review and supported withdrawal
+
+Reviewed all **12 attendance windows, 48 attendance records, 116 original history events and zero PIN-attempt rows**. All 48 records have positive `m2-timetable-demo-v1` synthetic provenance. No records were classified as genuine or uncertain-origin. Current academic roster, tutor, schedule, outcome/timestamp and duplicate checks passed; 22 deployed foreign keys were inspected with zero orphan references. Each window contains its complete four-student frozen roster. Student profile 54 has no linked login user, so its attendance can be viewed by authorised staff but no personal login was fabricated.
+
+A stricter historical check found that the class-to-group links for the first eight windows were recorded on 21 November, after their October lesson dates. Thus **32 records in Weeks 1–4 lack sufficient historical class-group evidence**. They were not treated as proven genuine or silently repaired. A protected read-only preview identified precisely windows 1–8 and run `92c3b9f9-fd28-48b8-bb03-8adca0e2502c`; every row was synthetic and every event was demonstration/system history. No operational staff activity was present.
+
+Under the user's explicit scoped demonstration-data improvement approval, the existing `AttendanceSampleDataService::withdraw` mechanism suspended those eight windows and appended one `attendance.demo.withdrawn` event per window. The transaction preserved all 32 rows and their outcomes, verification states, original timestamps and immutable history. These windows remain reserved, not eligible for replacement/backfill; official attendance metrics exclude suspended windows. Repeating withdrawal appended zero additional events. No destructive replacement or historical audit rewrite occurred.
+
+The other **16 demonstration records** in Weeks 8–9 passed the inspected historical and lifecycle consistency checks and were retained. Existing generated timing is visibly repetitive: 38 Present check-ins occur exactly at class start, four Late check-ins at start +20 minutes, and 44 verification timestamps at end +30 seconds. These are valid synthetic timestamps, not evidence of real actions. The supported correction method changes outcomes under tutor authorisation and the 10-day limit; it does not offer a system sample-timestamp refinement operation. Withdrawal preserves and reserves windows rather than replacing them. Therefore existing timing was not directly overwritten or falsely described as naturally varied. Historical timestamp refinement/replacement remains unsupported in the current lifecycle; no extra artificial correction history was generated.
+
+### Persisted before-and-after evidence
+
+| M2 table | Before | Inserted rows | After |
+|---|---:|---:|---:|
+| attendance_windows | 12 | 0 | 12 (eight suspended) |
+| attendance_records | 48 | 0 | 48 |
+| attendance_record_changes | 116 | 8 withdrawal events | 124 |
+| attendance_pin_attempts | 0 | 0 | 0 |
+
+Present **38**, Late **4**, Absent **6**, Excused **0** remain unchanged. Verified **44**, Pending **4** remain unchanged. No approved leave was fabricated. The 16 non-withdrawn records comprise 14 Present and two Absent, with 14 Verified and two Pending. Four non-withdrawn windows remain; official calculations still require an entirely verified finalised window, so record-level Verified is not sufficient by itself.
+
+| Academic week | Retained records | Non-withdrawn records |
+|---|---:|---:|
+| 1 | 8 | 0 |
+| 2 | 8 | 0 |
+| 3 | 8 | 0 |
+| 4 | 8 | 0 |
+| 8 | 8 | 8 |
+| 9 | 8 | 8 |
+| Other weeks | 0 | 0 |
+
+BMIT3173 / class 80 and BMCS2013 / class 81 each retain 24 records; eight per subject/class remain non-withdrawn. Student IDs 51, 52, 53 and 54 each retain 12 records, including four non-withdrawn. These scopes overlap: admin/tutor/student totals must not be added together. Weeks without valid records remain no-data rather than hardcoded chart values.
+
+### Generator improvements and actual source changes
+
+`app/Services/Attendance/AttendanceSampleDataService.php` remains the only sample-generation service. `plan` now also requires class-group link creation/update evidence to predate each historical lesson; current membership alone is insufficient. MySQL evidence uses `UNIX_TIMESTAMP` to compare instants correctly despite connection timezone. Existing tutor/roster, term, publication, cancellation, future cutoff, leave and existing-window checks remain active.
+
+New plans use deterministic independent hash samples for student profiles, per-student/session outcomes, window opening time, check-in time and verification delay. `variation(key, range)` is a bounded repeatable sample helper, **never an operational credential generator**. Student patterns no longer depend on fixed roster position or alternating academic weeks. Present timestamps vary within the simulated opening/late period; Late timestamps fall strictly after +15 minutes and before closure; Absent/Excused have no check-in. Simulated verification varies 1–59 seconds after closure, and the existing one-minute completed-session cutoff prevents future verification timestamps. Earlier historical sessions remain verified, while current-week plans may include mixed verification.
+
+`plan` includes `openedAt`, `checkedIn`, `verifiedAt` per proposed row, includes those values in the exact plan hash and reports `history_records` plus `distribution_version: 2`. `generate` uses the approved proposed values and retains version metadata under immutable demo provenance. Existing records are always skipped, not recalculated. The `withdraw` implementation itself was not changed. Full frozen rosters remain mandatory. No target-selection options were added because the actual relationship inspection conclusively found no eligible missing historical sessions; adding selectors could not make future academic data historical.
+
+`tests/Feature/Attendance/AttendanceSampleDataTest.php` adds coverage for future-term accounts, historical class-group proof, reproducible varied timestamps, plan counts, synthetic origin, timestamp validity and idempotency. Existing historical fixtures now date their class-group links consistently. `tests/Feature/Attendance/AttendanceCompletionTest.php` updates only its M2 historical fixture helper for the same evidence requirement. Other modules' tests and implementation remain unchanged. No frontend files or dependencies changed.
+
+### Safety snapshot, recovery and shared write boundaries
+
+An encrypted M2-only snapshot was prepared outside both repositories:
+
+`C:\Users\shirl\AppData\Local\AttendChain\M2Backups\phase8-7c256d2e94b9443685a08d3d1e9d551c\m2-before.dpapi`
+
+It contains the four M2 tables' rows and schema, target identity and table fingerprints; it does not copy full user/academic tables. The folder ACL is restricted to the current Windows user and SYSTEM. Windows DPAPI CurrentUser encryption was used, and decryption was checked against the in-memory original SHA-256. This verifies recoverable snapshot bytes, **not a full database restore rehearsal**. Recovery requires that Windows user profile; protect it accordingly. The same protected folder retains the previous SQL export and fingerprint metadata.
+
+All shared write preconditions were checked against the captured baseline before the transaction. A query guard allowed only the required `attendance_windows` updates and `attendance_record_changes` inserts. No attendance outcome/verification or roster changes were permitted. Any unexpected write/state would roll back the transaction. Recovery must never restore the whole shared database over concurrent team work. For withdrawal errors, inspect the affected eight M2 windows and append-only evidence first; there is no automatic destructive restore or unsupported unsuspend/replacement operation. No recovery was needed.
+
+All 48 base tables were fingerprinted before and after. Only attendance_windows and attendance_record_changes differed as expected. Every other table, including attendance_records and attendance_pin_attempts, had the same count and SHA-256. Existing event content remains immutable. No schema migration, seeder, shared maintenance, external notification or blockchain delivery was run. External audit delivery remains disabled and demonstration history retains its permanent synthetic-delivery exclusion. Delivery status `pending` is local durable state, not evidence of anchoring or an enabled sender.
+
+The additional Phase 7 guard migration `2026_12_07_000403_create_m2_check_in_guards_table.php` remains absent on shared MySQL. Phase 8 population approval did not authorise it. Shared central PIN activation therefore remains gated; no schema SQL or migration was changed in Phase 8.
+
+### Actual API verification and demonstration boundaries
+
+Existing development authentication returned HTTP 200 for all three named accounts and existing demonstration users `student.wei`, `student.hui`, `student.tan` and `tutor.ong` at their existing `tarc.edu.my` addresses. Requests went through Laravel's HTTP kernel with existing JWT middleware and shared MySQL inside a server-enforced read-only transaction. Process-only array session/cache stores prevented shared cache/session writes. No tokens were printed or saved, and no authentication bypass was added.
+
+Named student `/attendance/my-overview`, `/attendance/my-records`, `/attendance/records` and `/attendance/analytics-summary` returned HTTP 200 with accurate empty attendance data; its five actual subjects remain visible with null rates. Access to another student's record 1 returned 403. Named tutor listing returned 156 assigned future sessions and empty historical records; accessing unrelated historical session 1109's roster returned 403. Admin record listing returned 48 authorised records and analytics returned eight student/class groups. Missing authentication returned 401.
+
+The existing demonstration students retain twelve own history rows each; withdrawn evidence remains accessible but excluded from official totals. Existing demonstration tutor retains access to all 48 assigned historical records. These checks verify API authentication/authorisation and persisted shared data; they do not claim browser login or visual Overview/History rendering. No physical QR scan was repeated. The frontend's actual API clients continue to consume these existing response contracts; no frontend mock values were introduced.
+
+### Targeted tests and SQL submission export
+
+Targeted isolated verification passed **38 sample-data tests / 300 assertions** and **12 directly affected completion/export tests / 42 assertions**: **50 executions / 342 assertions**, across SQLite and guarded local MariaDB. The export checks include replaying generated INSERT statements into the isolated local MariaDB fixture with foreign keys enforced. No full backend/frontend suites were rerun, and no automated tests targeted shared MySQL.
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceSampleDataTest.php tests/Feature/Attendance/AttendanceMySqlSampleDataTest.php
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceCompletionTest.php tests/Feature/Attendance/AttendanceMySqlCompletionTest.php --filter 'test_dynamic_progress_advances_without_code_changes|test_unchanged_historical_membership_is_required|test_dynamic_command_resolves_single_current_published_term|test_out_of_term_session_is_never_seeded|test_sql_export_is_m2_only_without_credentials_or_user_details|test_sql_export_is_executable_and_does_not_disable_foreign_keys'
+# These sample-data invocations are READ-ONLY previews (no --apply):
+& C:\xampp\php\php.exe artisan attendance:sample-data --connection=mysql --term=2
+& C:\xampp\php\php.exe artisan attendance:sample-data --connection=mysql --term=1
+```
+
+For a future genuinely nonempty eligible plan, follow the existing exact target/hash/run guarded generation command. Do not reuse a stale plan or insert into a future session. The Phase 8 applied operation was withdrawal only, equivalent to the existing guarded `attendance:sample-data --connection=mysql --withdraw --run=92c3b9f9-fd28-48b8-bb03-8adca0e2502c --target=<verified-target> --demo-database --apply` after its inspected preview. Repeated application preserves history and is idempotent.
+
+The existing `AttendanceSampleSqlExporter` regenerated `database/sql/module2_sample_data.sql` read-only from shared MySQL. It contains the 12 synthetic windows, 48 synthetic records and 124 demo events, including withdrawal state/evidence; it does not pretend those withdrawn records are reportable. It exports no users, academic tables, authentication secrets or active QR/PIN credentials. The previous export is retained only in the protected recovery folder. Schema SQL is unchanged. SQL export SHA-256: `dbc0a259e10cc544e918e626b707b26cae1afbf4141e0765c3a26f35593b3188`.
+
+The export is an assignment artifact for an empty approved M2 schema with matching academic foreign keys; it was **not replayed into shared MySQL**. For a new protected export path, use the existing command with separately quoted PowerShell arguments:
+
+```powershell
+$outputFile = Join-Path $env:LOCALAPPDATA 'AttendChain\M2Backups\<existing-protected-folder>\new-export.sql'
+& C:\xampp\php\php.exe artisan attendance:export-samples --connection=mysql --target=<verified-target> "--output=$outputFile"
+```
+
+The command refuses to overwrite an output file. The export was inspected for M2-only rows and retains the original schema column order. Browser rendering and physical QR verification remain separate manual activities. No claim is made that the named future-term accounts now have historical attendance or that all desired natural variation has been applied to immutable existing samples.
+
+
+Phase 8 final evidence: the exporter output was additionally compared read-only against **every actual exported column/value** for all 184 INSERT statements (12 windows + 48 records + 124 events); all matched shared MySQL. SHA-256 of the original 116 history events remains identical to the pre-operation snapshot. The short-session regression confirms Present timestamps are capped before closure even when the lesson is shorter than the late grace period. All three changed PHP files pass syntax and Pint checks; Git whitespace checks pass.
+
+Actual existing demo API metrics after withdrawal: student.hui has three official records (one Present, two Absent), overall **33.33%**, BMIT3173 **50%**, BMCS2013 **0%**, punctuality **100%** for its real check-in denominator and a below-threshold result. Student.wei and student.tan each have three official Present records, overall and both subject rates **100%**. These values are calculated from persisted records, not set as targets. All three retain twelve own historical records. Student.hui's record 46 and its change-history endpoint returned HTTP 200; another student's record returned 403. Tutor.ong's actual historical roster endpoint for session 1116 returned all four records. No browser-rendering claim is made.
+
+The existing overview field `pending_sessions` retains its prior non-reportable-record meaning, as described by the frontend's “not yet reportable” text; it includes retained withdrawn evidence. It must not be interpreted as the database verification-status Pending count. Actual verification distributions are reported separately above. No reporting calculation/contract was changed during Phase 8.
+
+Final file inventory is limited to this guide, `app/Services/Attendance/AttendanceSampleDataService.php`, `tests/Feature/Attendance/AttendanceSampleDataTest.php`, `tests/Feature/Attendance/AttendanceCompletionTest.php` and `database/sql/module2_sample_data.sql`. No new project files were created. Backend began at `da03a4e`, frontend at `3c3f8a3`, both on `shereen` with clean working trees. Frontend remains clean and both HEADs remain unchanged; no stage/commit/push occurred. The existing schema SQL, environment configuration, authentication and other modules are unchanged. No unsafe insertion was forced to overcome academic-data limitations.

@@ -27,7 +27,7 @@ class AttendanceSampleDataTest extends AttendanceTestCase
         parent::setUp();
         CarbonImmutable::setTestNow('2026-12-06 12:00:00 UTC');
         $this->samples = app(AttendanceSampleDataService::class);
-        foreach (['classes', 'student_group'] as $table) {
+        foreach (['classes', 'student_group', 'class_groups'] as $table) {
             DB::table($table)->update(['created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00']);
         }
     }
@@ -221,5 +221,71 @@ class AttendanceSampleDataTest extends AttendanceTestCase
         $this->artisan('attendance:sample-data', ['--connection' => 'm2_test', '--term' => $this->termId,
             '--reference' => '2026-12-22'])->assertSuccessful();
         $this->assertSame(0, AttendanceWindow::count());
+    }
+
+    public function test_historical_class_group_links_must_predate_the_lesson(): void
+    {
+        DB::table('class_groups')->update(['updated_at' => '2030-01-01 00:00:00']);
+        $p = $this->preview()['summary'];
+        $this->assertSame(0, $p['records']);
+        $this->assertSame([$this->session->id], $p['skipped']['historical_eligibility_not_established']);
+        $this->assertSame(0, AttendanceWindow::count());
+    }
+
+    public function test_varied_timestamps_are_repeatable_valid_and_included_in_the_preview(): void
+    {
+        for ($n = 0; $n < 19; $n++) {
+            $id = $this->row('students', ['user_id' => $this->user('student')->id, 'cohort_id' => $this->student->student->cohort_id,
+                'student_number' => 'VARIED'.$n]);
+            $this->row('student_group', ['student_id' => $id, 'academic_group_id' => $this->groupId, 'academic_term_id' => $this->termId]);
+        }
+        DB::table('student_group')->update(['created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00']);
+        $p = $this->preview();
+        $this->assertSame($p['summary']['plan_hash'], $this->preview()['summary']['plan_hash']);
+        $this->assertSame(2 + 20 + $p['summary']['verification']['verified'], $p['summary']['history_records']);
+        $this->generate($p);
+        $records = AttendanceRecord::with('window')->get();
+        $this->assertSame(20, $records->count());
+        $this->assertGreaterThan(3, $records->whereNotNull('checked_in_at')->pluck('checked_in_at')->unique()->count());
+        $this->assertGreaterThan(3, $records->whereNotNull('verified_at')->pluck('verified_at')->unique()->count());
+        foreach ($records as $r) {
+            $this->assertSame(2, $r->academic_snapshot['demo']['distribution_version']);
+            if ($r->outcome->value === 'present') {
+                $this->assertTrue($r->checked_in_at->betweenIncluded($r->window->first_opened_at, $r->window->late_deadline_at));
+            } elseif ($r->outcome->value === 'late') {
+                $this->assertTrue($r->checked_in_at->gt($r->window->late_deadline_at) && $r->checked_in_at->lt($r->window->closed_at));
+            } else {
+                $this->assertNull($r->checked_in_at);
+            }
+            $this->assertTrue($r->verified_at->gt($r->recorded_at));
+            $this->assertNull($r->recorded_by_user_id);
+        }
+        $this->assertSame(0, $this->preview()['summary']['records']);
+    }
+
+    public function test_future_term_accounts_receive_no_fabricated_historical_attendance(): void
+    {
+        DB::table('academic_terms')->where('id', $this->termId)->update(['start_date' => '2099-01-01', 'end_date' => '2099-04-30']);
+        $this->session->update(['session_date' => '2099-01-06', 'starts_at' => '2099-01-06 10:00:00', 'ends_at' => '2099-01-06 12:00:00']);
+        $p = $this->samples->plan($this->termId)['summary'];
+        $this->assertSame(0, $p['current_academic_week']);
+        $this->assertSame(0, $p['records']);
+        $this->assertSame([$this->session->id], $p['skipped']['outside_week_range']);
+        $this->assertSame(0, AttendanceRecord::count());
+    }
+
+    public function test_short_sessions_never_generate_checkins_after_closure(): void
+    {
+        $this->session->update(['ends_at' => '2026-12-06 10:01:00']);
+        $p = $this->preview();
+        $this->assertSame(1, $p['summary']['records']);
+        $row = $p['rows'][0];
+        $this->assertNotSame('late', $row['outcome']);
+        if ($row['checkedIn'] !== null) {
+            $this->assertTrue($row['checkedIn']->lt($row['schedule']['ends_at']));
+            $this->assertTrue($row['checkedIn']->gte($row['openedAt']));
+        } else {
+            $this->assertContains($row['outcome'], ['absent', 'excused']);
+        }
     }
 }
