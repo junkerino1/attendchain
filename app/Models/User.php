@@ -83,6 +83,19 @@ class User extends Authenticatable
         return $this->hasMany(ParentLinkInvitation::class, 'created_by_user_id');
     }
 
+    /** Identity fields consumed by the browser after either sign-in method. */
+    public function portalIdentity(): array
+    {
+        [$number, $faculty] = match ($this->role) {
+            UserRole::Student => [$this->student?->student_number, $this->student?->cohort?->programme?->faculty?->code],
+            UserRole::Tutor => [$this->tutor?->staff_number, $this->tutor?->faculty?->code],
+            UserRole::Admin => [$this->admin?->staff_number, $this->admin?->faculty?->code],
+            default => [null, null],
+        };
+
+        return $this->only(['id', 'name', 'email', 'role']) + ['id_number' => $number, 'faculty' => $faculty];
+    }
+
     protected function casts(): array
     {
         return [

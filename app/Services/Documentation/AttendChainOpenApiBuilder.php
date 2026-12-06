@@ -12,6 +12,9 @@ namespace App\Services\Documentation;
 use App\Models\ClassReplacementRequest;
 use App\Models\LeaveRequest;
 use App\Models\Log;
+use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\RequireApiAdmin;
+use App\Http\Middleware\RequireApiTeachingStaff;
 use App\Models\NotificationRecord;
 use App\Models\ParentLinkInvitation;
 
@@ -34,7 +37,7 @@ class AttendChainOpenApiBuilder
                 ],
             ],
             'tags' => config('swagger.tags', []),
-            'paths' => array_merge(
+            'paths' => $this->withPortalRoles(array_merge(
                 $this->buildTimetablePaths(),
                 $this->buildStaffingAndVenuePaths(),
                 $this->buildAnalyticsPaths(),
@@ -46,7 +49,8 @@ class AttendChainOpenApiBuilder
                 $this->buildClassReplacementPaths(),
                 $this->buildBlockchainAuditPaths(),
                 $this->buildUserAndParentLinkPaths(),
-            ),
+                AcademicApiPaths::build(),
+            )),
             'components' => [
                 'securitySchemes' => $this->buildSecuritySchemes(),
                 'schemas' => $this->buildSchemas(),
@@ -58,11 +62,44 @@ class AttendChainOpenApiBuilder
     /**
      * @return array<string, mixed>
      */
+    private function withPortalRoles(array $paths): array
+    {
+        foreach (Route::getRoutes() as $route) {
+            $uri = '/'.$route->uri();
+            $uris = str_ends_with($uri, '/{faculty_code?}')
+                ? ['/api/tutor', '/api/tutor/{faculty_code}'] : [$uri];
+            $roles = ['admin', 'tutor', 'student', 'parent'];
+            foreach ($route->gatherMiddleware() as $middleware) {
+                if ($middleware === RequireApiAdmin::class) {
+                    $roles = ['admin'];
+                } elseif ($middleware === RequireApiTeachingStaff::class) {
+                    $roles = ['admin', 'tutor'];
+                } elseif (str_starts_with($middleware, 'attendchain.role:')) {
+                    $roles = array_values(array_intersect($roles, explode(',',
+                        str_replace('faculty_admin', 'admin', substr($middleware, strlen('attendchain.role:'))))));
+                }
+            }
+            foreach ($uris as $path) {
+                foreach ($route->methods() as $method) {
+                    $key = strtolower($method);
+                    if (isset($paths[$path][$key])) {
+                        $paths[$path][$key]['x-portal-roles'] = match ($path) {
+                            '/api/timetables' => ['admin', 'student', 'tutor'],
+                            '/api/student/academic-group' => ['admin', 'student'],
+                            '/api/users/parent-links' => ['admin', 'student', 'parent'],
+                            '/api/users/parent-links/verify' => ['admin', 'parent'],
+                            default => $roles,
+                        };
+                    }
+                }
+            }
+        }
+
+        return $paths;
+    }
+
     private function buildInfo(): array
     {
-        $demoTokens = array_keys((array) config('attendchain.demo_auth.api_tokens', []));
-        $internalToken = (string) config('attendchain.integration.internal_api_token', 'attendchain-internal-dev-token');
-
         return [
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
             'version' => (string) config('swagger.version', '1.0.0'),
@@ -72,8 +109,6 @@ class AttendChainOpenApiBuilder
                 'Modules 6 (`/api/audit-logs*`) & 7 (`/api/users*`) JSON responses use `StandardApiResponseMiddleware` (`StandardApiEnvelope`): `{ "status": <http_code>, "title": <string>, "desc": <string>, "ip_addr": <string>, "timestamp": <ISO-8601 UTC>, "data": <payload> }`, echo an `X-Request-Id` correlation header (accepting `X-Request-Id` header or IFA `request_id`/`timestamp` parameters), and enforce per-endpoint rate limiting (`429 Too Many Requests` with `Retry-After`).',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
                 '- **Active JWT / Token Flow**: Sign in via `POST /api/auth/dev-login` (with `{ "email": "admin@tarc.edu.my" }` or `"parent.lim@tarc.edu.my"`) or `POST /api/auth/google`, or issue a per-user API token via `php artisan api:issue-token {user_id}`.',
-                '- **Internal Microservice Dispatch Token**: `' . $internalToken . '` (`ATTENDCHAIN_INTERNAL_API_TOKEN`)',
-                '- **Legacy Reference Tokens**: `' . implode('`, `', $demoTokens) . '`',
             ]),
         ];
     }
@@ -105,7 +140,8 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Generate timetable draft for an academic term',
-                    'description' => 'Runs the constraint solver for the specified `term_code` (and optional `academic_level`) and stores a new draft version. Note: bearer token check is currently disabled in `GenerateTimetableController`.',
+                    'description' => 'Runs the constraint solver for the specified `term_code` (and optional `academic_level`) and stores a new draft version. Requires an administrator bearer token.',
+                    'security' => $this->bearerSecurity(),
                     'requestBody' => $this->jsonRequestBody('GenerateTimetableRequest', true),
                     'responses' => [
                         '201' => $this->jsonResponse('Timetable draft generated', 'GenerateTimetableResponse'),
@@ -118,7 +154,7 @@ class AttendChainOpenApiBuilder
                 'delete' => [
                     'tags' => [$tag],
                     'summary' => 'Delete an unused timetable draft',
-                    'description' => 'Deletes a timetable draft and its slots provided it is still in `draft` status and has no dated class sessions. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Deletes a timetable draft and its slots provided it is still in `draft` status and has no dated class sessions. Requires an administrator bearer token.',
                     'security' => $this->bearerSecurity(),
                     'parameters' => [
                         $this->pathParam('draft', 'integer', 'Timetable draft ID', 1),
@@ -143,39 +179,11 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/teacher/eligibility' => [
-                'get' => [
-                    'tags' => [$tag],
-                    'summary' => 'List eligible courses for a teacher',
-                    'description' => 'Returns courses a teacher is qualified to teach across all terms. Requires `TIMETABLE_API_TOKEN`.',
-                    'security' => $sec,
-                    'parameters' => [
-                        $this->queryParam('teacher_id', 'integer', 'Existing teacher ID', true, 1),
-                    ],
-                    'responses' => [
-                        '200' => $this->jsonResponse('Teacher eligibility list retrieved', 'TeacherEligibilityListResponse'),
-                        '401' => $this->errorRef('Unauthorized'),
-                        '422' => $this->errorRef('ValidationError'),
-                    ],
-                ],
-                'post' => [
-                    'tags' => [$tag],
-                    'summary' => 'Grant teacher eligibility for a course',
-                    'description' => 'Idempotently records that a teacher is eligible to teach a course. Requires `TIMETABLE_API_TOKEN`.',
-                    'security' => $sec,
-                    'requestBody' => $this->jsonRequestBody('TeacherEligibilityRequest', true),
-                    'responses' => [
-                        '200' => $this->jsonResponse('Eligibility saved', 'TeacherEligibilityMutationResponse'),
-                        '401' => $this->errorRef('Unauthorized'),
-                        '422' => $this->errorRef('ValidationError'),
-                    ],
-                ],
-            ],
             '/api/course/assign' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Assign lecturer and tutor list to a course offering',
-                    'description' => 'Assigns the lecturer and distributes tutorial/practical groups across the specified tutor IDs. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Assigns the lecturer and distributes tutorial/practical groups across the specified tutor IDs. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('CourseAssignRequest', true),
                     'responses' => [
@@ -189,7 +197,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Assign a tutor to a specific teaching class group',
-                    'description' => 'Reassigns tutorial/practical sections for the teaching class group. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Reassigns tutorial/practical sections for the teaching class group. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('ClassAssignRequest', true),
                     'responses' => [
@@ -203,7 +211,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Create a new teaching venue',
-                    'description' => 'Creates a venue (`hall`, `classroom`, or `lab`) with a unique code. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Creates a venue (`hall`, `classroom`, or `lab`) with a unique code. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenuePayload', true),
                     'responses' => [
@@ -215,7 +223,7 @@ class AttendChainOpenApiBuilder
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Update an existing venue by code',
-                    'description' => 'Updates `venue_type`, `capacity`, and `access_type` for an existing venue identified by `code`. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Updates `venue_type`, `capacity`, and `access_type` for an existing venue identified by `code`. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenuePayload', true),
                     'responses' => [
@@ -229,7 +237,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Schedule a dated closure for a venue',
-                    'description' => 'Records a dated unavailability window (`Y-m-d H:i:s`) for a venue identified by `code`. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Records a dated unavailability window (`Y-m-d H:i:s`) for a venue identified by `code`. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenueUnavailabilityRequest', true),
                     'responses' => [
@@ -427,7 +435,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List children linked to the authenticated parent',
-                    'description' => 'Returns only students explicitly linked to the signed-in `parent` account (`demo-parent-lim-token` or `demo-parent-tan-token`). Strictly enforces parent role & BOLA boundary.',
+                    'description' => 'Returns only students explicitly linked to the signed-in `parent` account. Strictly enforces parent role & BOLA boundary.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Linked student list', 'ParentStudentListResponse'),
@@ -600,7 +608,10 @@ class AttendChainOpenApiBuilder
                     'summary' => 'Submit a student leave application',
                     'description' => 'Validates enrollment, date window, overlapping leaves, and quota balance, sanitizes inputs, and reserves `pending_days` on `LeaveQuota`. State transitions (`pending` -> `approved`/`rejected`/`cancelled`) are managed via State Pattern. Allowed roles: `student`, `faculty_admin`.',
                     'security' => $sec,
-                    'requestBody' => $this->jsonRequestBody('StoreLeaveRequestPayload', true),
+                    'requestBody' => ['required' => true, 'content' => [
+                        'application/json' => ['schema' => ['$ref' => '#/components/schemas/StoreLeaveRequestPayload']],
+                        'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/StoreLeaveRequestPayload']],
+                    ]],
                     'responses' => [
                         '201' => $this->jsonResponse('Leave application submitted', 'LeaveRequestSingleResponse'),
                         '401' => $this->errorRef('Unauthorized'),
@@ -1648,11 +1659,19 @@ class AttendChainOpenApiBuilder
      */
     private function jsonResponse(string $description, string $schemaName): array
     {
+        $schema = ['$ref' => '#/components/schemas/'.$schemaName];
+        if (! str_contains($schemaName, 'Envelope')) {
+            $schema = ['allOf' => [
+                ['$ref' => '#/components/schemas/AcademicResponse'],
+                ['type' => 'object', 'properties' => ['data' => $schema]],
+            ]];
+        }
+
         return [
             'description' => $description,
             'content' => [
                 'application/json' => [
-                    'schema' => ['$ref' => '#/components/schemas/' . $schemaName],
+                    'schema' => $schema,
                 ],
             ],
         ];
@@ -1855,6 +1874,29 @@ class AttendChainOpenApiBuilder
     private function buildSharedSchemas(): array
     {
         return [
+            'AcademicResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'integer'], 'success' => ['type' => 'boolean'],
+                    'message' => ['type' => 'string'], 'data' => ['type' => 'object', 'nullable' => true],
+                    'meta' => ['type' => 'object', 'properties' => ['timestamp' => ['type' => 'string', 'format' => 'date-time']]],
+                ],
+            ],
+            'PortalSession' => [
+                'type' => 'object',
+                'properties' => [
+                    'access_token' => ['type' => 'string'],
+                    'token_type' => ['type' => 'string', 'example' => 'Bearer'],
+                    'expires_in' => ['type' => 'integer', 'description' => 'Lifetime in seconds'],
+                    'user' => ['type' => 'object', 'properties' => [
+                        'id' => ['type' => 'integer'], 'name' => ['type' => 'string'],
+                        'email' => ['type' => 'string', 'format' => 'email'],
+                        'role' => ['type' => 'string', 'enum' => ['admin', 'tutor', 'parent', 'student']],
+                        'faculty' => ['type' => 'string', 'nullable' => true],
+                        'id_number' => ['type' => 'string', 'nullable' => true],
+                    ]],
+                ],
+            ],
             'ErrorMessage' => [
                 'type' => 'object',
                 'properties' => [
@@ -1925,40 +1967,6 @@ class AttendChainOpenApiBuilder
                     'deleted_slots' => ['type' => 'integer'],
                 ],
             ],
-            'TeacherEligibilityListResponse' => [
-                'type' => 'object',
-                'properties' => [
-                    'status' => ['type' => 'string', 'example' => 'success'],
-                    'teacher_id' => ['type' => 'integer'],
-                    'courses' => [
-                        'type' => 'array',
-                        'items' => [
-                            'type' => 'object',
-                            'properties' => [
-                                'course_id' => ['type' => 'integer'],
-                                'code' => ['type' => 'string'],
-                                'name' => ['type' => 'string'],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'TeacherEligibilityRequest' => [
-                'type' => 'object',
-                'required' => ['teacher_id', 'course_id'],
-                'properties' => [
-                    'teacher_id' => ['type' => 'integer', 'example' => 1],
-                    'course_id' => ['type' => 'integer', 'example' => 1],
-                ],
-            ],
-            'TeacherEligibilityMutationResponse' => [
-                'type' => 'object',
-                'properties' => [
-                    'status' => ['type' => 'string', 'example' => 'success'],
-                    'teacher_id' => ['type' => 'integer'],
-                    'course_id' => ['type' => 'integer'],
-                ],
-            ],
             'CourseAssignRequest' => [
                 'type' => 'object',
                 'required' => ['offering_code', 'tutors'],
@@ -1979,10 +1987,10 @@ class AttendChainOpenApiBuilder
             ],
             'ClassAssignRequest' => [
                 'type' => 'object',
-                'required' => ['class_id', 'teacher_id'],
+                'required' => ['class_id', 'tutor_id'],
                 'properties' => [
                     'class_id' => ['type' => 'integer', 'example' => 2],
-                    'teacher_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 3],
+                    'tutor_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 3],
                 ],
             ],
             'ClassAssignResponse' => [
@@ -1990,7 +1998,7 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'status' => ['type' => 'string', 'example' => 'success'],
                     'class_id' => ['type' => 'integer'],
-                    'teacher_id' => ['type' => 'integer'],
+                    'tutor_id' => ['type' => 'integer'],
                     'updated_class_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
                 ],
             ],
