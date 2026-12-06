@@ -27,6 +27,24 @@ class QrCheckInStrategy implements AttendanceCheckInStrategy
             'rotation_seconds' => 30];
     }
 
+    /** Lookup hint only; valid() must authenticate it before any attendance write. */
+    public function windowHint(string $credential): ?int
+    {
+        if (strlen($credential) > 512) {
+            return null;
+        }
+        $parts = explode('.', $credential);
+        if (count($parts) !== 2) {
+            return null;
+        }
+        $payload = base64_decode($parts[0], true);
+        if ($payload === false || ! preg_match('/^([1-9][0-9]{0,17}):[0-9]+:[0-9]+:[0-9]+$/D', $payload, $m)) {
+            return null;
+        }
+
+        return (int) $m[1];
+    }
+
     public function valid(AttendanceWindow $window, string $credential, CarbonImmutable $now): bool
     {
         $parts = explode('.', $credential);

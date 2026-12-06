@@ -8,6 +8,7 @@ use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Policies\AttendanceRecordPolicy;
 use App\Policies\AttendanceWindowPolicy;
+use App\Services\Attendance\AttendanceCheckInGuard;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -19,6 +20,11 @@ use Illuminate\Support\ServiceProvider;
 
 class AttendanceServiceProvider extends ServiceProvider
 {
+    public function register(): void
+    {
+        $this->app->singleton(AttendanceCheckInGuard::class);
+    }
+
     public function boot(): void
     {
         // Laravel renders routing exceptions inside its pipeline; register a narrowly scoped M2 boundary.

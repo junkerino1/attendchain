@@ -66,6 +66,19 @@ class AttendanceLifecycleService
 
     public function credentials(User $actor, ClassSession $session, bool $regenerate = false): array
     {
+        return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->credentialsProtected($actor, $session, $regenerate));
+    }
+
+    public function checkIn(User $actor, ClassSession $session, string $method, string $credential): AttendanceRecord
+    {
+        abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
+        $run = fn () => $this->checkInProtected($actor, $session, $method, $credential);
+
+        return $method === 'pin' ? app(AttendanceCheckInGuard::class)->pin($actor, $run) : $run();
+    }
+
+    private function credentialsProtected(User $actor, ClassSession $session, bool $regenerate = false): array
+    {
         $result = $this->locked($session, function ($current, $window) use ($actor, $regenerate) {
             $this->assertTutor($actor, $current, $window);
             $state = $this->selfServiceState($current, $window);
@@ -74,7 +87,7 @@ class AttendanceLifecycleService
             }
             if ($regenerate) {
                 do {
-                    $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                    $pin = app(AttendanceCheckInGuard::class)->newPin();
                 } while (Hash::check($pin, $window->pin_hash));
                 $window->forceFill(['pin_hash' => Hash::make($pin), 'pin_ciphertext' => $pin,
                     'pin_version' => $window->pin_version + 1, 'credential_version' => $window->credential_version + 1])->save();
@@ -91,7 +104,7 @@ class AttendanceLifecycleService
         return $result;
     }
 
-    public function checkIn(User $actor, ClassSession $session, string $method, string $credential): AttendanceRecord
+    private function checkInProtected(User $actor, ClassSession $session, string $method, string $credential): AttendanceRecord
     {
         abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
         $result = $this->locked($session, function ($current, $window) use ($actor, $method, $credential) {
@@ -190,6 +203,11 @@ class AttendanceLifecycleService
     }
 
     public function manual(User $actor, ClassSession $session, int $studentId, string $outcome, string $reason): AttendanceRecord
+    {
+        return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->manualProtected($actor, $session, $studentId, $outcome, $reason));
+    }
+
+    private function manualProtected(User $actor, ClassSession $session, int $studentId, string $outcome, string $reason): AttendanceRecord
     {
         return DB::transaction(function () use ($actor, $session, $studentId, $outcome, $reason) {
             $current = ClassSessionLock::acquire($session->id);

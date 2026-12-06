@@ -2,11 +2,13 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
-Current status: Phase 6 M2 frontend and backend implementation completed within confirmed permissions. Shared MySQL remains operational. Final evidence: 273 backend tests / 1,466 assertions and 33 frontend tests; TypeScript/build pass. See the Phase 6 section for browser evidence, hardware limitations and dynamic Week 10 data.
+Current status: Phase 7 centralised check-in and consolidated My Attendance implemented and tested locally. Shared MySQL remains the operational default. Central QR resolution retains existing storage; central PIN activation requires the prepared M2-only guard migration, which has not been deployed. See the Phase 7 section for current evidence and deployment limitations.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.
 
 ## Table of Contents
+
+- [Phase 7 — Current centralised check-in and My Attendance](#phase-7--current-centralised-check-in-and-my-attendance)
 
 1. [Module Overview and Objectives](#1-module-overview-and-objectives)
 2. [My Individual Contribution](#2-my-individual-contribution)
@@ -2499,3 +2501,117 @@ A phone's localhost is the phone itself. For physical cross-device scanning, use
 Normal operation continues using shared MySQL. Close the disposable test terminals afterward; do not launch normal operation from their test environment. Database population, additional shared writes, sample generation changes, migrations and maintenance remain outside this refinement. No second attendance approach is implemented.
 
 Final refinement verification: TypeScript and the production build passed after the fourteen targeted checks; only the existing non-failing bundle-size warning remains. Git whitespace checks pass. No backend implementation/configuration, routes, dependencies, sample generator, SQL export, migrations or other-module code changed. Only the M2 check-in page, its existing affected tests, one new targeted test file and this previously modified master guide are changed. No accounts/fixtures/attendance were created, no shared maintenance ran and no staging/commit/push occurred. Camera startup is user-confirmed; actual physical attendance QR scanning remains pending.
+
+
+## Phase 7 — Current centralised check-in and My Attendance
+
+This section supersedes earlier descriptions of the normal student session-selection interface. Earlier phases remain as development history and retain their testing evidence. Approach 1 is the previous interface and compatible session-specific API foundation. Approach 2 is now the normal student interface: the student scans a tutor QR or enters a PIN without choosing a session. Tutors still select the class session they manage. Existing authentication, tutor/admin permissions, official reporting rules and historical evidence remain unchanged.
+
+### Centralised request and secure resolution
+
+`POST /api/attendance/check-ins` uses existing JWT/student middleware and accepts only the method and credential. For example, `{"method":"pin","credential":"<six-digit-string>"}` illustrates the shape without publishing a live PIN. Client-supplied student, session, window, outcome and actor identities are prohibited. A public QR envelope may contain a session hint for compatibility; it is never trusted as authority. The backend validates the existing signed QR credential, version, rotation/expiry and the authenticated student's frozen roster before using the existing lifecycle transaction. No new authentication or decorative QR implementation exists.
+
+PIN resolution first applies an authenticated-student five-failed-attempts-per-minute guard, including when no session matches. It searches at most 32 eligible open frozen-roster windows and uses the existing PIN hash checks. Zero matches return a generic 422. Multiple eligible matches return 409 and instruct the student to use QR; the backend never chooses an arbitrary session. Identical PINs on unrelated rosters do not create an ambiguity for the authenticated student. Candidate overflow also fails safely with a QR alternative. Leading zeros are retained as strings. Existing per-window attempt limits remain effective; mixing central and session-specific submissions cannot reset the global counter. Central failures count once, not once per candidate. The route's broader request throttle also remains active.
+
+A database mutex serialises credential opening/regeneration and central PIN resolution through recording. Locks are acquired in credential-guard then attendance-window order. This prevents a concurrent regeneration or newly opened colliding PIN from changing the candidate set between resolution and recording. Allocation makes bounded best-effort collision avoidance checks against active windows; it does not promise globally unique PINs. Ambiguity checks are always required. Existing unique attendance constraints and row locks still prevent duplicate recording. Failed-attempt counters commit even when the request returns a controlled error. No QR/PIN credentials are stored in the new guard table or logs.
+
+Successful central submission returns 201 using the existing response envelope, with `data.record` and `data.session`. The record is initially Pending verification and identifies the actual backend-resolved course/session, check-in time, method and outcome. Duplicate attendance returns 409; expired/invalid credentials return the existing validation error; throttling returns 429. Suspended, cancelled, expired, ineligible and closed windows cannot be bypassed through central resolution. Corrections, approved leave and Present/Late deadlines retain their previous business rules.
+
+### Additive storage and deployment boundary
+
+Prepared migration: `database/migrations/2026_12_07_000403_create_m2_check_in_guards_table.php`. It creates only `attendance_check_in_guards` with InnoDB: primary `guard_key` varchar(120), unsigned `failures` integer default 0, nullable indexed unsigned-bigint `minute_bucket`. The `credentials` row is the mutex; student/minute keys hold failed attempts. Rows are created lazily. Existing four M2 tables and all other modules' structures are unchanged. The old per-window attempt table cannot safely express failures before a window has been resolved, so this small M2-owned table is necessary.
+
+The migration was exercised only in explicitly isolated SQLite/MariaDB tests. **It has not been deployed to shared MySQL.** Shared read-only inspection found 12 windows, 48 attendance records, 116 change records and zero per-window PIN-attempt rows; the guard table was absent. Existing deployed M2 migration history remains batch 11. No shared attendance was inserted or altered during Phase 7. Central PIN therefore deliberately returns 503 with a QR alternative on the current shared deployment. Central QR and existing session-specific operations retain their existing-schema paths. Once the guard table is approved and deployed, both central and legacy PIN submissions share the new global limiter.
+
+Only after separate shared migration approval, database identity/backup checks and conflict inspection, the targeted deployment would be:
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe artisan migrate --database=mysql --path=database/migrations/2026_12_07_000403_create_m2_check_in_guards_table.php --force
+```
+
+This is an unexecuted deployment instruction, not permission or evidence of deployment. Never run unrestricted migrations or automated tests on shared MySQL. Verify the table, index and single migration-history entry afterwards. Do not roll back existing M2 tables or restore unrelated team data. Any recovery must be limited to this new structure and separately reviewed if runtime counters have already been used. Normal `.env`, shared default connection and existing credentials were not changed.
+
+### My Attendance: one page and two tabs
+
+`/student/attendance` now contains Overview and History only. The academic-term selector is shared above the panel; the check-in link opens `/student/check-in`. Duplicated sidebar sub-tabs are removed only from the M2 student attendance entry. Overview shows a compact overall percentage circle, actual outcome counts, smaller subject circles and one integrated weekly chart. Green/red indicators follow the effective existing attendance threshold; no-data is neutral and never fabricated as 100%. Subject percentages aggregate the same course across teaching classes. Overall percentage is calculated from full persisted eligible counts, not averaged from subject percentages or limited to a paginated history page.
+
+The existing official formula is preserved: `(Present + Late + Excused) / eligible official records × 100`; punctuality remains `Present / (Present + Late) × 100`. Official records still require completed, finalised, verified, published and non-cancelled/non-suspended sessions. Pending evidence is visible separately. Existing effective analytics policy supplies the threshold through a read-only lookup. Dynamic academic weeks are anchored to real term start dates; missing/future weeks have null attendance rather than invented values. The overview read is transactional so its totals and subject/week breakdown come from one consistent operation.
+
+History supports newest-first pagination, course/outcome/verification and date filters. Separate badges distinguish outcome from verification. Subject View Details switches to History with a course filter. Record details and own change evidence are integrated into this page; internal actor IDs, delivery metadata and staff-only audit fields are not rendered. No-data and request failures have explicit states. CSV export remains scoped to the currently retrieved page. Legacy trends routes redirect to the integrated weekly chart, and receipts routes redirect to History while preserving query/deep-link context. Existing route registrations are retained.
+
+### Source inventory and responsibilities
+
+All paths below are relative to their stated repository; these are M2 contributions by LIM SHEREEN (2509846).
+
+| Backend path | Purpose, important methods and dependencies |
+|---|---|
+| `app/Services/Attendance/AttendanceCheckInGuard.php` | `available`, `credentials`, `pin`, `newPin`: database mutex, global counters and bounded allocation; accepts actor/callback and returns callback result or controlled HTTP error. Used by resolver and existing lifecycle/opening services. Removing it removes central PIN race/limiter guarantees. |
+| `app/Services/Attendance/AttendanceCheckInResolver.php` | `submit` selects QR/PIN resolution, validates eligible signed credentials and delegates recording to the existing lifecycle. It never accepts client identity/session authority. Removing it removes automatic resolution. |
+| `app/Http/Requests/Attendance/CentralAttendanceCheckInRequest.php` | Validates method/credential and prohibits spoofed identities/session/outcome fields. PIN syntax is checked inside the failure guard so malformed guesses count. |
+| `app/Http/Controllers/Api/AttendanceCentralApiController.php` | `checkIn` returns existing-envelope record/session; `overview` returns authenticated student's complete scoped report. Responses use private no-store handling for check-in evidence. |
+| `app/Services/Attendance/AttendanceReportingService.php` | `studentOverview` and its transactional implementation compute overall/course/week metrics from actual scoped records and existing policy. Existing analytics summary contract is preserved. |
+| `app/Http/Controllers/Api/AttendanceRecordApiController.php` | `show` uses existing record policy and reporting scope before returning record/session details. Another student's record is rejected. |
+| `app/Services/Attendance/AttendanceService.php` | Existing `open` delegates through guard before its unchanged protected opening logic; freezes roster and uses guarded PIN allocation. Public method contract is preserved. |
+| `app/Services/Attendance/AttendanceLifecycleService.php` | Existing credential regeneration, PIN check-in and manual entry acquire the shared guard in consistent order; original recording/verification services remain the business-logic authority. |
+| `app/Services/Attendance/Strategies/QrCheckInStrategy.php` | `windowHint` parses only a bounded untrusted hint; existing cryptographic validation remains mandatory. |
+| `app/Providers/AttendanceServiceProvider.php` | Registers the M2 guard singleton; nested central-to-existing lifecycle calls avoid double counting. No shared authentication replacement. |
+| `routes/attendance.php` | Adds three M2 operations under existing auth/role middleware. |
+| `database/migrations/2026_12_07_000403_create_m2_check_in_guards_table.php` | New M2 guard schema only; no changes to existing tables. |
+| `tests/Feature/Attendance/AttendanceCentralCheckInTest.php` | Central credential, spoofing, limits, collisions, roster, official reporting and deployment-gate regression coverage. |
+| `tests/Feature/Attendance/AttendanceMySqlCentralCheckInTest.php` | Same contract on guarded local MariaDB plus real concurrent workers for recording, regeneration, collisions and failed attempts. |
+| `tests/Support/AttendanceConcurrentWorker.php` | Adds isolated central-PIN/collision worker operations for concurrency tests; not an operational endpoint. |
+| `docs/module2/openapi.json` | M2-owned OpenAPI v2.0.0 describing 23 operations, central payloads, collision/limiter errors and new read contracts. |
+
+| Frontend path (`C:\xampp\htdocs\IP-frontend`) | Purpose |
+|---|---|
+| `src/pages/student/StudentCheckInPage.tsx` | Current central QR/PIN tabs; existing camera/image handlers submit only method/credential and display backend-identified receipt. Pending/generation guards prevent duplicate or stale submissions. |
+| `src/pages/student/StudentAttendancePage.tsx` | Overview/History tab state, shared term, course navigation and legacy query redirects. |
+| `src/components/attendance/StudentAttendanceOverview.tsx` | Actual overall/subject metrics and single weekly chart; View Details sets scoped History filter. |
+| `src/components/attendance/AttendancePercentage.tsx` | Reusable accessible SVG percentage indicator; accepts backend percentage/threshold and handles null neutrally. |
+| `src/components/attendance/StudentAttendanceHistory.tsx` | Scoped filters, pagination, CSV, safe own-record modal and change evidence. |
+| `src/services/attendance.ts` | Central result/report types and `centralCheckIn`, `overview`, `record` request helpers; existing session helper preserved. |
+| `src/pages/student/StudentAnalyticsPage.tsx` | Existing trend URL redirects into Overview's integrated chart. |
+| `src/pages/student/StudentReceiptsPage.tsx` | Existing receipts URL redirects into History with context preserved. |
+| `src/pages/student/StudentDashboard.tsx` | Only M2 evidence shortcut updated to consolidated History. |
+| `src/config/navigation.ts` | Only M2 attendance's duplicated nested navigation removed. |
+| `tests/attendance/check-in-tabs.test.tsx` | Ten focused central QR/PIN/tab/resource-cleanup regressions. |
+| `tests/attendance/student-attendance.test.tsx` | Ten focused overview/history/weighted totals/evidence/privacy/legacy/client contract regressions. |
+| `tests/attendance/workflows.test.tsx` | Four directly affected student scenarios updated for central responses; unrelated tests unchanged. |
+
+### API additions and examples
+
+Final registered M2 API operation count is **23**. Three additions preserve all previous twenty operations:
+
+| Method/path under `/api` | Access | Result |
+|---|---|---|
+| POST `/attendance/check-ins` | Existing authenticated student | 201 envelope with `data.record` and `data.session`; 409 duplicate/ambiguous, 422 invalid, 429 limit, 503 missing PIN guard deployment. |
+| GET `/attendance/my-overview?academic_term_id=<allowed-term>` | Own authenticated student | 200 envelope containing `overall`, `subjects`, `weekly`, `terms`, `selected_term_id`, `pending_sessions`, `server_time`. Invalid foreign term is forbidden. |
+| GET `/attendance/records/{record}` | Existing record policy and scoped query | 200 envelope with safe record/session; 403/404 for unauthorised/unavailable records. |
+
+Use `Authorization: Bearer <fresh-existing-token>` and `Accept: application/json`. Never publish actual tokens/QR credentials/PINs. Existing `POST /attendance/sessions/{session}/check-in` remains compatible and uses the same business logic; it is no longer required by the normal central student screen. Example overview data has backend-calculated `overall.attendance_percentage`, real outcome counts and per-week `attendance_percentage: null` where no official data exists. See the updated OpenAPI schemas for all actual field names and error envelopes.
+
+### Targeted verification and manual demonstration
+
+Accepted historical baseline: 273 backend tests / 1,466 assertions and 33 frontend tests. Full suites were not rerun in Phase 7. New central/report regressions passed **33 tests / 191 assertions** across isolated SQLite and local MariaDB, including real multi-process race tests. Nine directly affected existing lifecycle/concurrency tests passed with 109 assertions. These are targeted executions, not a recomputed full-suite total. Twenty new frontend checks and four directly affected existing student workflow checks passed; nine unrelated workflow cases were excluded by the selection filter. TypeScript and production-build results are recorded below after final verification.
+
+Reproduction (isolated tests only):
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceCentralCheckInTest.php tests/Feature/Attendance/AttendanceMySqlCentralCheckInTest.php
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2 -- tests/attendance/check-in-tabs.test.tsx tests/attendance/student-attendance.test.tsx
+npm run test:m2 -- tests/attendance/workflows.test.tsx -t 'Student check-in|routes a decoded QR|rejects a foreign QR'
+npm run build
+```
+
+For physical QR testing, retain the existing isolated demonstration helper/startup procedure from Phase 6, using the existing tutor `m2.tutor@example.test` and eligible student `m2.student@example.test`. The helper uses a new guarded TEMP SQLite database, not shared MySQL, and includes the new migration when preparing that isolated fixture. No manual demonstration fixture was created in Phase 7. Tutor opens the printed QR session at `/tutor/session?session=<qr_session>` and clicks Open attendance, then keeps the genuine rotating QR visible. Student now opens `/student/check-in` with **no session selection**, stays on QR Check-In, starts the camera and scans the current tutor QR. Image decoding also remains available. The receipt must show the backend-resolved class/course, actual check-in time and Pending verification. View Attendance History opens the consolidated History tab. A repeated scan must not create another record.
+
+For PIN testing use a fresh eligible student/window in the isolated fixture (do not attempt PIN after that student's successful QR record and expect another attendance). Tutor displays the actual current PIN; student switches to PIN Check-In and enters all six digits including any leading zero. No session is selected. Invalid PINs show validation errors; five failed attempts block further attempts for the minute. Artificial collision fixtures belong only in isolated automated tests. Do not change real timetable dates or generate shared data for a demonstration.
+
+Camera startup remains manually confirmed by the user. Physical scanning of a genuine attendance QR is still pending the user's manual verification. Phase 7 browser access was unavailable in this chat, so component tests and responsive layout classes/build checks are not claimed as browser visual review or physical-device E2E evidence. The UI reuses existing semantic tokens, cards, buttons, fields and mobile sizing; QR and PIN remain exclusive and camera resources are released on method change/unmount.
+
+No shared writes, sample generation, maintenance, migrations, external notifications or blockchain delivery ran in Phase 7. No dependencies, authentication settings, global timezone or academic relationships changed. Both repositories started clean at backend `1142831` and frontend `f3a5289` on `shereen`; existing work is preserved. Only M2 implementation, its tests/documentation and minimal M2 navigation/registration were changed. No staging, commit or push was performed. The shared database remains the normal operational default. Central PIN shared activation awaits the separate migration approval; this is a deployment boundary, not a claim of complete shared central PIN integration.
+
+Final Phase 7 checks: all twenty new frontend checks passed after the final keyboard navigation refinement. TypeScript and Vite production build passed; only the existing non-failing bundle-size warning remains. All fifteen changed/new M2 PHP files passed syntax checks, Pint checks passed after formatting the two affected M2 files, and both Git whitespace checks passed. OpenAPI contains exactly 23 operations with corrected central/check-in, overview and record-detail response examples. Temporary read-only review servers were stopped; no continuous scheduler was enabled.

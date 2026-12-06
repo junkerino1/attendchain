@@ -143,6 +143,11 @@ class AttendanceService
     /** Freeze once for self-service opening or an explicit manual roster. */
     public function open(User $actor, ClassSession $session, bool $selfService = true): AttendanceWindow
     {
+        return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->openProtected($actor, $session, $selfService));
+    }
+
+    private function openProtected(User $actor, ClassSession $session, bool $selfService = true): AttendanceWindow
+    {
         abort_unless($this->policy->open($actor, $session), 403, 'Only the assigned tutor may open attendance.');
         abort_unless(! $selfService || config('attendance.opening_enabled') === true, 503,
             'Attendance opening is disabled by M2 operational configuration.');
@@ -164,7 +169,7 @@ class AttendanceService
             }
             $roster = $this->eligibility->roster($current);
             abort_if($roster->isEmpty(), 409, 'Attendance cannot open with an empty eligible roster.');
-            $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+            $pin = app(AttendanceCheckInGuard::class)->newPin();
             $window = new AttendanceWindow;
             $window->forceFill([
                 'class_session_id' => $current->id, 'state' => $selfService ? AttendanceWindowState::Open : AttendanceWindowState::NotOpened,
