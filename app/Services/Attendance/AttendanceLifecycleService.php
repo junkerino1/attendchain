@@ -5,6 +5,7 @@
 namespace App\Services\Attendance;
 
 use App\Enums\AttendanceWindowState;
+use App\Exceptions\AttendanceCheckInFailure;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
@@ -109,12 +110,16 @@ class AttendanceLifecycleService
         abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
         $result = $this->locked($session, function ($current, $window) use ($actor, $method, $credential) {
             $record = $window->records()->where('student_id', $actor->student->id)->lockForUpdate()->first();
-            abort_unless($record !== null, 403, 'Student is outside the frozen attendance roster.');
+            if ($record === null) {
+                throw new AttendanceCheckInFailure('NOT_ELIGIBLE');
+            }
             $state = $this->selfServiceState($current, $window);
             if ($state !== 'open') {
-                return ['error' => 409];
+                return ['error' => 409, 'code' => AttendanceCheckInFailure::state($state)];
             }
-            abort_if($record->outcome !== null, 409, 'Attendance is already recorded; duplicate check-in cannot overwrite it.');
+            if ($record->outcome !== null) {
+                throw new AttendanceCheckInFailure('ALREADY_RECORDED');
+            }
             $now = CarbonImmutable::now('UTC');
             $strategy = match ($method) {
                 'qr' => $this->qr, 'pin' => $this->pin, default => null
@@ -125,7 +130,7 @@ class AttendanceLifecycleService
                 $attempts = DB::table('attendance_pin_attempts')->where('attendance_window_id', $window->id)->where('minute_bucket', $bucket);
                 $own = (clone $attempts)->where('user_id', $actor->id)->first();
                 if (($own->failures ?? 0) >= 5 || (clone $attempts)->sum('failures') >= 100) {
-                    return ['error' => 429];
+                    return ['error' => 429, 'code' => 'RATE_LIMIT_EXCEEDED'];
                 }
             }
             if (! $strategy->valid($window, $credential, $now)) {
@@ -136,7 +141,7 @@ class AttendanceLifecycleService
                         ['failures' => ($own->failures ?? 0) + 1]);
                 }
 
-                return ['error' => 422];
+                return ['error' => 422, 'code' => $method === 'pin' ? 'INVALID_OR_EXPIRED_PIN' : 'INVALID_QR'];
             }
             $before = $this->history->snapshot($record);
             $record->forceFill(['outcome' => $now->lte($window->late_deadline_at) ? 'present' : 'late',
@@ -146,6 +151,9 @@ class AttendanceLifecycleService
 
             return $record;
         });
+        if (is_array($result) && isset($result['code'])) {
+            throw new AttendanceCheckInFailure($result['code'], $result['error'], $result['error'] === 429 ? 60 - (CarbonImmutable::now('UTC')->getTimestamp() % 60) : null);
+        }
         if (is_array($result)) {
             abort($result['error'], $result['error'] === 429 ? 'PIN attempt limit reached; retry in the next minute.' : 'Attendance check-in is unavailable or the credential is invalid.');
         }

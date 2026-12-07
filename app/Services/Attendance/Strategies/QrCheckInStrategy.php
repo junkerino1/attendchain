@@ -47,21 +47,30 @@ class QrCheckInStrategy implements AttendanceCheckInStrategy
 
     public function valid(AttendanceWindow $window, string $credential, CarbonImmutable $now): bool
     {
+        return $this->condition($window, $credential, $now) === 'valid';
+    }
+
+    /** Only authenticated tokens may distinguish expiry; callers must separately enforce student scope. */
+    public function condition(AttendanceWindow $window, string $credential, CarbonImmutable $now): string
+    {
         $parts = explode('.', $credential);
         if (count($parts) !== 2 || strlen($credential) > 512) {
-            return false;
+            return 'invalid';
         }
         $payload = base64_decode($parts[0], true);
         if ($payload === false || ! hash_equals($this->signature($payload), $parts[1])) {
-            return false;
+            return 'invalid';
         }
         $fields = explode(':', $payload);
         if (count($fields) !== 4 || count(array_filter($fields, 'ctype_digit')) !== 4) {
-            return false;
+            return 'invalid';
         }
         [$id, $version, $bucket, $expires] = array_map('intval', $fields);
 
-        return $id === (int) $window->id && $version === $window->credential_version
-            && $bucket === intdiv($now->getTimestamp(), 30) && $now->getTimestamp() < $expires;
+        if ($id !== (int) $window->id || $version > $window->credential_version || $bucket > intdiv($now->getTimestamp(), 30)) {
+            return 'invalid';
+        }
+
+        return $version !== $window->credential_version || $bucket !== intdiv($now->getTimestamp(), 30) || $now->getTimestamp() >= $expires ? 'expired' : 'valid';
     }
 }

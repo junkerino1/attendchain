@@ -41,7 +41,7 @@ class AttendChainOpenApiBuilder
             }
         }
 
-        return [
+        return AttendanceOpenApiContribution::append([
             'openapi' => '3.0.3',
             'info' => $this->buildInfo(),
             'servers' => [
@@ -71,7 +71,7 @@ class AttendChainOpenApiBuilder
                 'schemas' => $this->buildSchemas() + $attendance['components']['schemas'],
                 'responses' => $this->buildCommonResponses(),
             ],
-        ];
+        ]);
     }
 
     /**
