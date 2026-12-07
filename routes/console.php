@@ -39,6 +39,7 @@ Artisan::command('attendchain:check-low-attendance {--term= : Optional academic 
         $result = $analyticsService->triggerLowAttendanceAlerts(
             academicTermId: $termId,
             force: $force,
+            scheduledCheck: true,
         );
     } catch (HttpException $exception) {
         $this->warn('Low-attendance alert check skipped: '.$exception->getMessage());

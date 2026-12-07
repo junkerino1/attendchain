@@ -12,6 +12,9 @@ namespace App\Services\Documentation;
 use App\Models\ClassReplacementRequest;
 use App\Models\LeaveRequest;
 use App\Models\Log;
+use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\RequireApiAdmin;
+use App\Http\Middleware\RequireApiTeachingStaff;
 use App\Models\NotificationRecord;
 use App\Models\ParentLinkInvitation;
 
@@ -24,6 +27,20 @@ class AttendChainOpenApiBuilder
      */
     public function build(string $serverUrl): array
     {
+        $attendance = json_decode(file_get_contents(base_path('docs/module2/openapi.json')), true, flags: JSON_THROW_ON_ERROR);
+        $attendancePaths = [];
+        foreach ($attendance['paths'] as $path => $methods) {
+            foreach ($methods as $method => $operation) {
+                $operation['tags'] = ['12. Attendance Recording & Verification'];
+                foreach ($operation['security'] ?? [] as $index => $security) {
+                    if (isset($security['bearerAuth'])) {
+                        $operation['security'][$index] = ['BearerAuth' => []];
+                    }
+                }
+                $attendancePaths['/api'.$path][$method] = $operation;
+            }
+        }
+
         return [
             'openapi' => '3.0.3',
             'info' => $this->buildInfo(),
@@ -34,7 +51,7 @@ class AttendChainOpenApiBuilder
                 ],
             ],
             'tags' => config('swagger.tags', []),
-            'paths' => array_merge(
+            'paths' => $this->withPortalRoles(array_merge(
                 $this->buildTimetablePaths(),
                 $this->buildStaffingAndVenuePaths(),
                 $this->buildAnalyticsPaths(),
@@ -46,10 +63,12 @@ class AttendChainOpenApiBuilder
                 $this->buildClassReplacementPaths(),
                 $this->buildBlockchainAuditPaths(),
                 $this->buildUserAndParentLinkPaths(),
-            ),
+                AcademicApiPaths::build(),
+                $attendancePaths,
+            )),
             'components' => [
-                'securitySchemes' => $this->buildSecuritySchemes(),
-                'schemas' => $this->buildSchemas(),
+                'securitySchemes' => $this->buildSecuritySchemes() + ['internalServiceAuth' => $attendance['components']['securitySchemes']['internalServiceAuth']],
+                'schemas' => $this->buildSchemas() + $attendance['components']['schemas'],
                 'responses' => $this->buildCommonResponses(),
             ],
         ];
@@ -58,11 +77,44 @@ class AttendChainOpenApiBuilder
     /**
      * @return array<string, mixed>
      */
+    private function withPortalRoles(array $paths): array
+    {
+        foreach (Route::getRoutes() as $route) {
+            $uri = '/'.$route->uri();
+            $uris = str_ends_with($uri, '/{faculty_code?}')
+                ? ['/api/tutor', '/api/tutor/{faculty_code}'] : [$uri];
+            $roles = ['admin', 'tutor', 'student', 'parent'];
+            foreach ($route->gatherMiddleware() as $middleware) {
+                if ($middleware === RequireApiAdmin::class) {
+                    $roles = ['admin'];
+                } elseif ($middleware === RequireApiTeachingStaff::class) {
+                    $roles = ['admin', 'tutor'];
+                } elseif (str_starts_with($middleware, 'attendchain.role:')) {
+                    $roles = array_values(array_intersect($roles, explode(',',
+                        str_replace('faculty_admin', 'admin', substr($middleware, strlen('attendchain.role:'))))));
+                }
+            }
+            foreach ($uris as $path) {
+                foreach ($route->methods() as $method) {
+                    $key = strtolower($method);
+                    if (isset($paths[$path][$key])) {
+                        $paths[$path][$key]['x-portal-roles'] = match ($path) {
+                            '/api/timetables' => ['admin', 'student', 'tutor'],
+                            '/api/student/academic-group' => ['admin', 'student'],
+                            '/api/users/parent-links' => ['admin', 'student', 'parent'],
+                            '/api/users/parent-links/verify' => ['admin', 'parent'],
+                            default => $roles,
+                        };
+                    }
+                }
+            }
+        }
+
+        return $paths;
+    }
+
     private function buildInfo(): array
     {
-        $demoTokens = array_keys((array) config('attendchain.demo_auth.api_tokens', []));
-        $internalToken = (string) config('attendchain.integration.internal_api_token', 'attendchain-internal-dev-token');
-
         return [
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
             'version' => (string) config('swagger.version', '1.0.0'),
@@ -72,8 +124,6 @@ class AttendChainOpenApiBuilder
                 'Modules 6 (`/api/audit-logs*`) & 7 (`/api/users*`) JSON responses use `StandardApiResponseMiddleware` (`StandardApiEnvelope`): `{ "status": <http_code>, "title": <string>, "desc": <string>, "ip_addr": <string>, "timestamp": <ISO-8601 UTC>, "data": <payload> }`, echo an `X-Request-Id` correlation header (accepting `X-Request-Id` header or IFA `request_id`/`timestamp` parameters), and enforce per-endpoint rate limiting (`429 Too Many Requests` with `Retry-After`).',
                 'Click **Authorize** and paste a Bearer token (no need to include the `Bearer ` prefix):',
                 '- **Active JWT / Token Flow**: Sign in via `POST /api/auth/dev-login` (with `{ "email": "admin@tarc.edu.my" }` or `"parent.lim@tarc.edu.my"`) or `POST /api/auth/google`, or issue a per-user API token via `php artisan api:issue-token {user_id}`.',
-                '- **Internal Microservice Dispatch Token**: `' . $internalToken . '` (`ATTENDCHAIN_INTERNAL_API_TOKEN`)',
-                '- **Legacy Reference Tokens**: `' . implode('`, `', $demoTokens) . '`',
             ]),
         ];
     }
@@ -105,7 +155,8 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Generate timetable draft for an academic term',
-                    'description' => 'Runs the constraint solver for the specified `term_code` (and optional `academic_level`) and stores a new draft version. Note: bearer token check is currently disabled in `GenerateTimetableController`.',
+                    'description' => 'Runs the constraint solver for the specified `term_code` (and optional `academic_level`) and stores a new draft version. Requires an administrator bearer token.',
+                    'security' => $this->bearerSecurity(),
                     'requestBody' => $this->jsonRequestBody('GenerateTimetableRequest', true),
                     'responses' => [
                         '201' => $this->jsonResponse('Timetable draft generated', 'GenerateTimetableResponse'),
@@ -118,7 +169,7 @@ class AttendChainOpenApiBuilder
                 'delete' => [
                     'tags' => [$tag],
                     'summary' => 'Delete an unused timetable draft',
-                    'description' => 'Deletes a timetable draft and its slots provided it is still in `draft` status and has no dated class sessions. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Deletes a timetable draft and its slots provided it is still in `draft` status and has no dated class sessions. Requires an administrator bearer token.',
                     'security' => $this->bearerSecurity(),
                     'parameters' => [
                         $this->pathParam('draft', 'integer', 'Timetable draft ID', 1),
@@ -143,39 +194,11 @@ class AttendChainOpenApiBuilder
         $sec = $this->bearerSecurity();
 
         return [
-            '/api/teacher/eligibility' => [
-                'get' => [
-                    'tags' => [$tag],
-                    'summary' => 'List eligible courses for a teacher',
-                    'description' => 'Returns courses a teacher is qualified to teach across all terms. Requires `TIMETABLE_API_TOKEN`.',
-                    'security' => $sec,
-                    'parameters' => [
-                        $this->queryParam('teacher_id', 'integer', 'Existing teacher ID', true, 1),
-                    ],
-                    'responses' => [
-                        '200' => $this->jsonResponse('Teacher eligibility list retrieved', 'TeacherEligibilityListResponse'),
-                        '401' => $this->errorRef('Unauthorized'),
-                        '422' => $this->errorRef('ValidationError'),
-                    ],
-                ],
-                'post' => [
-                    'tags' => [$tag],
-                    'summary' => 'Grant teacher eligibility for a course',
-                    'description' => 'Idempotently records that a teacher is eligible to teach a course. Requires `TIMETABLE_API_TOKEN`.',
-                    'security' => $sec,
-                    'requestBody' => $this->jsonRequestBody('TeacherEligibilityRequest', true),
-                    'responses' => [
-                        '200' => $this->jsonResponse('Eligibility saved', 'TeacherEligibilityMutationResponse'),
-                        '401' => $this->errorRef('Unauthorized'),
-                        '422' => $this->errorRef('ValidationError'),
-                    ],
-                ],
-            ],
             '/api/course/assign' => [
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Assign lecturer and tutor list to a course offering',
-                    'description' => 'Assigns the lecturer and distributes tutorial/practical groups across the specified tutor IDs. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Assigns the lecturer and distributes tutorial/practical groups across the specified tutor IDs. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('CourseAssignRequest', true),
                     'responses' => [
@@ -189,7 +212,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Assign a tutor to a specific teaching class group',
-                    'description' => 'Reassigns tutorial/practical sections for the teaching class group. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Reassigns tutorial/practical sections for the teaching class group. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('ClassAssignRequest', true),
                     'responses' => [
@@ -203,7 +226,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Create a new teaching venue',
-                    'description' => 'Creates a venue (`hall`, `classroom`, or `lab`) with a unique code. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Creates a venue (`hall`, `classroom`, or `lab`) with a unique code. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenuePayload', true),
                     'responses' => [
@@ -215,7 +238,7 @@ class AttendChainOpenApiBuilder
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Update an existing venue by code',
-                    'description' => 'Updates `venue_type`, `capacity`, and `access_type` for an existing venue identified by `code`. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Updates `venue_type`, `capacity`, and `access_type` for an existing venue identified by `code`. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenuePayload', true),
                     'responses' => [
@@ -229,7 +252,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Schedule a dated closure for a venue',
-                    'description' => 'Records a dated unavailability window (`Y-m-d H:i:s`) for a venue identified by `code`. Requires `TIMETABLE_API_TOKEN`.',
+                    'description' => 'Records a dated unavailability window (`Y-m-d H:i:s`) for a venue identified by `code`. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenueUnavailabilityRequest', true),
                     'responses' => [
@@ -256,7 +279,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get combined academic analytics overview',
-                    'description' => 'Executes one or all Analytics Strategy algorithms (`turn_up`, `low_attendance`, `leave_trends`, `all`) and returns effective policy and notification stats. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Executes one or all Analytics Strategy algorithms (`turn_up`, `low_attendance`, `leave_trends`, `all`) and returns effective policy and notification stats. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $this->analyticsFilterParameters(true, ['turn_up', 'low_attendance', 'leave_trends', 'all'], 'all'),
                     'responses' => [
@@ -264,6 +287,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -271,12 +295,13 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get dropdown filter options for analytics',
-                    'description' => 'Returns academic terms, faculties, and course offerings for dashboard filter selectors. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Returns academic terms, faculties, and course offerings for dashboard filter selectors. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Analytics filter metadata', 'AnalyticsFiltersResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -284,7 +309,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Compute class turn-up rates across courses',
-                    'description' => 'Runs `TurnUpRateStrategy` across filtered sessions. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `TurnUpRateStrategy` across filtered sessions. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -292,6 +317,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -299,7 +325,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Identify students below attendance or late thresholds',
-                    'description' => 'Runs `LowAttendanceRiskStrategy` against active threshold policies or explicit `threshold` override. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `LowAttendanceRiskStrategy` against active threshold policies or explicit `threshold` override. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -307,6 +333,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -314,7 +341,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Analyze student leave & class replacement trends',
-                    'description' => 'Runs `LeaveReplacementTrendStrategy` summarizing approved/pending/rejected leaves and replacements. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Runs `LeaveReplacementTrendStrategy` summarizing approved/pending/rejected leaves and replacements. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $filterParams,
                     'responses' => [
@@ -322,6 +349,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -329,7 +357,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Download analytics report as CSV',
-                    'description' => 'Streams UTF-8 CSV data for the selected strategy (`low_attendance`, `turn_up`, `leave_trends`). Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Streams UTF-8 CSV data for the selected strategy (`low_attendance`, `turn_up`, `leave_trends`) with formula-injection neutralization, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Request-Id` IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'parameters' => $this->analyticsFilterParameters(true, ['low_attendance', 'turn_up', 'leave_trends'], 'low_attendance'),
                     'responses' => [
@@ -344,6 +372,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -351,14 +380,17 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Trigger low-attendance notifications to students & parents',
-                    'description' => 'Evaluates at-risk students via `LowAttendanceRiskStrategy` and fires Observer-based notifications while enforcing cooldown unless `force: true`. Restricted to `faculty_admin`.',
+                    'description' => 'Evaluates at-risk students via `LowAttendanceRiskStrategy` and fires Observer-based notifications while enforcing cooldown unless `force: true`. Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`analytics` / `low_attendance_alerts_triggered`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('TriggerLowAttendanceAlertRequest', false),
                     'responses' => [
-                        '200' => $this->jsonResponse('Low-attendance notification summary', 'TriggerLowAttendanceResponse'),
+                        '200' => $this->jsonResponse('Low-attendance notification summary (no new notifications created)', 'TriggerLowAttendanceResponse'),
+                        '201' => $this->jsonResponse('Low-attendance notifications created and dispatched', 'TriggerLowAttendanceResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '409' => $this->jsonResponse('Conflict — verified attendance data from Module 2 is required before sending low-attendance alerts', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -378,18 +410,19 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List active/configured alert policies and defaults',
-                    'description' => 'Returns configured term and global `AnalyticsAlertPolicy` records plus resolved effective defaults. Allowed roles: `faculty_admin`, `tutor`.',
+                    'description' => 'Returns configured term and global `AnalyticsAlertPolicy` records plus resolved effective defaults. Echoes `X-Request-Id` for IFA correlation. Allowed roles: `faculty_admin`, `tutor`.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Policy list and effective defaults', 'AlertPolicyListResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Create or update global or term-specific alert policy',
-                    'description' => 'Upserts low-attendance threshold, late warning count, and alert cooldown days for `academic_term_id` (or global when `null`). Restricted to `faculty_admin`.',
+                    'description' => 'Upserts low-attendance threshold, late warning count, and alert cooldown days for `academic_term_id` (or global when `null`). Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`analytics` / `alert_policy_updated`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('UpdateAlertPolicyRequest', true),
                     'responses' => [
@@ -397,6 +430,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -416,12 +450,13 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List children linked to the authenticated parent',
-                    'description' => 'Returns only students explicitly linked to the signed-in `parent` account (`demo-parent-lim-token` or `demo-parent-tan-token`). Strictly enforces parent role & BOLA boundary.',
+                    'description' => 'Returns only students explicitly linked to the signed-in `parent` account. Strictly enforces parent role & BOLA boundary.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('Linked student list', 'ParentStudentListResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -429,7 +464,7 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'Get attendance, schedule, leave & alerts for a linked child',
-                    'description' => 'Returns comprehensive academic monitoring data for a linked student. Accessing an unlinked student returns `403 Forbidden` via `StudentParentPolicy`.',
+                    'description' => 'Returns comprehensive academic monitoring data for a linked student. Accessing an unlinked student returns `403 Forbidden` via `ParentStudentPolicy`.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('student', 'integer', 'Linked student ID', 1),
@@ -440,6 +475,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -459,19 +495,23 @@ class AttendChainOpenApiBuilder
                 'get' => [
                     'tags' => [$tag],
                     'summary' => 'List notification inbox or admin log',
-                    'description' => 'Returns paginated notifications scoped to the authenticated user (or all users when `scope=all` and role is `faculty_admin`), plus unread count.',
+                    'description' => 'Returns paginated notifications scoped to the authenticated user (or all users when `scope=all` and role is `faculty_admin`), plus unread count. Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'parameters' => [
                         $this->queryParam('event_type', 'string', 'Filter by event type', false, null, NotificationRecord::EVENT_TYPES),
                         $this->queryParam('status', 'string', 'Filter by delivery status', false, null, NotificationRecord::STATUSES),
                         $this->queryParam('unread_only', 'boolean', 'Return only unread notifications', false, false),
-                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 15),
+                        $this->queryParam('page', 'integer', 'Page number (>= 1)', false, 1),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-100)', false, 20),
                         $this->queryParam('scope', 'string', 'Scope (`mine` or `all` for faculty_admin)', false, 'mine', ['mine', 'all']),
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation ID echoed in `X-Request-Id` (max 64 chars)', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA UTC request timestamp', false, null, null, 'date-time'),
                     ],
                     'responses' => [
                         '200' => $this->jsonResponse('Paginated notifications and unread_count', 'NotificationIndexResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -479,7 +519,7 @@ class AttendChainOpenApiBuilder
                 'patch' => [
                     'tags' => [$tag],
                     'summary' => 'Mark a notification as read',
-                    'description' => 'Marks a single notification belonging to the current user (or any notification for `faculty_admin`) as read via `NotificationPolicy`.',
+                    'description' => 'Marks a single notification belonging to the authenticated recipient as read via `NotificationPolicy::markRead` (recipient-owner only; other users including `faculty_admin` receive `403 Forbidden`). Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('notification', 'integer', 'Notification record ID', 1),
@@ -489,6 +529,7 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -496,11 +537,12 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Mark all unread notifications as read',
-                    'description' => 'Marks all unread notifications owned by the authenticated user as read and returns the updated row count.',
+                    'description' => 'Marks all unread notifications owned by the authenticated user as read and returns the updated row count. Echoes `X-Request-Id` for IFA correlation.',
                     'security' => $sec,
                     'responses' => [
                         '200' => $this->jsonResponse('All unread notifications marked read', 'MarkAllReadResponse'),
                         '401' => $this->errorRef('Unauthorized'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -508,14 +550,16 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Dispatch an in-app and/or AWS SES email notification',
-                    'description' => 'Sanitizes subject/body and executes Observer pipeline (`NotificationPersistenceObserver`, `AwsSesEmailObserver`, `LowAttendanceCooldownObserver`). Accepts `faculty_admin` or `internal_service` token.',
+                    'description' => 'Sanitizes subject/body and executes Observer pipeline (`NotificationPersistenceObserver`, `AwsSesEmailObserver`, `LowAttendanceCooldownObserver`). Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`notifications` / `notification_dispatched`). Accepts `faculty_admin` or `internal_service` token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('DispatchNotificationRequest', true),
                     'responses' => [
                         '201' => $this->jsonResponse('Notification dispatched and persisted', 'NotificationSingleResponse'),
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
+                        '409' => $this->jsonResponse('Conflict — low-attendance alerts must be triggered via verified attendance analytics rather than direct dispatch', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -523,7 +567,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Retry email delivery for a failed notification',
-                    'description' => 'Re-attempts AWS SES email delivery for a notification currently in `failed` status. Restricted to `faculty_admin`.',
+                    'description' => 'Re-attempts AWS SES email delivery for a notification currently in `failed` status. Echoes `X-Request-Id` for IFA correlation and automatically anchors successful mutations via Module 6 `audit.auto` (`notifications` / `notification_retried`). Restricted to `faculty_admin`.',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('notification', 'integer', 'Failed notification ID', 1),
@@ -533,7 +577,55 @@ class AttendChainOpenApiBuilder
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
+                        '409' => $this->jsonResponse('Conflict — low-attendance notifications require re-evaluating verified attendance before retrying', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/media/upload' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Upload a validated image or PDF to AWS S3 storage (max 10 MB)',
+                    'description' => 'Accepts `multipart/form-data` uploads for images (`jpg`, `jpeg`, `png`, `webp`, `gif`) and PDF documents (`pdf`) up to **10 MB (10,240 KB)**. Enforces server-side extension allowlist, MIME type allowlist, extension-to-MIME consistency, and binary magic-byte header verification before storing under a UUID filename on the configured AWS S3 disk (`attendchain.storage.media_disk`). Folder `images` and `profile-pictures` accept images only; `pdfs` accepts PDFs only; `documents` accepts images or PDFs. Echoes `X-Request-Id` and anchors successful uploads via Module 6 `audit.auto` (`media` / `media_uploaded`).',
+                    'security' => $sec,
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'multipart/form-data' => [
+                                'schema' => ['$ref' => '#/components/schemas/MediaUploadRequest'],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '201' => $this->jsonResponse('Image or PDF validated and stored on AWS S3', 'MediaUploadResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/media/file' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Stream a stored image or PDF inline from AWS S3',
+                    'description' => 'Streams an uploaded image or PDF inline from AWS S3 (`X-Content-Type-Options: nosniff`, `Content-Disposition: inline`). Strictly restricted to public media prefixes (`images/`, `pdfs/`, `documents/`, `profile-pictures/`); path traversal and private `leave-attachments/` access are rejected with `403 Forbidden` (leave attachments must be accessed through `GET /api/leaves/{leaveRequest}/attachment` with BOLA policy enforcement).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('path', 'string', 'Stored relative S3 object key (e.g. `images/<uuid>.png` or `pdfs/<uuid>.pdf`)', true, 'images/550e8400-e29b-41d4-a716-446655440000.png'),
+                    ],
+                    'responses' => [
+                        '200' => [
+                            'description' => 'Inline binary image or PDF stream',
+                            'content' => [
+                                'image/*' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+                                'application/pdf' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+                            ],
+                        ],
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
             ],
@@ -577,7 +669,10 @@ class AttendChainOpenApiBuilder
                     'summary' => 'Submit a student leave application',
                     'description' => 'Validates enrollment, date window, overlapping leaves, and quota balance, sanitizes inputs, and reserves `pending_days` on `LeaveQuota`. State transitions (`pending` -> `approved`/`rejected`/`cancelled`) are managed via State Pattern. Allowed roles: `student`, `faculty_admin`.',
                     'security' => $sec,
-                    'requestBody' => $this->jsonRequestBody('StoreLeaveRequestPayload', true),
+                    'requestBody' => ['required' => true, 'content' => [
+                        'application/json' => ['schema' => ['$ref' => '#/components/schemas/StoreLeaveRequestPayload']],
+                        'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/StoreLeaveRequestPayload']],
+                    ]],
                     'responses' => [
                         '201' => $this->jsonResponse('Leave application submitted', 'LeaveRequestSingleResponse'),
                         '401' => $this->errorRef('Unauthorized'),
@@ -1413,7 +1508,13 @@ class AttendChainOpenApiBuilder
                     'description' => 'Validates faculty/cohort foreign references against Module 1 (`AcademicCatalogServiceClient`), provisions the `User` and role-specific profile (`Student`, `Tutor`, `Admin`, or `Parent`) via `AbstractUserAccountCreator` concrete factories with strict mass-assignment defense (`role`/`status` excluded from `User::$fillable`), and records a blockchain audit log via Module 6. Restricted to `faculty_admin`. Rate limit: `module7-user-write` (15 req/min).',
                     'security' => $sec,
                     'parameters' => [$requestIdHeader],
-                    'requestBody' => $this->jsonRequestBody('StoreUserRequestPayload', true),
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => ['schema' => ['$ref' => '#/components/schemas/StoreUserRequestPayload']],
+                            'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/StoreUserRequestPayload']],
+                        ],
+                    ],
                     'responses' => [
                         '201' => $this->jsonResponse('User account and role profile provisioned (`StandardApiEnvelope`)', 'ProvisionUserEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
@@ -1450,7 +1551,13 @@ class AttendChainOpenApiBuilder
                         $this->pathParam('user', 'integer', 'Target user ID', 1),
                         $requestIdHeader,
                     ],
-                    'requestBody' => $this->jsonRequestBody('UpdateUserProfileRequestPayload', true),
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => ['schema' => ['$ref' => '#/components/schemas/UpdateUserProfileRequestPayload']],
+                            'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/UpdateUserProfileRequestPayload']],
+                        ],
+                    ],
                     'responses' => [
                         '200' => $this->jsonResponse('Updated user profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
@@ -1516,6 +1623,8 @@ class AttendChainOpenApiBuilder
             $this->queryParam('date_to', 'string', 'End date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
             $this->queryParam('threshold', 'number', 'Optional minimum attendance percentage override (0-100)', false),
             $this->queryParam('limit', 'integer', 'Maximum rows to return (1-500)', false, 100),
+            $this->queryParam('request_id', 'string', 'Optional IFA correlation ID echoed in `X-Request-Id` (max 64 chars)', false),
+            $this->queryParam('timestamp', 'string', 'Optional IFA UTC request timestamp', false, null, null, 'date-time'),
         ]);
     }
 
@@ -1623,11 +1732,19 @@ class AttendChainOpenApiBuilder
      */
     private function jsonResponse(string $description, string $schemaName): array
     {
+        $schema = ['$ref' => '#/components/schemas/'.$schemaName];
+        if (! str_contains($schemaName, 'Envelope')) {
+            $schema = ['allOf' => [
+                ['$ref' => '#/components/schemas/AcademicResponse'],
+                ['type' => 'object', 'properties' => ['data' => $schema]],
+            ]];
+        }
+
         return [
             'description' => $description,
             'content' => [
                 'application/json' => [
-                    'schema' => ['$ref' => '#/components/schemas/' . $schemaName],
+                    'schema' => $schema,
                 ],
             ],
         ];
@@ -1830,6 +1947,29 @@ class AttendChainOpenApiBuilder
     private function buildSharedSchemas(): array
     {
         return [
+            'AcademicResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'integer'], 'success' => ['type' => 'boolean'],
+                    'message' => ['type' => 'string'], 'data' => ['type' => 'object', 'nullable' => true],
+                    'meta' => ['type' => 'object', 'properties' => ['timestamp' => ['type' => 'string', 'format' => 'date-time']]],
+                ],
+            ],
+            'PortalSession' => [
+                'type' => 'object',
+                'properties' => [
+                    'access_token' => ['type' => 'string'],
+                    'token_type' => ['type' => 'string', 'example' => 'Bearer'],
+                    'expires_in' => ['type' => 'integer', 'description' => 'Lifetime in seconds'],
+                    'user' => ['type' => 'object', 'properties' => [
+                        'id' => ['type' => 'integer'], 'name' => ['type' => 'string'],
+                        'email' => ['type' => 'string', 'format' => 'email'],
+                        'role' => ['type' => 'string', 'enum' => ['admin', 'tutor', 'parent', 'student']],
+                        'faculty' => ['type' => 'string', 'nullable' => true],
+                        'id_number' => ['type' => 'string', 'nullable' => true],
+                    ]],
+                ],
+            ],
             'ErrorMessage' => [
                 'type' => 'object',
                 'properties' => [
@@ -1900,40 +2040,6 @@ class AttendChainOpenApiBuilder
                     'deleted_slots' => ['type' => 'integer'],
                 ],
             ],
-            'TeacherEligibilityListResponse' => [
-                'type' => 'object',
-                'properties' => [
-                    'status' => ['type' => 'string', 'example' => 'success'],
-                    'teacher_id' => ['type' => 'integer'],
-                    'courses' => [
-                        'type' => 'array',
-                        'items' => [
-                            'type' => 'object',
-                            'properties' => [
-                                'course_id' => ['type' => 'integer'],
-                                'code' => ['type' => 'string'],
-                                'name' => ['type' => 'string'],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'TeacherEligibilityRequest' => [
-                'type' => 'object',
-                'required' => ['teacher_id', 'course_id'],
-                'properties' => [
-                    'teacher_id' => ['type' => 'integer', 'example' => 1],
-                    'course_id' => ['type' => 'integer', 'example' => 1],
-                ],
-            ],
-            'TeacherEligibilityMutationResponse' => [
-                'type' => 'object',
-                'properties' => [
-                    'status' => ['type' => 'string', 'example' => 'success'],
-                    'teacher_id' => ['type' => 'integer'],
-                    'course_id' => ['type' => 'integer'],
-                ],
-            ],
             'CourseAssignRequest' => [
                 'type' => 'object',
                 'required' => ['offering_code', 'tutors'],
@@ -1954,10 +2060,10 @@ class AttendChainOpenApiBuilder
             ],
             'ClassAssignRequest' => [
                 'type' => 'object',
-                'required' => ['class_id', 'teacher_id'],
+                'required' => ['class_id', 'tutor_id'],
                 'properties' => [
                     'class_id' => ['type' => 'integer', 'example' => 2],
-                    'teacher_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 3],
+                    'tutor_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 3],
                 ],
             ],
             'ClassAssignResponse' => [
@@ -1965,7 +2071,7 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'status' => ['type' => 'string', 'example' => 'success'],
                     'class_id' => ['type' => 'integer'],
-                    'teacher_id' => ['type' => 'integer'],
+                    'tutor_id' => ['type' => 'integer'],
                     'updated_class_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
                 ],
             ],
@@ -2037,16 +2143,23 @@ class AttendChainOpenApiBuilder
             'AnalyticsOverviewResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'filter' => ['type' => 'object'],
-                    'active_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
-                    'reports' => ['type' => 'object', 'additionalProperties' => ['type' => 'object']],
-                    'notification_stats' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
                         'type' => 'object',
                         'properties' => [
-                            'total' => ['type' => 'integer'],
-                            'sent' => ['type' => 'integer'],
-                            'failed' => ['type' => 'integer'],
-                            'low_attendance_sent' => ['type' => 'integer'],
+                            'filter' => ['type' => 'object'],
+                            'active_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                            'reports' => ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/AnalyticsStrategyPayload']],
+                            'notification_stats' => [
+                                'type' => 'object',
+                                'nullable' => true,
+                                'properties' => [
+                                    'total' => ['type' => 'integer'],
+                                    'sent' => ['type' => 'integer'],
+                                    'failed' => ['type' => 'integer'],
+                                    'low_attendance_sent' => ['type' => 'integer'],
+                                ],
+                            ],
                         ],
                     ],
                 ],
@@ -2054,18 +2167,36 @@ class AttendChainOpenApiBuilder
             'AnalyticsFiltersResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'terms' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'faculties' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'course_offerings' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'terms' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'faculties' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'course_offerings' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        ],
+                    ],
+                ],
+            ],
+            'AnalyticsStrategyPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'strategy' => ['type' => 'string', 'enum' => ['turn_up', 'low_attendance', 'leave_trends']],
+                    'title' => ['type' => 'string'],
+                    'summary' => ['type' => 'object'],
+                    'rows' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'chart_data' => ['type' => 'object'],
+                    'data_sources' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+                    'data_status' => ['type' => 'string', 'enum' => ['available', 'empty', 'demo', 'unavailable']],
+                    'chart_dimension' => ['type' => 'string', 'nullable' => true, 'enum' => ['class', 'month', 'risk_band']],
+                    'generated_at' => ['type' => 'string', 'format' => 'date-time'],
                 ],
             ],
             'AnalyticsStrategyResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'strategy' => ['type' => 'string'],
-                    'summary' => ['type' => 'object'],
-                    'rows' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'meta' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/AnalyticsStrategyPayload'],
                 ],
             ],
             'TriggerLowAttendanceAlertRequest' => [
@@ -2075,22 +2206,47 @@ class AttendChainOpenApiBuilder
                     'course_offering_id' => ['type' => 'integer', 'nullable' => true],
                     'academic_term_id' => ['type' => 'integer', 'nullable' => true],
                     'force' => ['type' => 'boolean', 'default' => false],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'TriggerLowAttendanceResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'evaluated_at_risk' => ['type' => 'integer'],
-                    'notifications_created' => ['type' => 'integer'],
-                    'skipped_cooldown' => ['type' => 'integer'],
-                    'details' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'evaluated_at_risk' => ['type' => 'integer'],
+                            'notifications_created' => ['type' => 'integer'],
+                            'skipped_cooldown' => ['type' => 'integer'],
+                            'details' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        ],
+                    ],
+                ],
+            ],
+            'AlertPolicyItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer'],
+                    'academic_term_id' => ['type' => 'integer', 'nullable' => true],
+                    'academic_term_code' => ['type' => 'string', 'nullable' => true],
+                    'min_attendance_percentage' => ['type' => 'number', 'format' => 'float', 'example' => $defaultMinPct],
+                    'late_warning_threshold' => ['type' => 'integer', 'example' => $defaultLate],
+                    'alert_cooldown_days' => ['type' => 'integer', 'example' => $defaultCooldown],
+                    'is_active' => ['type' => 'boolean'],
+                    'updated_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                 ],
             ],
             'AlertPolicyListResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'policies' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'effective_default' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'effective_global_policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/AlertPolicyItem'],
+                    ],
                 ],
             ],
             'UpdateAlertPolicyRequest' => [
@@ -2102,13 +2258,15 @@ class AttendChainOpenApiBuilder
                     'late_warning_threshold' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50, 'example' => $defaultLate],
                     'alert_cooldown_days' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 90, 'example' => $defaultCooldown],
                     'is_active' => ['type' => 'boolean', 'default' => true],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'AlertPolicyMutationResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'message' => ['type' => 'string', 'example' => 'Alert policy saved.'],
-                    'policy' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/AlertPolicyItem'],
                 ],
             ],
         ];
@@ -2123,22 +2281,80 @@ class AttendChainOpenApiBuilder
             'ParentStudentListResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'students' => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'id' => ['type' => 'integer'],
+                                'student_number' => ['type' => 'string'],
+                                'name' => ['type' => 'string'],
+                                'email' => ['type' => 'string', 'format' => 'email', 'nullable' => true],
+                                'programme_code' => ['type' => 'string', 'nullable' => true],
+                                'faculty_code' => ['type' => 'string', 'nullable' => true],
+                                'intake_code' => ['type' => 'string', 'nullable' => true],
+                                'link_status' => ['type' => 'string', 'example' => 'active'],
+                                'linked_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                            ],
+                        ],
+                    ],
                 ],
             ],
             'ParentStudentOverviewResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'student' => ['type' => 'object'],
-                    'policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
-                    'overall_attendance_percentage' => ['type' => 'number', 'format' => 'float'],
-                    'is_below_threshold' => ['type' => 'boolean'],
-                    'course_attendance' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'recent_sessions' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'weekly_timetable' => ['type' => 'array', 'items' => ['type' => 'object']],
-                    'leave_overview' => ['type' => 'object'],
-                    'recent_alerts' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/NotificationItem']],
-                    'data_sources' => ['type' => 'object'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'student' => ['type' => 'object'],
+                            'policy' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                            'attendance_status' => ['type' => 'string', 'enum' => ['available', 'empty', 'demo', 'unavailable']],
+                            'overall_attendance_percentage' => ['type' => 'number', 'format' => 'float', 'nullable' => true],
+                            'is_below_threshold' => ['type' => 'boolean', 'nullable' => true],
+                            'course_attendance' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'recent_sessions' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'weekly_timetable' => ['type' => 'array', 'items' => ['type' => 'object']],
+                            'leave_overview' => ['type' => 'object'],
+                            'recent_alerts' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/NotificationItem']],
+                            'link_governance' => [
+                                'type' => 'object',
+                                'description' => 'Module 7 parent-student link governance metadata.',
+                                'properties' => [
+                                    'is_linked' => ['type' => 'boolean', 'example' => true],
+                                    'link_source' => ['type' => 'string', 'example' => 'parent_student'],
+                                    'accepted_invitation' => [
+                                        'type' => 'object',
+                                        'nullable' => true,
+                                        'properties' => [
+                                            'id' => ['type' => 'integer'],
+                                            'code_prefix' => ['type' => 'string', 'example' => 'ATT-DEMO'],
+                                            'status' => ['type' => 'string', 'example' => 'accepted'],
+                                            'accepted_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                                        ],
+                                    ],
+                                    'endpoints' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'list_links' => ['type' => 'string', 'example' => '/api/users/parent-links'],
+                                            'accept_invitation' => ['type' => 'string', 'example' => '/api/users/parent-links/accept'],
+                                            'revoke_link' => ['type' => 'string', 'example' => '/api/users/parent-links/1'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            'data_sources' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'structure' => ['type' => 'string'],
+                                    'attendance' => ['type' => 'string'],
+                                    'leave' => ['type' => 'string'],
+                                    'access' => ['type' => 'string'],
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
             ],
             'NotificationItem' => [
@@ -2146,29 +2362,35 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'id' => ['type' => 'integer'],
                     'recipient_user_id' => ['type' => 'integer'],
+                    'recipient_email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
                     'student_id' => ['type' => 'integer', 'nullable' => true],
                     'course_offering_id' => ['type' => 'integer', 'nullable' => true],
                     'leave_request_id' => ['type' => 'integer', 'nullable' => true],
                     'class_replacement_request_id' => ['type' => 'integer', 'nullable' => true],
                     'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES],
                     'channel' => ['type' => 'string', 'enum' => NotificationRecord::CHANNELS],
-                    'recipient_email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
                     'subject' => ['type' => 'string'],
                     'message' => ['type' => 'string'],
+                    'metadata' => ['type' => 'object'],
                     'status' => ['type' => 'string', 'enum' => NotificationRecord::STATUSES],
                     'ses_message_id' => ['type' => 'string', 'nullable' => true],
                     'error_message' => ['type' => 'string', 'nullable' => true],
                     'sent_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                     'read_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'is_read' => ['type' => 'boolean'],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                 ],
             ],
             'NotificationIndexResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'notifications' => [
-                        'type' => 'object',
-                        'description' => 'Laravel LengthAwarePaginator payload containing `data` and pagination metadata.',
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/NotificationItem'],
                     ],
+                    'links' => ['type' => 'object'],
+                    'meta' => ['type' => 'object'],
                     'unread_count' => ['type' => 'integer'],
                 ],
             ],
@@ -2177,7 +2399,7 @@ class AttendChainOpenApiBuilder
                 'required' => ['recipient_user_id', 'event_type', 'subject', 'message'],
                 'properties' => [
                     'recipient_user_id' => ['type' => 'integer', 'example' => 2],
-                    'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES, 'example' => NotificationRecord::EVENT_LOW_ATTENDANCE],
+                    'event_type' => ['type' => 'string', 'enum' => NotificationRecord::EVENT_TYPES, 'example' => NotificationRecord::EVENT_ENROLLMENT],
                     'channel' => ['type' => 'string', 'nullable' => true, 'enum' => NotificationRecord::CHANNELS, 'example' => NotificationRecord::CHANNEL_BOTH],
                     'subject' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Attendance Advisory Notice'],
                     'message' => ['type' => 'string', 'maxLength' => 5000, 'example' => 'Please review your attendance standing for this week.'],
@@ -2187,18 +2409,68 @@ class AttendChainOpenApiBuilder
                     'leave_request_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1],
                     'class_replacement_request_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1],
                     'metadata' => ['type' => 'object', 'nullable' => true],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64, 'description' => 'Optional IFA correlation ID echoed in `X-Request-Id`.'],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'Optional IFA UTC request timestamp.'],
                 ],
             ],
             'NotificationSingleResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'notification' => ['$ref' => '#/components/schemas/NotificationItem'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/NotificationItem'],
                 ],
             ],
             'MarkAllReadResponse' => [
                 'type' => 'object',
                 'properties' => [
-                    'updated' => ['type' => 'integer'],
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'updated_count' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            'MediaUploadRequest' => [
+                'type' => 'object',
+                'required' => ['file'],
+                'properties' => [
+                    'file' => [
+                        'type' => 'string',
+                        'format' => 'binary',
+                        'description' => 'Image (`jpg,jpeg,png,webp,gif`) or PDF (`pdf`) file up to 10 MB (10,240 KB).',
+                    ],
+                    'folder' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['images', 'pdfs', 'documents', 'profile-pictures'],
+                        'description' => 'Optional S3 prefix. Defaults to `pdfs` for PDF uploads and `images` for image uploads.',
+                    ],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'MediaUploadResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'message' => ['type' => 'string', 'example' => 'File uploaded to AWS S3 storage successfully.'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'disk' => ['type' => 'string', 'example' => 's3'],
+                            'path' => ['type' => 'string', 'example' => 'pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'url' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'stream_url' => ['type' => 'string', 'example' => '/api/media/file?path=pdfs%2F550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'original_name' => ['type' => 'string', 'example' => 'medical_certificate.pdf'],
+                            'mime_type' => ['type' => 'string', 'example' => 'application/pdf'],
+                            'extension' => ['type' => 'string', 'example' => 'pdf'],
+                            'size_bytes' => ['type' => 'integer', 'example' => 245760],
+                            'max_size_bytes' => ['type' => 'integer', 'example' => 10485760],
+                            'category' => ['type' => 'string', 'enum' => ['image', 'pdf'], 'example' => 'pdf'],
+                        ],
+                    ],
                 ],
             ],
         ];
@@ -2264,7 +2536,7 @@ class AttendChainOpenApiBuilder
                     ],
                     'attachment_name' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'mc_dec08.pdf'],
                     'attachment_reference' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'leaves/202612/mc_dec08.pdf'],
-                    'attachment' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded file (`pdf,jpg,jpeg,png,doc,docx`, max 5 MB)'],
+                    'attachment' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded file (`pdf,jpg,jpeg,png,webp,gif,doc,docx`, max 10 MB) stored on AWS S3 with server-side MIME and magic-byte validation'],
                 ],
             ],
             'LeaveRequestItem' => [
@@ -2849,6 +3121,7 @@ class AttendChainOpenApiBuilder
                     'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'default' => 'active'],
                     'password' => ['type' => 'string', 'nullable' => true, 'minLength' => 8, 'maxLength' => 128, 'example' => 'SecurePass#2026'],
                     'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048],
+                    'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'student_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `student`.', 'example' => '25WMR09899'],
                     'cohort_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Required when `role` is `student`; validated via Module 1 catalog.', 'example' => 1],
                     'staff_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `tutor`, `admin`, or `faculty_admin`.', 'example' => 'STF-2099'],
@@ -2878,6 +3151,7 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'name' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 255, 'example' => 'Lim Jia Wei (Updated)'],
                     'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'example' => 'https://cdn.tarc.edu.my/avatars/student1.png'],
+                    'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
                     'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
                 ],

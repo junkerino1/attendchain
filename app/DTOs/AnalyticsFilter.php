@@ -18,6 +18,8 @@ class AnalyticsFilter
         public readonly ?string $dateTo = null,
         public readonly ?float $thresholdOverride = null,
         public readonly int $limit = 100,
+        public readonly bool $scheduledCheck = false,
+        public readonly ?int $studentId = null,
     ) {
     }
 
@@ -49,7 +51,7 @@ class AnalyticsFilter
             'date_from' => $this->dateFrom,
             'date_to' => $this->dateTo,
             'threshold' => $this->thresholdOverride,
-            'limit' => $this->limit,
+            'limit' => min(500, $this->limit),
         ];
     }
 }

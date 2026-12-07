@@ -4,7 +4,7 @@
  * Author: Chaw Chun Jia (2509815)
  * Module: Module 4 (Academic Analytics) & Module 5 (Parent Portal & Notification Management)
  * Description: Idempotent Eloquent seeder populating TAR UMT academic structure, demo users,
- *              alert threshold policies, and sample notification logs for standalone testing.
+ *              parent-student links, timetables, sessions, and alert threshold policies for standalone testing.
  */
 
 namespace Database\Seeders;
@@ -19,7 +19,6 @@ use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\CourseOffering;
 use App\Models\Faculty;
-use App\Models\NotificationRecord;
 use App\Models\Programme;
 use App\Models\Student;
 use App\Models\StudentGroup;
@@ -81,6 +80,8 @@ class AttendChainModule4And5Seeder extends Seeder
             ['code' => 'FOCS'],
             ['name' => 'Faculty of Computing and Information Technology']
         );
+
+        $adminUser->admin()->firstOrCreate([], ['faculty_id' => $focs->id, 'staff_number' => 'M45-DEMO-ADMIN']);
 
         $programme = Programme::query()->firstOrCreate(
             ['code' => 'RSD'],

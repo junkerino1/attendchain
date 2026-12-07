@@ -28,11 +28,11 @@ return [
     'tags' => [
         [
             'name' => '01. Timetable & Scheduling',
-            'description' => 'Automated timetable draft generation and draft deletion.',
+            'description' => 'Timetable browsing, draft generation and deletion, slot locking, state activation, holiday declarations, staffing reviews, and dated class replacement/cancellation workflows.',
         ],
         [
             'name' => '02. Course Staffing & Venues',
-            'description' => 'Teacher course eligibility, offering/class staff assignments, venue directory, and dated venue unavailabilities.',
+            'description' => 'Faculties, programmes, academic levels, student group enrolment, courses and offerings, tutor directory and eligibility, offering/class staff assignments, venues, and dated venue closures.',
         ],
         [
             'name' => '03. Academic Analytics',
@@ -68,7 +68,11 @@ return [
         ],
         [
             'name' => '11. User Management & Parent Linking',
-            'description' => 'Factory Method role-based user provisioning, profile & lifecycle governance, login security auditing, canonical role resolution, and single-use CSPRNG SHA-256 parent-student link invitations (StandardApiResponse envelope with rate limiting and X-Request-Id tracking).',
+            'description' => 'Google and local development JWT sign-in, Factory Method role-based user provisioning, profile & lifecycle governance, personal API tokens, login security auditing, canonical role resolution, and single-use CSPRNG SHA-256 parent-student link invitations.',
+        ],
+        [
+            'name' => '12. Attendance Recording & Verification',
+            'description' => 'Attendance rosters, verification and the reporting feed used by analytics and the parent portal.',
         ],
     ],
 ];

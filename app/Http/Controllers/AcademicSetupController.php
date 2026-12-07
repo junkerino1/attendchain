@@ -15,11 +15,15 @@ use App\Models\Programme;
 use App\Models\Student;
 use App\Models\StudentGroup;
 use App\Models\TimetableSlot;
+use App\Services\Notifications\NotificationDispatchService;
 use App\Services\Timetable\CourseOfferingSetup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class AcademicSetupController extends Controller
 {
@@ -180,7 +184,7 @@ class AcademicSetupController extends Controller
     }
 
     /** Enrol new or existing student profiles in one term group and its compulsory classes. */
-    public function students(Request $request): JsonResponse
+    public function students(Request $request, NotificationDispatchService $notifications): JsonResponse
     {
         $input = $request->validate([
             'academic_group_id' => ['required', 'integer', 'exists:academic_groups,id'],
@@ -188,8 +192,8 @@ class AcademicSetupController extends Controller
             'student_numbers.*' => ['required', 'string', 'max:30', 'distinct'],
         ]);
 
-        $data = DB::transaction(function () use ($input): array {
-            $group = AcademicGroup::with('academicLevel.programme')->findOrFail($input['academic_group_id']);
+        [$data, $enrolledStudents, $group] = DB::transaction(function () use ($input): array {
+            $group = AcademicGroup::with(['academicLevel.programme', 'academicTerm'])->findOrFail($input['academic_group_id']);
             AcademicTerm::whereKey($group->academic_term_id)->lockForUpdate()->firstOrFail();
             $numbers = $input['student_numbers'];
             $added = [];
@@ -208,6 +212,7 @@ class AcademicSetupController extends Controller
             // A changed group size can invalidate venue capacity in an existing schedule.
             abort_if($added !== [] && TimetableSlot::whereHas('class.academicGroups', fn ($groups) => $groups->whereKey($group->id))->exists(),
                 409, 'Students cannot be added while this group has scheduled timetable slots. Review the schedule first.');
+            $enrolledStudents = [];
             foreach ($added as $number) {
                 // Profiles may be provisioned before login accounts; this does not create a login.
                 $student = Student::firstOrCreate(['student_number' => $number], ['cohort_id' => $group->cohort_id]);
@@ -216,13 +221,48 @@ class AcademicSetupController extends Controller
                 }
                 StudentGroup::create(['student_id' => $student->id, 'academic_group_id' => $group->id,
                     'academic_term_id' => $group->academic_term_id]);
+                $enrolledStudents[] = $student;
             }
             $level = $group->academicLevel;
 
-            return ['academic_group' => AcademicCode::groupForLevel($level, $group->group_number),
-                'term' => $group->academicTerm->code, 'student_numbers' => $numbers, 'added_count' => count($added),
-                'total_students' => $group->groupMemberships()->count()];
+            return [[
+                'academic_group' => AcademicCode::groupForLevel($level, $group->group_number),
+                'term' => $group->academicTerm->code,
+                'student_numbers' => $numbers,
+                'added_count' => count($added),
+                'total_students' => $group->groupMemberships()->count(),
+            ], $enrolledStudents, $group];
         });
+
+        // Module 5 (Chaw Chun Jia): Dispatch post-commit enrolment notifications to newly enrolled students and linked parents.
+        if ($enrolledStudents !== [] && Schema::hasTable('notifications')) {
+            $primaryOffering = null;
+            $levelOfferings = $group->academicLevel
+                ->courseOfferings()
+                ->where('academic_term_id', $group->academic_term_id)
+                ->with(['course', 'academicTerm'])
+                ->get();
+            if ($levelOfferings->count() === 1) {
+                $primaryOffering = $levelOfferings->first();
+            }
+
+            foreach ($enrolledStudents as $enrolledStudent) {
+                try {
+                    $notifications->dispatchEnrollmentAlert(
+                        student: $enrolledStudent,
+                        courseOffering: $primaryOffering,
+                        groupLabel: (string) $data['academic_group'],
+                        academicTermId: (int) $group->academic_term_id,
+                    );
+                } catch (Throwable $exception) {
+                    Log::warning('Module 5 enrolment alert dispatch skipped after student group assignment', [
+                        'student_id' => $enrolledStudent->id,
+                        'academic_group_id' => $group->id,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            }
+        }
 
         return response()->json(['message' => 'Students assigned to academic group successfully.'] + $data);
     }

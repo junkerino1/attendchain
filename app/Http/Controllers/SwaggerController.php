@@ -28,7 +28,6 @@ class SwaggerController extends Controller
             'title' => (string) config('swagger.title', 'AttendChain API Documentation'),
             'specUrl' => (string) config('swagger.json_path', '/swagger/swagger.json'),
             'ui' => (array) config('swagger.ui', []),
-            'demoTokens' => (array) config('attendchain.demo_auth.api_tokens', []),
         ]);
     }
 

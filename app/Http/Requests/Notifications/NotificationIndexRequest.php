@@ -30,6 +30,8 @@ class NotificationIndexRequest extends FormRequest
             'unread_only' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'scope' => ['nullable', 'string', 'in:mine,all'],
+            'request_id' => ['nullable', 'string', 'max:64'],
+            'timestamp' => ['nullable', 'date'],
         ];
     }
 }

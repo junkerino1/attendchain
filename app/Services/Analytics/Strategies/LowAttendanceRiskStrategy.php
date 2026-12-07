@@ -65,7 +65,7 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                 $isAtRisk = $isLowAttendance || $isLateConcern;
 
                 $riskLevel = 'compliant';
-                if ($percentage < 70.0) {
+                if ($isLowAttendance && $percentage < 70.0) {
                     $riskLevel = 'critical';
                 } elseif ($isLowAttendance) {
                     $riskLevel = 'at_risk';
@@ -123,10 +123,10 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
         $compliantCount = max(0, $totalEvaluated - $atRiskCount);
 
         $buckets = [
-            'critical_under_70' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] < 70)->count(),
+            'critical_under_70' => $evaluated->filter(fn ($r) => $r['is_low_attendance'] && $r['attendance_percentage'] < 70)->count(),
             'at_risk_70_to_threshold' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= 70 && $r['attendance_percentage'] < $minAttendancePct)->count(),
             'watchlist_threshold_to_90' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= $minAttendancePct && $r['attendance_percentage'] < 90)->count(),
-            'healthy_90_plus' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= 90)->count(),
+            'healthy_90_plus' => $evaluated->filter(fn ($r) => ! $r['is_low_attendance'] && $r['attendance_percentage'] >= 90)->count(),
         ];
 
         $summary = [

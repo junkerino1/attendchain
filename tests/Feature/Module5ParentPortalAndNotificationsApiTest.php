@@ -280,7 +280,7 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         /** @var UserAccessGatewayInterface $userGateway */
         $userGateway = $this->app->make(UserAccessGatewayInterface::class);
         $this->assertSame('faculty_admin', $userGateway->resolveRole($user));
-        $this->assertSame('users_table', $userGateway->sourceName());
+        $this->assertSame('module7_api', $userGateway->sourceName());
 
         Http::assertSent(function ($request): bool {
             return $request->hasHeader('Authorization', 'Bearer '.config('attendchain.integration.internal_api_token'));
@@ -327,5 +327,121 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
         }
 
         Mail::assertSent(AttendChainAlertMail::class, 3);
+    }
+
+    public function test_google_login_controller_dispatches_module5_login_alert_after_sign_in(): void
+    {
+        Mail::fake();
+        config(['services.google.staff_hosted_domain' => 'tarc.edu.my']);
+
+        $admin = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+        $admin->forceFill(['role' => 'admin', 'status' => 'active'])->save();
+
+        $this->instance(\App\Services\GoogleIdentity::class, new class extends \App\Services\GoogleIdentity
+        {
+            public function verify(string $credential): \stdClass
+            {
+                return (object) [
+                    'sub' => 'google-sub-admin-001',
+                    'email' => 'admin@tarc.edu.my',
+                    'hd' => 'tarc.edu.my',
+                    'email_verified' => true,
+                ];
+            }
+        });
+
+        $response = $this->withHeaders(['User-Agent' => 'AttendChain-Test-Browser/1.0'])
+            ->postJson('/api/auth/google', ['credential' => 'mock-google-id-token']);
+
+        $response->assertStatus(200);
+        $this->assertNotEmpty($response->json('data.access_token'));
+
+        $alert = NotificationRecord::query()
+            ->where('recipient_user_id', $admin->id)
+            ->where('event_type', NotificationRecord::EVENT_LOGIN_ALERT)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($alert);
+        $this->assertSame(NotificationRecord::STATUS_SENT, $alert->status);
+        $this->assertSame('AttendChain-Test-Browser/1.0', $alert->metadata['user_agent'] ?? null);
+        $this->assertNotEmpty($alert->metadata['ip_address'] ?? null);
+        Mail::assertSent(AttendChainAlertMail::class, 1);
+    }
+
+    public function test_academic_setup_students_endpoint_dispatches_module5_enrollment_alerts_for_new_students_only(): void
+    {
+        Mail::fake();
+
+        $admin = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
+        $admin->forceFill(['role' => 'admin', 'status' => 'active'])->save();
+
+        $studentWei = Student::query()->with('user')->where('student_number', '25WMR09801')->firstOrFail();
+        $parentLim = User::query()->where('email', 'parent.lim@tarc.edu.my')->firstOrFail();
+        $existingGroup = \App\Models\AcademicGroup::query()
+            ->where('cohort_id', $studentWei->cohort_id)
+            ->firstOrFail();
+
+        $newTerm = \App\Models\AcademicTerm::query()->create([
+            'code' => '202705',
+            'start_date' => '2027-05-01',
+            'end_date' => '2027-08-31',
+        ]);
+
+        $newGroup = \App\Models\AcademicGroup::query()->create([
+            'cohort_id' => $studentWei->cohort_id,
+            'academic_level_id' => $existingGroup->academic_level_id,
+            'academic_term_id' => $newTerm->id,
+            'group_number' => 1,
+        ]);
+
+        $beforeMaxId = (int) NotificationRecord::query()->max('id');
+        $beforeCount = NotificationRecord::query()
+            ->where('event_type', NotificationRecord::EVENT_ENROLLMENT)
+            ->count();
+
+        $firstResponse = $this->withToken(hash('sha256', 'test-admin'))
+            ->postJson('/api/programme/students', [
+                'academic_group_id' => $newGroup->id,
+                'student_numbers' => ['25WMR09801'],
+            ]);
+
+        $firstResponse->assertStatus(200)
+            ->assertJsonPath('data.added_count', 1);
+
+        $newAlerts = NotificationRecord::query()
+            ->where('id', '>', $beforeMaxId)
+            ->where('event_type', NotificationRecord::EVENT_ENROLLMENT)
+            ->where('student_id', $studentWei->id)
+            ->get();
+
+        $this->assertCount(2, $newAlerts);
+        $this->assertEqualsCanonicalizing(
+            [$studentWei->user_id, $parentLim->id],
+            $newAlerts->pluck('recipient_user_id')->all()
+        );
+        foreach ($newAlerts as $alert) {
+            $this->assertSame(NotificationRecord::STATUS_SENT, $alert->status);
+            $this->assertSame('202705', $alert->metadata['term_code'] ?? null);
+            $this->assertStringContainsString('202705', $alert->message);
+            $this->assertStringNotContainsString('[Group:', $alert->message);
+        }
+        Mail::assertSent(AttendChainAlertMail::class, 2);
+
+        // Idempotent re-submission (added_count = 0) must NOT dispatch duplicate alerts.
+        $secondResponse = $this->withToken(hash('sha256', 'test-admin'))
+            ->postJson('/api/programme/students', [
+                'academic_group_id' => $newGroup->id,
+                'student_numbers' => ['25WMR09801'],
+            ]);
+
+        $secondResponse->assertStatus(200)
+            ->assertJsonPath('data.added_count', 0);
+
+        $this->assertSame(
+            $beforeCount + 2,
+            NotificationRecord::query()->where('event_type', NotificationRecord::EVENT_ENROLLMENT)->count()
+        );
+        Mail::assertSent(AttendChainAlertMail::class, 2);
     }
 }

@@ -12,12 +12,14 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Analytics\UpdateAlertPolicyRequest;
 use App\Http\Resources\AlertPolicyResource;
 use App\Models\AnalyticsAlertPolicy;
+use App\Support\StandardApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 class AlertPolicyApiController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
         Gate::authorize('viewOverview', AnalyticsAlertPolicy::class);
 
@@ -30,6 +32,8 @@ class AlertPolicyApiController extends Controller
             'status' => 'ok',
             'effective_global_policy' => AnalyticsAlertPolicy::resolveEffectivePolicy(null),
             'data' => AlertPolicyResource::collection($policies),
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
         ]);
     }
 
@@ -55,6 +59,8 @@ class AlertPolicyApiController extends Controller
         return response()->json([
             'status' => 'ok',
             'data' => new AlertPolicyResource($policy),
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
         ]);
     }
 }

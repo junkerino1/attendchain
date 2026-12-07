@@ -17,6 +17,8 @@ class LeaveAndReplacementSanitizer
         'jpg',
         'jpeg',
         'png',
+        'webp',
+        'gif',
         'doc',
         'docx',
     ];

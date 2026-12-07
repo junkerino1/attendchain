@@ -3,9 +3,7 @@
 /**
  * Author: Chaw Chun Jia (2509815)
  * Module: Module 4 & Module 5 Integration
- * Description: Composite gateway for attendance analytics data. Consumes Module 2 REST API via
- *              AttendChainApiProxy when enabled, or supplies deterministic fixture metrics mapped to
- *              real Module 1 Eloquent enrollment records until Module 2 is implemented.
+ * Description: Supplies verified Module 2 attendance or explicitly selected demo fixtures.
  */
 
 namespace App\Services\Integration\Gateways;
@@ -14,7 +12,9 @@ use App\Contracts\Integration\AcademicStructureGatewayInterface;
 use App\Contracts\Integration\AttendanceDataGatewayInterface;
 use App\DTOs\AnalyticsFilter;
 use App\Models\Student;
+use App\Services\Attendance\AttendanceReportingService;
 use App\Services\Integration\AttendChainApiProxy;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Collection;
 
 class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
@@ -27,29 +27,51 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
 
     public function getAttendanceSummaries(AnalyticsFilter $filter, Collection $enrollmentRows): array
     {
-        if ($this->apiProxy->isModuleHttpEnabled('attendance')) {
-            $remote = $this->apiProxy->get('attendance', 'summary', $filter->toArray());
+        $actor = request()->user();
+        $query = $filter->toArray();
+        $query['official_only'] = 1;
+        if ($filter->studentId !== null) {
+            $query['student_id'] = $filter->studentId;
+        }
 
-            if (is_array($remote) && isset($remote['records']) && is_array($remote['records'])) {
-                return [
-                    'source' => 'module2_api',
-                    'records' => request()->user()?->getRawOriginal('role') === 'tutor'
-                        ? collect($remote['records'])->filter(function ($row) use ($enrollmentRows) {
-                            return $enrollmentRows->contains(fn ($enrollment) =>
-                                (int) ($row['class_id'] ?? 0) === (int) $enrollment['class_id'] &&
-                                (int) ($row['student_id'] ?? 0) === (int) $enrollment['student_id']);
-                        })->values()->all()
-                        : $remote['records'],
-                ];
+        $payload = null;
+        if ($this->apiProxy->isModuleHttpEnabled('attendance')) {
+            $payload = $this->remoteSummary($query);
+        } elseif (config('attendchain.integration.mode') === 'auto'
+            && ! config('attendchain.integration.demo_fixtures')
+            && Schema::hasTable('attendance_records')
+            && ($actor || $filter->scheduledCheck)) {
+            $query['limit'] = PHP_INT_MAX;
+            $payload = app(AttendanceReportingService::class)->summary($actor, $filter->scheduledCheck, $query);
+        }
+
+        if (is_array($payload['records'] ?? null)) {
+            $rows = collect($payload['records']);
+            if (($payload['pagination']['truncated'] ?? false) || $rows->contains(fn ($row) => ($row['demonstration_records'] ?? 0) > 0)) {
+                return ['source' => 'unavailable', 'records' => []];
             }
+            if ($actor?->getRawOriginal('role') === 'admin' && $this->apiProxy->isModuleHttpEnabled('attendance') && ! request()->bearerToken()) {
+                // A session-only user reaches the remote service via its internal credential.
+                $facultyId = $actor->admin?->faculty_id;
+                abort_unless($facultyId !== null, 403);
+                $offerings = \App\Models\CourseOffering::whereHas('course', fn ($q) => $q->where('faculty_id', $facultyId))->pluck('id')->flip();
+                $rows = $rows->filter(fn ($row) => $offerings->has($row['course_offering_id'] ?? 0));
+            }
+            if ($actor?->getRawOriginal('role') === 'tutor') {
+                $allowed = $enrollmentRows->mapWithKeys(fn ($row) => [$row['class_id'].':'.$row['student_id'] => true]);
+                $rows = $rows->filter(fn ($row) => $allowed->has(($row['class_id'] ?? '').':'.($row['student_id'] ?? '')));
+            }
+            return [
+                'source' => 'module2_api',
+                'records' => $rows->filter(fn ($row) => ($row['total_sessions'] ?? 0) > 0)->values()->all(),
+                'recent_sessions' => $payload['recent_sessions'] ?? [],
+            ];
         }
 
         if (! config('attendchain.integration.demo_fixtures', false)) {
             return ['source' => 'unavailable', 'records' => []];
         }
 
-        // Deterministic baseline fixture mapped onto real Module 1 Eloquent enrollments
-        // until Module 2 (attendance_records) is implemented.
         $records = $enrollmentRows->map(function (array $row): array {
             $totalSessions = max(1, (int) ($row['completed_sessions'] ?: $row['total_scheduled_sessions'] ?: 10));
             $breakdown = $this->deterministicBreakdown(
@@ -78,11 +100,45 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
         ];
     }
 
+    private function remoteSummary(array $query): ?array
+    {
+        $query['limit'] = 500;
+        $token = request()->bearerToken();
+        $first = $this->apiProxy->get('attendance', 'summary', $query, null, $token);
+        if (! ($first['pagination']['truncated'] ?? false)) {
+            return $first;
+        }
+
+        // Older producers cannot page. Never calculate risk from a partial set.
+        $pages = $first['pagination']['last_page'] ?? null;
+        if (! is_int($pages) || $pages < 2 || ! is_array($first['records'] ?? null)) {
+            return $first;
+        }
+        $rows = collect($first['records']);
+        $total = $first['pagination']['total_groups'];
+        for ($page = 2; $page <= $pages; $page++) {
+            $next = $this->apiProxy->get('attendance', 'summary', ['page' => $page] + $query, null, $token);
+            if (($next['pagination']['current_page'] ?? null) !== $page
+                || ($next['pagination']['total_groups'] ?? null) !== $total
+                || ! is_array($next['records'] ?? null)) {
+                return $first;
+            }
+            $rows = $rows->concat($next['records']);
+        }
+        $groups = $rows->unique(fn ($row) => $row['student_id'].':'.$row['class_id'].':'.$row['academic_group_id']);
+        if ($groups->count() === $total && $rows->count() === $total) {
+            $first['records'] = $rows->values()->all();
+            $first['pagination']['truncated'] = false;
+        }
+
+        return $first;
+    }
+
     public function getStudentAttendanceDetail(int $studentId, ?int $academicTermId = null): array
     {
         $student = Student::query()->findOrFail($studentId);
         $schedule = $this->structureGateway->getStudentScheduleOverview($studentId, $academicTermId);
-        $filter = new AnalyticsFilter(academicTermId: $academicTermId);
+        $filter = new AnalyticsFilter(academicTermId: $academicTermId, studentId: $studentId);
 
         $allEnrollments = $this->structureGateway
             ->getEnrollmentRows($filter)
@@ -92,6 +148,7 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
         $summaryResult = $this->getAttendanceSummaries($filter, $allEnrollments);
 
         $courses = collect($summaryResult['records'])
+            ->filter(fn ($row) => (int) ($row['student_id'] ?? 0) === (int) $student->id)
             ->groupBy('course_offering_id')
             ->map(function (Collection $items): array {
                 $first = $items->first();
@@ -104,11 +161,11 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
 
                 return [
                     'course_offering_id' => $first['course_offering_id'],
-                    'offering_code' => $first['offering_code'],
-                    'course_code' => $first['course_code'],
-                    'course_name' => $first['course_name'],
-                    'academic_term_id' => $first['academic_term_id'],
-                    'academic_term_code' => $first['academic_term_code'],
+                    'offering_code' => $first['offering_code'] ?? '',
+                    'course_code' => $first['course_code'] ?? '',
+                    'course_name' => $first['course_name'] ?? '',
+                    'academic_term_id' => $first['academic_term_id'] ?? null,
+                    'academic_term_code' => $first['academic_term_code'] ?? '',
                     'total_sessions' => $total,
                     'present_count' => $present,
                     'late_count' => $late,
@@ -120,20 +177,31 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             ->values()
             ->all();
 
-        $recentSessions = collect($summaryResult['source'] === 'stub_fixture' ? $schedule['sessions'] : [])
-            ->take(10)
-            ->values()
-            ->map(function (array $session, int $idx) use ($student): array {
-                $statuses = ['present', 'present', 'late', 'present', 'absent'];
-                $statusIndex = (crc32($student->student_number.'|'.($session['session_id'] ?? $idx)) & 0x7fffffff) % count($statuses);
+        if ($summaryResult['source'] === 'module2_api' && ! empty($summaryResult['recent_sessions'])) {
+            $recentSessions = collect($summaryResult['recent_sessions'])
+                ->filter(fn ($row) => (int) ($row['student_id'] ?? 0) === (int) $student->id)
+                ->filter(fn ($row) => ($row['official_reportable'] ?? false) && empty($row['demonstration']))
+                ->take(10)
+                ->values()
+                ->all();
+        } elseif ($summaryResult['source'] === 'stub_fixture') {
+            $recentSessions = collect($schedule['sessions'])
+                ->take(10)
+                ->values()
+                ->map(function (array $session, int $idx) use ($student): array {
+                    $statuses = ['present', 'present', 'late', 'present', 'absent'];
+                    $statusIndex = (crc32($student->student_number.'|'.($session['session_id'] ?? $idx)) & 0x7fffffff) % count($statuses);
 
-                return array_merge($session, [
-                    'attendance_status' => $session['status'] === 'completed'
-                        ? $statuses[$statusIndex]
-                        : 'pending',
-                ]);
-            })
-            ->all();
+                    return array_merge($session, [
+                        'attendance_status' => $session['status'] === 'completed'
+                            ? $statuses[$statusIndex]
+                            : 'pending',
+                    ]);
+                })
+                ->all();
+        } else {
+            $recentSessions = [];
+        }
 
         return [
             'source' => $summaryResult['source'],

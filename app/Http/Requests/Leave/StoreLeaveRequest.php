@@ -35,7 +35,13 @@ class StoreLeaveRequest extends FormRequest
             'reason' => ['required', 'string', 'min:5', 'max:2000'],
             'attachment_name' => ['nullable', 'string', 'max:255'],
             'attachment_reference' => ['nullable', 'string', 'max:255'],
-            'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx', 'max:5120'],
+            'attachment' => [
+                'nullable',
+                'file',
+                'mimes:pdf,jpg,jpeg,png,webp,gif,doc,docx',
+                'mimetypes:application/pdf,image/jpeg,image/png,image/webp,image/gif,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'max:10240',
+            ],
         ];
     }
 }
