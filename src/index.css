@@ -1,0 +1,356 @@
+/**
+ * Module 4: Academic Analytics & Master Frontend Stylesheet
+ * Course: BMIT3173 Integrative Programming (TAR UMT)
+ *
+ * Crisp Ant Design v6 White Admin Panel + "The Register" semantic tokens.
+ * Layer declaration ensures Tailwind CSS v4 utilities override Ant Design cssinjs styles cleanly.
+ */
+
+@layer theme, base, antd, components, utilities;
+
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --canvas: #f5f5f5;
+  --surface: #ffffff;
+  --surface-2: #fafafa;
+  --surface-3: #ffffff;
+  --fill: rgba(0, 0, 0, 0.04);
+  --fill-strong: rgba(0, 0, 0, 0.06);
+  --line: #f0f0f0;
+  --line-strong: #d9d9d9;
+
+  --ink: rgba(0, 0, 0, 0.88);
+  --ink-2: rgba(0, 0, 0, 0.65);
+  --ink-3: rgba(0, 0, 0, 0.45);
+  --on-ink: #ffffff;
+
+  /* Ant Design primary blue + TAR UMT semantic tokens */
+  --brand: #1677ff;
+  --brand-hover: #4096ff;
+  --brand-tint: #e6f4ff;
+
+  /* One colour, one meaning. */
+  --attention: #c41230; /* TAR UMT crimson: absent, debarment (<80%), error, danger */
+  --attention-tint: #fff1f0;
+  --present: #1a7a39;
+  --present-tint: #f6ffed;
+  --late: #d97706;
+  --late-tint: #fffbe6;
+  --focus: #1677ff;
+
+  --radius-card: 8px;
+  --radius-control: 6px;
+
+  /* Timetable categories, independent of attendance status colors. */
+  --slot-lecture: #3565a8;
+  --slot-tutorial: #257b80;
+  --slot-practical: #916d3a;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #0a0a0a;
+  --surface: #141414;
+  --surface-2: #1f1f1f;
+  --surface-3: #262626;
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-strong: rgba(255, 255, 255, 0.12);
+  --line: #303030;
+  --line-strong: #424242;
+
+  --ink: rgba(255, 255, 255, 0.88);
+  --ink-2: rgba(255, 255, 255, 0.65);
+  --ink-3: rgba(255, 255, 255, 0.45);
+  --on-ink: #141414;
+
+  --brand: #1668dc;
+  --brand-hover: #3c89e8;
+  --brand-tint: #111a2c;
+
+  --attention: #ff6b7e;
+  --attention-tint: rgba(255, 107, 126, 0.14);
+  --present: #5acb86;
+  --present-tint: rgba(90, 203, 134, 0.14);
+  --late: #edb04a;
+  --late-tint: rgba(237, 176, 74, 0.14);
+  --focus: #1668dc;
+
+  --slot-lecture: #83b2ee;
+  --slot-tutorial: #74c5cc;
+  --slot-practical: #d9b67d;
+}
+
+@theme inline {
+  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-on-ink: var(--on-ink);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-tint: var(--brand-tint);
+  --color-attention: var(--attention);
+  --color-attention-tint: var(--attention-tint);
+  --color-present: var(--present);
+  --color-present-tint: var(--present-tint);
+  --color-late: var(--late);
+  --color-late-tint: var(--late-tint);
+  --color-focus: var(--focus);
+
+  --radius-card: 8px;
+  --radius-control: 6px;
+}
+
+/* ---------- Base ---------- */
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* Ensure any fallback native controls match the active surface & ink tokens */
+  select,
+  option,
+  optgroup,
+  input,
+  textarea {
+    background-color: var(--surface);
+    color: var(--ink);
+  }
+
+  ::selection {
+    background: var(--brand-tint);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+/* ---------- Components & Shared Typography ---------- */
+@layer components {
+  /* Segmented control bar (aligned with Ant Design Segmented control) */
+  .segmented-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background-color: var(--fill);
+    border: 1px solid var(--line);
+  }
+  .segmented-item {
+    min-height: 36px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  }
+  @media (min-width: 640px) {
+    .segmented-item {
+      min-height: 30px;
+    }
+  }
+  .segmented-item:hover {
+    color: var(--ink);
+  }
+  .segmented-item-active {
+    background-color: var(--surface-3);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--line);
+  }
+
+  /* Type scale (minimum 12px anywhere) */
+  .t-display {
+    font-size: 28px;
+    line-height: 34px;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+  }
+  .t-title {
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .t-headline {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+  .t-body {
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .t-callout {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .t-caption {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .t-figure {
+    font-size: 32px;
+    line-height: 36px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Data table (styled to match Ant Design Table) */
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .data-table thead th,
+  .data-table th {
+    text-align: left;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--surface-2);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .data-table td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+    transition: background-color 150ms ease;
+  }
+  .data-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .data-table tbody tr:hover td {
+    background: var(--surface-2);
+  }
+
+  /* Timetable class colors */
+  .timetable-slot-lecture { --slot-accent: var(--slot-lecture); }
+  .timetable-slot-tutorial { --slot-accent: var(--slot-tutorial); }
+  .timetable-slot-practical { --slot-accent: var(--slot-practical); }
+  .timetable-slot-active { --slot-accent: var(--present); }
+  .timetable-slot-cancelled { --slot-accent: var(--attention); }
+  .timetable-slot-replacement { --slot-accent: var(--late); }
+  .timetable-slot-other { --slot-accent: var(--ink-3); }
+
+  .timetable-slot {
+    background-color: color-mix(in srgb, var(--slot-accent) 12%, var(--surface));
+    border-color: color-mix(in srgb, var(--slot-accent) 38%, var(--line));
+  }
+  .timetable-slot:hover {
+    background-color: color-mix(in srgb, var(--slot-accent) 18%, var(--surface));
+  }
+  .dark .timetable-slot {
+    background-color: color-mix(in srgb, var(--slot-accent) 16%, var(--surface));
+  }
+  .dark .timetable-slot:hover {
+    background-color: color-mix(in srgb, var(--slot-accent) 22%, var(--surface));
+  }
+
+  /* Timetable uses a compact system face for easier reading in narrow hour cells. */
+  .timetable-typography {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  }
+}
+
+/* ---------- Scrollbars ---------- */
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--fill-strong);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-rise {
+  animation: rise 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: rgba(0, 0, 0, 0.28);
+    --ink-2: #3d4048;
+    --ink-3: #4a4d55;
+  }
+  .dark {
+    --line: rgba(255, 255, 255, 0.32);
+    --ink-2: #c8cad0;
+    --ink-3: #b4b6bd;
+  }
+}

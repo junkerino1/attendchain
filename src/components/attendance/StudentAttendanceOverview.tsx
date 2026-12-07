@@ -1,0 +1,23 @@
+/** Author: LIM SHEREEN (2509846) | Complete backend aggregates, compact circles and one actual weekly chart. */
+import { Card } from '../common/Card';
+import { Button } from '../common/Button';
+import { Badge } from '../common/Badge';
+import { AttendancePercentage } from './AttendancePercentage';
+import { Notice, rate } from './AttendanceCommon';
+import type { AttendanceMetrics, StudentOverview } from '../../services/attendance';
+const standing = (m: AttendanceMetrics) => m.meets_requirement === null ? 'No applicable data' : m.meets_requirement ? 'Meets requirement' : 'Below requirement';
+export function Breakdown({ metrics }: { metrics: AttendanceMetrics }) {
+  return <dl className="flex flex-wrap gap-x-5 gap-y-2 text-sm">{(['present', 'late', 'absent', 'excused'] as const).map(key => <div key={key} className="flex gap-2"><dt className="capitalize text-ink-2">{key}</dt><dd className="font-mono tabular-nums">{metrics[key]}</dd></div>)}</dl>;
+}
+export function StudentAttendanceOverview({ data, onSubject }: { data: StudentOverview; onSubject: (id: number) => void }) {
+  const m = data.overall;
+  return <>
+    <Card><div className="flex flex-col sm:flex-row gap-5 sm:items-center"><AttendancePercentage value={m.attendance_percentage} meets={m.meets_requirement} /><div className="space-y-3"><h2 className="t-title">Overall Attendance</h2><Badge variant={m.meets_requirement === null ? 'neutral' : m.meets_requirement ? 'success' : 'danger'}>{standing(m)}</Badge><p className="text-sm text-ink-2">Requirement {m.threshold}% · {m.total_sessions} applicable sessions · Punctuality {rate(m.punctuality_percentage)}</p><Breakdown metrics={m} /></div></div><p className="text-sm text-ink-2 mt-4">Official totals use finalised, fully verified eligible sessions. {data.pending_sessions > 0 ? `${data.pending_sessions} recorded sessions are not yet reportable.` : 'Pending and unrecorded sessions do not lower the official percentage.'}</p></Card>
+    <section aria-labelledby="subjects-heading" className="space-y-3"><h2 id="subjects-heading" className="t-title">Attendance by Subject</h2><div className="grid md:grid-cols-2 gap-4">{data.subjects.map(s => <Card key={s.course_id}><div className="flex gap-4 items-center"><AttendancePercentage small value={s.attendance_percentage} meets={s.meets_requirement} /><div className="min-w-0 space-y-1"><h3 className="font-mono font-medium">{s.course_code}</h3><p>{s.course_name}</p><p className={`text-sm ${s.meets_requirement === false ? 'text-attention' : 'text-ink-2'}`}>{standing(s)} · {s.total_sessions} applicable sessions</p></div></div><div className="mt-3 space-y-3"><Breakdown metrics={s} /><Button variant="secondary" onClick={() => onSubject(s.course_id)}>View Details <span className="sr-only">for {s.course_code}</span></Button></div></Card>)}</div>{!data.subjects.length && <Notice>No subjects are available in this attendance scope.</Notice>}</section>
+    <section id="attendance-weekly"><Card title="Weekly Attendance"><p className="text-sm text-ink-2 mb-4">Requirement {m.threshold}%. Weeks without reportable data are unavailable, including future weeks.</p>
+      {data.weekly.length ? <><div className="flex gap-2" role="img" aria-label="Weekly attendance percentages with attendance requirement reference line"><div className="flex flex-col justify-between text-xs text-ink-3 pb-6"><span>100%</span><span>0%</span></div><div className="flex-1 min-w-0"><div className="relative h-32 border-b border-line flex items-end gap-1"><div className="absolute left-0 right-0 border-t border-dashed border-ink-3 pointer-events-none" style={{ bottom: `${m.threshold}%` }} title={`Requirement ${m.threshold}%`} />{data.weekly.map(w => <div key={w.week} className="relative flex-1 h-full flex items-end justify-center" title={`Week ${w.week}: ${rate(w.attendance_percentage)}`}>
+        {w.attendance_percentage === null ? <span className="text-ink-3 text-xs pb-1">—</span> : <div className={`w-full max-w-8 rounded-t-sm ${w.meets_requirement ? 'bg-present' : 'bg-attention'}`} style={{ height: `${w.attendance_percentage}%`, minHeight: w.attendance_percentage === 0 ? 2 : undefined }} />}
+      </div>)}</div><div className="flex gap-1 mt-1 text-xs font-mono text-ink-2">{data.weekly.map(w => <span key={w.week} className="flex-1 text-center">{w.week}</span>)}</div><p className="text-xs text-ink-3 mt-1">Academic week · — No data</p></div></div><details className="text-sm mt-4"><summary>Weekly values</summary><ul className="grid sm:grid-cols-2 gap-2 mt-2">{data.weekly.map(w => <li key={w.week}>Week {w.week}: {rate(w.attendance_percentage)} · {w.total_sessions} applicable sessions</li>)}</ul></details></> : <Notice>No academic weeks are available.</Notice>}
+    </Card></section>
+  </>;
+}

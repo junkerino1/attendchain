@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" width="240" height="64" fill="none">
+  <defs>
+    <clipPath id="logoLateHalf">
+      <rect x="24" y="32" width="10" height="16" />
+    </clipPath>
+  </defs>
+  <!-- Three Register Pills -->
+  <rect x="10" y="16" width="10" height="32" rx="5" fill="#f8fafc" />
+  
+  <rect x="24" y="16" width="10" height="32" rx="5" fill="none" stroke="#f59e0b" stroke-width="2" />
+  <rect x="24" y="16" width="10" height="32" rx="5" fill="#f59e0b" clip-path="url(#logoLateHalf)" />
+
+  <rect x="38" y="16" width="10" height="32" rx="5" fill="none" stroke="#ef4444" stroke-width="2" />
+
+  <!-- Wordmark Text -->
+  <text x="58" y="32" font-family="-apple-system, BlinkMacSystemFont, 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" letter-spacing="-0.02em">TAR UMT</text>
+  <text x="58" y="48" font-family="-apple-system, BlinkMacSystemFont, 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8">Attendance</text>
+</svg>
