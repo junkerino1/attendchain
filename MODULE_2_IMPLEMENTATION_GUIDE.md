@@ -2,11 +2,13 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
-Current status: Phase 8 shared-data quality review completed. Shared MySQL remains operational. Existing synthetic history is preserved; eight historically unsupported demonstration windows were withdrawn using the supported lifecycle. No new attendance was inserted because both current and future term previews contain no safely eligible missing sessions. Phase 7 central PIN shared activation still awaits its separate guard migration approval.
+Current status: Shared PIN guard deployment completed in batch 12. M2 check-in returns contextual business error codes and safe messages; the operational localhost API returned 422 / NO_ACTIVE_SESSION for the named student. The segmented PIN UI retains its design, and only genuinely uncertain submissions show the uncertain-outcome warning and history action. Phase 8 shared-data quality review also completed: existing synthetic history was preserved, eight unsupported demonstration windows were withdrawn using the supported lifecycle, and no new attendance was inserted because current and future term previews contained no safely eligible missing sessions. The contextual classification section below records the current behavior and evidence.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.
 
 ## Table of Contents
+
+- [Final M2 Swagger documentation](#final-m2-swagger--openapi-documentation--7-december-2026)
 
 - [Phase 7 — Current centralised check-in and My Attendance](#phase-7--current-centralised-check-in-and-my-attendance)
 
@@ -2738,3 +2740,98 @@ Actual existing demo API metrics after withdrawal: student.hui has three officia
 The existing overview field `pending_sessions` retains its prior non-reportable-record meaning, as described by the frontend's “not yet reportable” text; it includes retained withdrawn evidence. It must not be interpreted as the database verification-status Pending count. Actual verification distributions are reported separately above. No reporting calculation/contract was changed during Phase 8.
 
 Final file inventory is limited to this guide, `app/Services/Attendance/AttendanceSampleDataService.php`, `tests/Feature/Attendance/AttendanceSampleDataTest.php`, `tests/Feature/Attendance/AttendanceCompletionTest.php` and `database/sql/module2_sample_data.sql`. No new project files were created. Backend began at `da03a4e`, frontend at `3c3f8a3`, both on `shereen` with clean working trees. Frontend remains clean and both HEADs remain unchanged; no stage/commit/push occurred. The existing schema SQL, environment configuration, authentication and other modules are unchanged. No unsafe insertion was forced to overcome academic-data limitations.
+## Contextual check-in error classification — current behaviour
+
+This update supersedes the earlier broad combined PIN/no-session fallback and timeout wording. Attendance eligibility, frozen rosters, guard deployment, database constraints, and the recording and verification workflow remain unchanged.
+
+### Backend classification and response contract
+
+`AttendanceCheckInFailure` defines safe M2 business codes and renders the existing envelope with `data.code`; rate limits may also return `data.retry_after_seconds` and `Retry-After`. Unexpected failures remain sanitized. Central PIN resolution searches only the student's eligible, active frozen-roster windows, bounded to 32. No candidates returns `NO_ACTIVE_SESSION`; candidates without a current match return `INVALID_OR_EXPIRED_PIN`; multiple matches or an unsafe candidate bound return `AMBIGUOUS_PIN`. Old PIN hashes are not retained, so incorrect and regenerated PINs cannot be distinguished. The resolver does not search arbitrary closed windows or infer a student's intended session.
+
+QR tokens are authenticated before expiry is classified, and session details are disclosed only after verifying the student's roster scope. Lifecycle state, duplicate, eligibility, and credential checks remain authoritative under existing locks. Typed failures and actual retry timing are preserved when the guard commits attempt counters. The missing-guard deployment condition fails closed with `SERVICE_UNAVAILABLE`; no limiter fallback is used.
+
+### Frontend classification and uncertainty
+
+The frontend prioritizes an allowlist of stable M2 codes and does not infer a PIN failure from unknown messages. Confirmed business failures use safe contextual messages. A timeout, post-dispatch network interruption, or uninterpretable successful response is `ATTENDANCE_UNCERTAIN`; only that state shows the message “We could not confirm whether your attendance was recorded. Please check your attendance history before trying again.” and the existing history action. Requests are not automatically retried, and a failure response whose body stalls is not misrepresented as uncertain attendance. Rate-limit timing is shown only when the backend supplies it.
+
+### Evidence and affected files
+
+The current branch's targeted isolated backend tests cover PIN and QR classifications, collisions, rate limits, duplicates, expiry, and non-disclosure; targeted frontend tests cover code precedence, transport forwarding, interrupted requests, confirmed rejection versus uncertainty, retry metadata, and conditional history navigation. TypeScript, production build, PHP syntax, Pint, and whitespace checks passed; the existing bundle-size warning remains. Full suites, local MariaDB repair, and physical camera tests were not rerun. No shared attendance data was populated or altered for this classification refinement.
+
+
+## Final M2 Swagger / OpenAPI documentation — 7 December 2026
+
+### Access, ownership and source of truth
+
+The existing Swagger UI is `http://localhost:8000/swagger`; its live document is `http://localhost:8000/swagger/swagger.json`. The loopback equivalent `http://127.0.0.1:8000/swagger` uses the same Laravel application. The standalone M2 document is `docs/module2/openapi.json` (OpenAPI 3.0.3, contract version 2.2.0). Its paths are relative to `/api`; shared Swagger uses origin-only servers and `/api/attendance/...` paths. Do not add another `/api` prefix in Try it out.
+
+All 23 registered M2 operations are imported under **12. Attendance Recording & Verification**. Concise operation summaries follow the existing Swagger format; logical categories remain available in `x-m2-category` metadata. Trends come from `my-overview`; evidence comes from record details/change history; scoped class/tutor/faculty reporting reuses the existing list and summary APIs. There are no invented standalone trend, evidence or tutor-report routes.
+
+`app/Services/Documentation/AttendanceOpenApiContribution.php` is M2-owned. `append(array $document): array` reads the authoritative JSON on each build, prefixes paths, namespaces schemas with `M2`, imports the M2 tag and rejects conflicting registrations. Its private `rewrite(array $node): array` rewrites local schema references, reuses existing `BearerAuth`, maps internal authentication to `M2InternalServiceAuth`, and preserves empty JSON object shapes across PHP decode/encode. Removing this file would break M2 shared Swagger registration. The shared `AttendChainOpenApiBuilder::build()` has only a two-line additive wrapper change; existing module definitions are retained. Do not independently maintain a second M2 path/schema copy in the builder.
+
+`tests/Feature/Attendance/AttendanceOpenApiTest.php` checks exact route coverage, no obsolete operations, unique operation IDs, path parameters, local references, role/security metadata, leading-zero PIN examples, collision rejection, additive preservation and the actual Swagger HTTP routes. It explicitly selects in-memory SQLite; it performs no operational database migration or attendance write. Removing it loses documentation regression protection.
+
+### Complete current API inventory
+
+GET entries also have Laravel's implicit HEAD support; HEAD is not counted as a separate business operation. Staff and student access below always requires existing M7 authentication and M2 object-level policy. Faculty Admin is the database `admin` role normalised by existing middleware, and remains read-only.
+
+| Method | Full endpoint | Allowed roles | Purpose |
+|---|---|---|---|
+| GET | `/api/attendance/sessions` | student, tutor, faculty_admin | List authorised attendance sessions |
+| GET | `/api/attendance/sessions/{session}` | student, tutor, faculty_admin | Read an authorised attendance session |
+| GET | `/api/attendance/sessions/{session}/roster` | tutor, faculty_admin | Read frozen attendance roster |
+| POST | `/api/attendance/sessions/{session}/open` | tutor | Open attendance and freeze eligible roster |
+| GET | `/api/attendance/records` | student, tutor, faculty_admin | List scoped attendance records |
+| GET | `/api/attendance/sessions/{session}/changes` | tutor, faculty_admin | Read session change history |
+| GET | `/api/attendance/my-records` | student | Read my attendance history and official summary |
+| GET | `/api/attendance/records/{record}/changes` | student, tutor, faculty_admin | Read record change history |
+| POST | `/api/attendance/sessions/{session}/check-ins` | student | Check in to a selected session (compatibility) |
+| POST | `/api/attendance/sessions/{session}/review` | tutor | Review a suspended session |
+| POST | `/api/attendance/sessions/{session}/close` | tutor | Close attendance and resolve missing outcomes |
+| POST | `/api/attendance/sessions/{session}/finalize` | tutor | Finalise an unopened manual roster |
+| GET | `/api/attendance/sessions/{session}/credentials` | tutor | Read current QR credential and six-digit PIN |
+| POST | `/api/attendance/sessions/{session}/pin/regenerate` | tutor | Regenerate PIN and invalidate previous credentials |
+| POST | `/api/attendance/sessions/{session}/manual-records` | tutor | Manually record an eligible student outcome |
+| POST | `/api/attendance/sessions/{session}/verify` | tutor | Atomically verify resolved session attendance |
+| POST | `/api/attendance/records/{record}/verify` | tutor | Verify one resolved attendance record |
+| PATCH | `/api/attendance/records/{record}` | tutor | Correct attendance with reason and version |
+| GET | `/api/attendance/records/{record}` | student, tutor, faculty_admin | Read one authorised attendance record |
+| GET | `/api/attendance/analytics-summary` | student, tutor, faculty_admin, parent, internal_service | Expose scoped analytics and parent information |
+| POST | `/api/attendance/excuse-from-leave` | internal_service | Reconcile committed approved leave |
+| POST | `/api/attendance/check-ins` | student | Check in using QR or PIN with automatic session resolution |
+| GET | `/api/attendance/my-overview` | student | Read my official overview and weekly trends |
+
+### Authentication and safe Swagger use
+
+1. Start the existing backend with `Set-Location C:\xampp\htdocs\attendchain` and `& C:\xampp\php\php.exe artisan serve --host=127.0.0.1 --port=8000`. No migration or seeder is needed.
+2. In the authorised local environment, obtain a fresh user JWT through the existing M7 `POST /api/auth/dev-login` with the existing account email, or use the existing Google sign-in flow. The local development endpoint is not a production authentication method. Never save a token in source, screenshots, example bodies or this guide.
+3. Open Swagger, select **Authorize**, and paste only the JWT into **BearerAuth**, without the `Bearer ` prefix. Existing M7 middleware also supports active sessions. A token does not bypass student ownership, tutor assignment/history or faculty scope.
+4. Use **M2InternalServiceAuth** only with an independently authorised existing internal service credential for integration operations. User JWTs do not grant permission to reconcile leave. The analytics summary supports either user or internal authentication; leave reconciliation requires the internal service alternative.
+5. Against shared MySQL, use read-only list/overview/history/summary operations. Expand an operation, choose **Try it out**, supply authorised filters, and **Execute**. Keep user scope restrictive. Do not execute open, close, regenerate, check-in, manual, finalise, verify, correct, review or reconcile calls just to test Swagger. Use isolated fixtures for state-changing demonstrations.
+6. Swagger currently persists authorisation in the existing browser configuration. Clear your temporary Swagger authorisation after testing and avoid shared/public devices. No real token is included in the M2 specification.
+
+### Request, response and error conventions
+
+Requests use `Accept: application/json` and JSON bodies use `Content-Type: application/json`. User bearer authentication is handled by Swagger's security scheme, not an invented body identity or duplicate Authorization parameter. The operation descriptions record required/prohibited fields, supported enums, limits, scope, timing rules and which filters are actually consumed. Numeric IDs must be positive. Pagination defaults to 20 and supports 1–100 rows; summary `limit` is 1–500 (default 100) and limits returned groups after aggregation. Some history pagination objects omit `per_page`; this is represented as optional. Shared request classes validate extra fields even when a specific controller does not use them; unused filters are not advertised as active features.
+
+Central check-in requests are `{ "method": "pin", "credential": "012345" }` or `{ "method": "qr", "credential": "<signed-attendance-qr-credential>" }`. Both are illustrative. The PIN is a string; the QR placeholder is not a usable signed credential. Students never submit actor, outcome or session selection to central check-in. Central success (201) has `data.record` plus `data.session`; compatibility session-specific check-in (201) returns the record directly. Record details/history rows are a flat record/session merge. Credentials include runtime PIN and rotating QR only for the authorised tutor and use no-store/private headers.
+
+The existing M2 response envelope is `{status, success, message, data, meta: {timestamp}}`. Typed check-in failures add `data.code` and, where implemented, `data.retry_after_seconds` with `Retry-After`. Standard validation contains `data.errors`; ordinary authentication/validation/throttle responses do not always include a machine code. Unexpected 500 and ordinary 503 exceptions remain sanitised by the unchanged shared formatter. Safe typed service-unavailable messages remain intact. Known errors and messages are documented per actual status; no arbitrary 400 response was invented. QR authenticated expiry and session-state checks differ from PIN resolution: wrong and regenerated PIN cannot safely be distinguished and use `INVALID_OR_EXPIRED_PIN`; central no eligible candidates returns `NO_ACTIVE_SESSION`. Session-specific check-in does not emit central-only resolution codes. A signed old central QR can report an authorised closed/cancelled/suspended state as 422 rather than lifecycle 409. Duplicate attendance is a conflict, not a new successful check-in.
+
+### Inter-module exposure and IFA reference
+
+`GET /api/attendance/analytics-summary` is M2 service exposure intended for M4/M5 plus authorised scoped callers; its actual implementation returns student/academic identity, counts, official percentages, verification diagnostics, recent session evidence, provenance and group-limit metadata. Student, tutor, faculty and parent scopes are enforced. Parent access is restricted to linked children. `POST /api/attendance/excuse-from-leave` is M2 exposure intended for M3 using existing internal service authentication and required positive integer `leave_request_id`. Committed applicable approved leave reconciles eligible Absent records while preserving Present/Late. Missing/uncommitted/unapproved leave returns 202 with `result=deferred`, `synced=false`, `changed_records=0` and an explanatory message; successful reconciliation returns 200 with `result=reconciled`, `synced=true` and actual changed count. REST documentation does not imply every consuming integration is enabled. M6 audit endpoints are not M2-owned and are not imported as attendance operations.
+
+The schemas give field types, nullability, required request inputs and actual response timing needed to prepare IFA tables. Response `status` and `meta.timestamp` are documented as implemented. No unimplemented tracking fields are presented as supported. This documentation task makes no request-tracking implementation changes.
+
+### Targeted verification evidence and limits
+
+- Actual Laravel inventory: **23 business operations**. The old file contained 23 intended operation definitions, but its trailing extra brace made it invalid JSON; no M2 operation was integrated into shared Swagger. Zero new runtime endpoints were created. All 23 existing definitions were corrected, and 23 operations were newly registered in shared Swagger.
+- Official OpenAPI 3.0 schema validation: **zero errors** for standalone and live shared specifications. All local schema references resolve, operation IDs are unique, route/path/method coverage is exact, and the adapter preserves JSON object shapes. **297** parameter/request/response examples passed installed JSON Schema checks with OpenAPI nullable conversion.
+- Focused test command: `& C:\xampp\php\php.exe artisan test --compact tests/Feature/Attendance/AttendanceOpenApiTest.php` — **4 tests, 873 assertions, no failures**. Full backend/frontend suites were not rerun. PHP syntax, targeted Pint and Git whitespace checks passed.
+- Existing named student, tutor and Faculty Admin authenticated successfully through the existing local M7 endpoint. Eight read-only shared MySQL responses returned 200 and matched documented schemas: student sessions/overview/my-records/analytics, tutor sessions/records, admin sessions/analytics. Missing and invalid tokens returned 401 with the existing envelope. JWTs remained memory-only and were not displayed or saved.
+- Shared application identity verified as `mysql / attendchain`. Before/after row fingerprints matched for all five M2 tables: 12 windows, 48 records, 124 changes, zero PIN attempts and six guard rows. No attendance-changing request, migration or population command was executed.
+- Removing the additive M2 paths/schemas/tag/service-auth scheme from the live document exactly reproduced baseline hashes for existing info, servers, tags, paths and components. Other modules' documentation was preserved.
+- Actual Chrome Swagger UI verification completed after the user dismissed an unrelated application-launch prompt: group **12. Attendance Recording & Verification** displayed the same numbered grouping and business-description format as the other modules, and all **23 operation rows** were listed. Session documentation expanded with parameters, request controls, response examples and schemas. Browser **Try it out** on GET sessions executed and returned the expected **401** standard envelope without authentication. The eight authenticated 200 responses were verified separately over HTTP, not through browser Authorize. No attendance write was executed. Browser checks do not claim every mutation was executed or physical QR scanning was tested.
+
+No API business logic, error handling, authorisation, frontend or environment configuration was changed. No commit or push was performed. All earlier viva questions and implementation sections are preserved.

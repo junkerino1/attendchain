@@ -4,6 +4,8 @@
 
 namespace App\Services\Attendance;
 
+use App\Exceptions\AttendanceCheckInFailure;
+use App\Exceptions\AttendancePinUnavailable;
 use App\Models\AttendanceWindow;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -24,7 +26,9 @@ class AttendanceCheckInGuard
     public function credentials(callable $callback, bool $required = false): mixed
     {
         if (! $this->available()) {
-            abort_if($required, 503, "Centralised PIN check-in is not yet available. Please scan your tutor's QR code instead.");
+            if ($required) {
+                throw new AttendancePinUnavailable;
+            }
 
             return $callback();
         }
@@ -68,7 +72,7 @@ class AttendanceCheckInGuard
             DB::table('attendance_check_in_guards')->insertOrIgnore(['guard_key' => $key, 'minute_bucket' => $bucket, 'failures' => 0]);
             $row = DB::table('attendance_check_in_guards')->where('guard_key', $key)->lockForUpdate()->first();
             if ($row->failures >= 5) {
-                return ['guard_error' => 429, 'message' => 'PIN attempt limit reached; retry in the next minute.'];
+                return ['failure' => new AttendanceCheckInFailure('RATE_LIMIT_EXCEEDED', null, 60 - (CarbonImmutable::now('UTC')->getTimestamp() % 60))];
             }
             $this->pinDepth++;
             try {
@@ -79,11 +83,14 @@ class AttendanceCheckInGuard
                 }
 
                 // Commit security counters and any legitimate suspension evidence before returning the HTTP error.
-                return ['guard_error' => $e->getStatusCode(), 'message' => $e->getMessage()];
+                return $e instanceof AttendanceCheckInFailure ? ['failure' => $e] : ['guard_error' => $e->getStatusCode(), 'message' => $e->getMessage()];
             } finally {
                 $this->pinDepth--;
             }
         }, $required);
+        if (is_array($result) && isset($result['failure'])) {
+            throw $result['failure'];
+        }
         if (is_array($result) && isset($result['guard_error'])) {
             abort($result['guard_error'], $result['message']);
         }
