@@ -8,7 +8,16 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { MoonOutlined, SunOutlined } from '@ant-design/icons';
+import {
+  CodeOutlined,
+  MoonOutlined,
+  ReadOutlined,
+  RightOutlined,
+  SafetyCertificateOutlined,
+  SolutionOutlined,
+  SunOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { ArrowUpRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -37,12 +46,51 @@ declare global {
   }
 }
 
-const DEMO_ACCOUNTS = [
-  { role: 'student', label: 'Student', name: 'Lim Jia Wei', email: 'student.wei@tarc.edu.my' },
-  { role: 'tutor', label: 'Tutor', name: 'Ong Wei Ming', email: 'tutor.ong@tarc.edu.my' },
-  { role: 'admin', label: 'Faculty admin', name: 'Dr. Siti', email: 'admin@tarc.edu.my' },
-  { role: 'parent', label: 'Parent / Guardian', name: 'Lim Kok Seng', email: 'parent.lim@tarc.edu.my' },
-] satisfies { role: UserRole; label: string; name: string; email: string }[];
+interface DevAccount {
+  role: UserRole;
+  label: string;
+  name: string;
+  email: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const DEV_ACCOUNTS: DevAccount[] = [
+  {
+    role: 'admin',
+    label: 'Faculty Admin',
+    name: 'Dr. Siti',
+    email: 'admin@tarc.edu.my',
+    icon: SafetyCertificateOutlined,
+  },
+  {
+    role: 'tutor',
+    label: 'Tutor',
+    name: 'Ong Wei Ming',
+    email: 'tutor.ong@tarc.edu.my',
+    icon: SolutionOutlined,
+  },
+  {
+    role: 'student',
+    label: 'Student',
+    name: 'Lim Jia Hui',
+    email: 'student.hui@tarc.edu.my',
+    icon: ReadOutlined,
+  },
+  {
+    role: 'parent',
+    label: 'Parent / Guardian',
+    name: 'Lim Kok Seng',
+    email: 'parent.lim@tarc.edu.my',
+    icon: TeamOutlined,
+  },
+];
+
+const SHOW_DEV_LOGIN = import.meta.env.VITE_ENABLE_DEV_LOGIN !== 'false';
+
+type LoginNotice = {
+  type: 'info' | 'error';
+  message: string;
+};
 
 export const LoginPage: React.FC = () => {
   const { user, isGoogleConfigured, completeGoogleSignIn, signInAsDemo } = useAuth();
@@ -52,10 +100,11 @@ export const LoginPage: React.FC = () => {
   const googleSlotRef = useRef<HTMLDivElement>(null);
 
   const [busy, setBusy] = useState(false);
+  const [activeDevEmail, setActiveDevEmail] = useState<string | null>(null);
   const [showEmailSignIn, setShowEmailSignIn] = useState(false);
   const [localEmail, setLocalEmail] = useState('');
   const signingIn = useRef(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<LoginNotice | null>(null);
 
   const redirectTarget = (location.state as { from?: string } | null)?.from;
 
@@ -91,7 +140,11 @@ export const LoginPage: React.FC = () => {
             const signedIn = await completeGoogleSignIn(credential);
             navigate(redirectTarget || ROLE_HOME[signedIn.role], { replace: true });
           } catch (err) {
-            setNotice(err instanceof Error ? err.message : 'Could not complete Google sign-in.');
+            const message =
+              err instanceof Error && err.message.trim()
+                ? err.message
+                : 'Could not complete Google sign-in.';
+            setNotice({ type: 'error', message });
           } finally {
             setBusy(false);
           }
@@ -130,31 +183,41 @@ export const LoginPage: React.FC = () => {
       window.google.accounts.id.prompt();
       return;
     }
-    setNotice(
-      'Google sign-in is currently unavailable. Please contact your administrator.'
-    );
+    setNotice({
+      type: 'info',
+      message: 'Google sign-in is currently unavailable. Please contact your administrator.',
+    });
   };
 
   const handleDemoEnter = async (email: string) => {
-    if (signingIn.current) return;
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || signingIn.current) return;
     signingIn.current = true;
     setBusy(true);
+    setActiveDevEmail(normalizedEmail);
     setNotice(null);
     try {
-      await signInAsDemo(email);
+      await signInAsDemo(normalizedEmail);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Unable to sign in. Please try again.');
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to sign in. Please try again.';
+      setNotice({ type: 'error', message });
     } finally {
       signingIn.current = false;
       setBusy(false);
+      setActiveDevEmail(null);
     }
   };
+
+  const isDevAccountLoading = DEV_ACCOUNTS.some((account) => account.email === activeDevEmail);
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-canvas text-ink flex flex-col justify-between px-4 py-4 sm:px-8 lg:px-12 sm:py-6 pb-[calc(1rem+env(safe-area-inset-bottom))]">
       {/* Hand-drawn fountain-pen architectural line art background */}
       <HandDrawnCampusBackground />
-      {busy && <LoadingIndicator label="Signing in" fullScreen />}
+      {busy && !isDevAccountLoading && <LoadingIndicator label="Signing in" fullScreen />}
 
       {/* Top institutional bar */}
       <header className="relative z-10 w-full flex items-center justify-between gap-3 shrink-0">
@@ -216,7 +279,13 @@ export const LoginPage: React.FC = () => {
 
               <div className="mt-5">
                 {isGoogleConfigured ? (
-                  <div ref={googleSlotRef} className="min-h-11 flex justify-center" />
+                  <div
+                    ref={googleSlotRef}
+                    aria-disabled={busy || undefined}
+                    className={`min-h-11 flex justify-center transition-opacity ${
+                      busy ? 'pointer-events-none opacity-60' : ''
+                    }`}
+                  />
                 ) : (
                   <AntButton
                     type="default"
@@ -233,18 +302,101 @@ export const LoginPage: React.FC = () => {
 
                 {notice && (
                   <Alert
-                    type="info"
+                    type={notice.type}
                     showIcon
-                    role="status"
-                    title={notice}
+                    role={notice.type === 'error' ? 'alert' : 'status'}
+                    title={notice.message}
                     className="mt-3 !rounded-lg !text-[13px]"
                   />
                 )}
               </div>
 
-              {import.meta.env.DEV && (
+              {SHOW_DEV_LOGIN && (
                 <div className="mt-5" aria-busy={busy}>
-                  <Divider className="!my-4 !border-line" />
+                  <Divider
+                    plain
+                    className="!mt-0 !mb-3"
+                    classNames={{
+                      rail: '!border-line-strong/70',
+                      content: '!px-2.5',
+                    }}
+                  >
+                    <Tag
+                      variant="outlined"
+                      icon={<CodeOutlined className="text-[12px]" aria-hidden />}
+                      className="!m-0 !inline-flex !items-center !gap-1 !px-2.5 !py-0.5 !rounded-md !text-[12px] !font-medium !bg-surface-2 !border-line-strong !text-ink-2"
+                    >
+                      Dev Login
+                    </Tag>
+                  </Divider>
+
+                  <div
+                    className="flex flex-col gap-2"
+                    role="group"
+                    aria-label="Developer login accounts"
+                  >
+                    {DEV_ACCOUNTS.map((account) => {
+                      const isLoading = activeDevEmail === account.email;
+                      const Icon = account.icon;
+
+                      return (
+                        <AntButton
+                          key={account.email}
+                          type="default"
+                          block
+                          loading={isLoading}
+                          disabled={busy && !isLoading}
+                          iconPlacement="end"
+                          icon={
+                            <RightOutlined
+                              className="text-[12px] text-ink-3 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink"
+                              aria-hidden
+                            />
+                          }
+                          onClick={() => void handleDemoEnter(account.email)}
+                          aria-label={`Sign in as ${account.label}: ${account.name} (${account.email})`}
+                          aria-busy={isLoading || undefined}
+                          className={`group !h-auto !min-h-[54px] !py-2.5 !px-3.5 !rounded-lg !flex !items-center !justify-between !gap-3 !bg-surface dark:!bg-surface-2/60 hover:!bg-surface-2 dark:hover:!bg-surface-2 !border-line-strong hover:!border-[var(--brand)] !text-ink !shadow-none hover:!shadow-xs disabled:!bg-fill disabled:!border-line disabled:!text-ink-3 disabled:!opacity-55 disabled:pointer-events-none focus-visible:!outline-2 focus-visible:!outline-focus focus-visible:!outline-offset-2 transition-colors duration-150 ${
+                            isLoading ? 'pointer-events-none' : ''
+                          }`}
+                          classNames={{
+                            content: 'flex-1 min-w-0 flex items-center gap-3 text-left',
+                            icon: 'shrink-0 inline-flex items-center justify-center text-ink-3',
+                          }}
+                        >
+                          <span className="flex-1 min-w-0 flex items-center gap-3 text-left">
+                            <span
+                              className="w-8 h-8 rounded-md bg-surface-2 dark:bg-surface-3 border border-line text-ink-2 group-hover:text-brand dark:group-hover:text-brand-hover group-hover:border-brand/30 inline-flex items-center justify-center shrink-0 transition-colors"
+                              aria-hidden
+                            >
+                              <Icon className="text-[15px]" />
+                            </span>
+                            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                              <span className="text-[13px] font-medium text-ink leading-[18px] whitespace-normal">
+                                {account.label}
+                                <span className="mx-1.5 text-ink-3 font-normal" aria-hidden>
+                                  ·
+                                </span>
+                                {account.name}
+                              </span>
+                              <span className="font-mono text-[12px] text-ink-2 leading-[16px] break-all sm:break-normal">
+                                {account.email}
+                              </span>
+                            </span>
+                          </span>
+                        </AntButton>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {import.meta.env.DEV && (
+                <div
+                  className={SHOW_DEV_LOGIN ? 'mt-4 pt-3 border-t border-line' : 'mt-5'}
+                  aria-busy={busy}
+                >
+                  {!SHOW_DEV_LOGIN && <Divider className="!my-4 !border-line" />}
                   <button
                     type="button"
                     onClick={() => setShowEmailSignIn((open) => !open)}
@@ -259,7 +411,7 @@ export const LoginPage: React.FC = () => {
                   </button>
 
                   {showEmailSignIn && (
-                    <div className="mt-3 space-y-4">
+                    <div className="mt-3">
                       <form
                         className="space-y-2.5"
                         onSubmit={(e) => {
@@ -279,26 +431,6 @@ export const LoginPage: React.FC = () => {
                           Sign in
                         </Button>
                       </form>
-
-                      <div className="pt-3 border-t border-line space-y-2">
-                        <p className="t-caption text-ink-3">Quick accounts</p>
-                        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
-                          {DEMO_ACCOUNTS.map((account) => (
-                            <Button
-                              key={account.role}
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => void handleDemoEnter(account.email)}
-                              aria-label={`Sign in as ${account.label}: ${account.name}`}
-                              className="justify-between text-left"
-                            >
-                              <span className="truncate">{account.label}</span>
-                              <ArrowUpRight className="w-3 h-3 text-ink-3 shrink-0" aria-hidden />
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
                     </div>
                   )}
                 </div>
