@@ -177,6 +177,18 @@ Route::withoutMiddleware([ApiEnvelope::class])
             ->get('/verify-chain', [AuditLogApiController::class, 'verifyChain']);
 
         Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/chain-health', [AuditLogApiController::class, 'chainHealth']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/digest', [AuditLogApiController::class, 'aiDigest']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/investigate', [AuditLogApiController::class, 'aiInvestigate']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/ask', [AuditLogApiController::class, 'aiAsk']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
             ->get('/{log}', [AuditLogApiController::class, 'show'])
             ->whereNumber('log');
 
@@ -215,8 +227,14 @@ Route::withoutMiddleware([ApiEnvelope::class])
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
             ->get('/parent-links', [ParentLinkApiController::class, 'index']);
 
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/parent-links', [ParentLinkApiController::class, 'storeDirectLink']);
+
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
             ->get('/parent-links/verify', [ParentLinkApiController::class, 'verify']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:student,parent,faculty_admin'])
+            ->get('/parent-links/invitations', [ParentLinkApiController::class, 'listInvitations']);
 
         Route::middleware(['standard.api', 'throttle:module7-parent-invite', 'attendchain.api', 'attendchain.role:student,faculty_admin'])
             ->post('/parent-links/invitations', [ParentLinkApiController::class, 'createInvitation']);
@@ -231,6 +249,18 @@ Route::withoutMiddleware([ApiEnvelope::class])
         Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:student,parent,faculty_admin'])
             ->delete('/parent-links/{student}', [ParentLinkApiController::class, 'revoke'])
             ->whereNumber('student');
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/stats', [UserManagementApiController::class, 'stats']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/options', [UserManagementApiController::class, 'options']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/export', [UserManagementApiController::class, 'export']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->patch('/bulk-status', [UserManagementApiController::class, 'bulkUpdateStatus']);
 
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
             ->get('/', [UserManagementApiController::class, 'index']);

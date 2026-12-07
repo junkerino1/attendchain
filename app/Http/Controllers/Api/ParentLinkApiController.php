@@ -13,6 +13,8 @@ use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Users\AcceptParentInvitationRequest;
 use App\Http\Requests\Users\CreateParentInvitationRequest;
+use App\Http\Requests\Users\DirectParentLinkRequest;
+use App\Http\Requests\Users\ListParentInvitationsRequest;
 use App\Http\Resources\ParentLinkInvitationResource;
 use App\Models\ParentLinkInvitation;
 use App\Models\Student;
@@ -62,6 +64,79 @@ class ParentLinkApiController extends Controller
             request: $request,
             title: 'Parent Links Retrieved',
             desc: 'Parent-student link records retrieved successfully.',
+            data: $result,
+        );
+    }
+
+    public function storeDirectLink(DirectParentLinkRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', User::class);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        $validated = $request->validated();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        try {
+            $result = $this->parentLinkService->createDirectLink(
+                actor: $actor,
+                parentUserId: (int) $validated['parent_user_id'],
+                studentId: (int) $validated['student_id'],
+                note: isset($validated['note']) ? (string) $validated['note'] : null,
+                meta: [
+                    'ip' => $request->ip(),
+                    'ua' => $request->userAgent(),
+                    'request_id' => $requestId,
+                ],
+            );
+        } catch (DomainException $exception) {
+            $status = in_array((int) $exception->getCode(), [403, 404, 409, 422], true)
+                ? (int) $exception->getCode()
+                : 409;
+
+            return StandardApiResponse::error(
+                request: $request,
+                status: $status,
+                title: $status === 409 ? 'Parent Link Already Exists' : 'Direct Parent Link Failed',
+                desc: $exception->getMessage(),
+            );
+        }
+
+        return StandardApiResponse::created(
+            request: $request,
+            title: 'Parent-Student Link Created',
+            desc: 'Parent-student link created directly by administrator and recorded in the audit ledger.',
+            data: $result,
+        );
+    }
+
+    public function listInvitations(ListParentInvitationsRequest $request): JsonResponse
+    {
+        /** @var User $actor */
+        $actor = $request->user();
+
+        try {
+            $result = $this->parentLinkService->listInvitations(
+                actor: $actor,
+                filters: $request->validated(),
+            );
+        } catch (DomainException $exception) {
+            $status = in_array((int) $exception->getCode(), [403, 404, 409, 422], true)
+                ? (int) $exception->getCode()
+                : 403;
+
+            return StandardApiResponse::error(
+                request: $request,
+                status: $status,
+                title: $status === 403 ? 'Forbidden' : 'Invitation Listing Failed',
+                desc: $exception->getMessage(),
+            );
+        }
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Parent Link Invitations Retrieved',
+            desc: 'Scoped parent-student link invitations retrieved successfully.',
             data: $result,
         );
     }

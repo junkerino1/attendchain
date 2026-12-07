@@ -51,49 +51,71 @@ class RecordAuditEventMiddleware
 
         $method = strtoupper($request->method());
         $status = $response->getStatusCode();
-        $actor = $request->user();
 
-        if (
-            ! in_array($method, self::MUTATING_METHODS, true)
-            || $status < 200
-            || $status >= 300
-            || ! $actor instanceof User
-        ) {
+        if (! in_array($method, self::MUTATING_METHODS, true) || $status < 200 || $status >= 300) {
             return $response;
         }
+
+        $rawUser = $request->user();
+        $isInternalService = $request->attributes->get('attendchain_internal_service') === true
+            || $request->attributes->get('attendchain_auth_role') === 'internal_service'
+            || $request->attributes->get('attendchain_role') === 'internal_service';
+
+        $actor = $rawUser instanceof User
+            ? $rawUser
+            : ($isInternalService ? $this->auditFacade->resolveSystemActor() : null);
+
+        if (! $actor instanceof User) {
+            return $response;
+        }
+
+        $actingAsInternalService = ! ($rawUser instanceof User) && $isInternalService;
 
         try {
             $routePath = '/'.ltrim($request->path(), '/');
             $redactedInputs = $this->normalizeInputs($request->except(self::EXCLUDED_INPUT_KEYS));
+            $payload = [
+                'method' => $method,
+                'path' => $routePath,
+                'route_name' => $request->route()?->getName(),
+                'status_code' => $status,
+                'inputs' => $redactedInputs,
+            ];
+
+            if ($actingAsInternalService) {
+                $payload['auth_mode'] = 'internal_service';
+            }
 
             $this->auditFacade->recordAuditEvent(
                 actor: $actor,
                 module: $module,
                 eventType: $eventType,
                 action: sprintf('%s %s (HTTP %d)', $method, $routePath, $status),
-                payload: [
-                    'method' => $method,
-                    'path' => $routePath,
-                    'route_name' => $request->route()?->getName(),
-                    'status_code' => $status,
-                    'inputs' => $redactedInputs,
-                ],
+                payload: $payload,
                 ipAddress: $request->ip(),
                 userAgent: $request->userAgent(),
                 requestId: StandardApiResponse::resolveRequestId($request),
                 anchorOnBlockchain: true,
                 generateAiSummary: true,
+                actorRoleOverride: $actingAsInternalService ? 'internal_service' : null,
             );
+
+            $request->attributes->set('attendchain_audit_recorded', true);
         } catch (Throwable $exception) {
-            Log::warning('RecordAuditEventMiddleware failed to record audit event', [
-                'module' => $module,
-                'event_type' => $eventType,
-                'method' => $method,
-                'path' => '/'.ltrim($request->path(), '/'),
-                'status_code' => $status,
-                'user_id' => (int) $actor->id,
-                'error' => $exception->getMessage(),
-            ]);
+            try {
+                Log::warning('RecordAuditEventMiddleware failed to record audit event', [
+                    'module' => $module,
+                    'event_type' => $eventType,
+                    'method' => $method,
+                    'path' => '/'.ltrim($request->path(), '/'),
+                    'status_code' => $status,
+                    'user_id' => (int) $actor->id,
+                    'actor_role' => $actingAsInternalService ? 'internal_service' : null,
+                    'error' => $exception->getMessage(),
+                ]);
+            } catch (Throwable) {
+                // Never fail the primary HTTP response if logging itself cannot write.
+            }
         }
 
         return $response;

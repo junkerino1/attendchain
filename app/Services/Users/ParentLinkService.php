@@ -10,14 +10,19 @@
 namespace App\Services\Users;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
+use App\Enums\UserStatus;
 use App\Models\NotificationRecord;
 use App\Models\ParentLinkInvitation;
 use App\Models\Student;
 use App\Models\User;
 use App\Patterns\Facade\AuditManagementFacade;
 use App\Services\Integration\NotificationServiceClient;
+use DateTimeInterface;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class ParentLinkService
@@ -91,6 +96,35 @@ class ParentLinkService
             anchorOnBlockchain: true,
             generateAiSummary: true,
         );
+
+        if ($normalizedParentEmail !== null) {
+            $targetParent = $this->findUserByEmailQuietly($normalizedParentEmail);
+            if ($targetParent !== null) {
+                $expiresAtIso = $this->formatUtcIso($invitation->expires_at);
+                $studentName = $invitation->student?->name ?? $student->name;
+
+                $this->dispatchLinkConfirmation(
+                    recipientUserId: (int) $targetParent->id,
+                    studentId: (int) $student->id,
+                    subject: 'Parent-Student Link Invitation Generated',
+                    message: sprintf(
+                        'A parent-student link invitation was generated for student %s (%s). Please enter the single-use invitation code shared by the student before %s.',
+                        $studentName,
+                        $student->student_number,
+                        $expiresAtIso ?? 'it expires'
+                    ),
+                    metadata: [
+                        'sub_event' => 'parent_link_invitation_created',
+                        'invitation_id' => (int) $invitation->id,
+                        'code_prefix' => $codePrefix,
+                        'student_id' => (int) $student->id,
+                        'student_number' => $student->student_number,
+                        'expires_at' => $expiresAtIso,
+                    ],
+                    requestId: $requestId,
+                );
+            }
+        }
 
         return [
             'invitation' => $invitation,
@@ -335,6 +369,32 @@ class ParentLinkService
             generateAiSummary: true,
         );
 
+        $targetParent = $this->findUserByEmailQuietly($revoked->parent_email);
+        if ($targetParent !== null) {
+            $studentName = $revoked->student?->name ?? $studentLabel;
+
+            $this->dispatchLinkConfirmation(
+                recipientUserId: (int) $targetParent->id,
+                studentId: (int) $revoked->student_id,
+                subject: 'Parent-Student Link Invitation Cancelled',
+                message: sprintf(
+                    'The pending parent-student link invitation (%s****) for student %s (%s) was cancelled and can no longer be redeemed.',
+                    $revoked->code_prefix,
+                    $studentName,
+                    $studentLabel
+                ),
+                metadata: [
+                    'sub_event' => 'parent_link_invitation_revoked',
+                    'invitation_id' => (int) $revoked->id,
+                    'code_prefix' => $revoked->code_prefix,
+                    'student_id' => (int) $revoked->student_id,
+                    'student_number' => $revoked->student?->student_number,
+                    'revoked_at' => $this->formatUtcIso($revoked->revoked_at),
+                ],
+                requestId: $requestId,
+            );
+        }
+
         return $revoked;
     }
 
@@ -358,6 +418,8 @@ class ParentLinkService
             $parentUser->children()->detach($student->id);
         });
 
+        $student->loadMissing('user:id,name,email');
+
         $this->auditFacade->recordAuditEvent(
             actor: $actor,
             module: 'users',
@@ -380,6 +442,360 @@ class ParentLinkService
             anchorOnBlockchain: true,
             generateAiSummary: true,
         );
+
+        $actorRole = $this->userAccessGateway->resolveRole($actor);
+        $actorRoleLabel = match ($actorRole) {
+            'faculty_admin', 'admin' => 'a faculty administrator',
+            'student' => 'the student',
+            'parent' => 'the parent',
+            default => 'an authorized user',
+        };
+
+        $this->dispatchLinkConfirmation(
+            recipientUserId: (int) $parentUser->id,
+            studentId: (int) $student->id,
+            subject: 'Parent-Student Account Link Revoked',
+            message: sprintf(
+                'Your parent-student link with student %s (%s) was revoked by %s (%s).',
+                $student->name,
+                $student->student_number,
+                $actorRoleLabel,
+                $actorRole
+            ),
+            metadata: [
+                'sub_event' => 'parent_student_link_revoked',
+                'parent_user_id' => (int) $parentUser->id,
+                'student_id' => (int) $student->id,
+                'student_number' => $student->student_number,
+                'initiated_by_role' => $actorRole,
+            ],
+            requestId: $requestId,
+        );
+
+        if ($student->user_id !== null) {
+            $this->dispatchLinkConfirmation(
+                recipientUserId: (int) $student->user_id,
+                studentId: (int) $student->id,
+                subject: 'Parent Account Unlinked from Your Student Profile',
+                message: sprintf(
+                    'The parent-student link between parent %s (%s) and your student profile (%s) was revoked by %s (%s).',
+                    $parentUser->name,
+                    $parentUser->email,
+                    $student->student_number,
+                    $actorRoleLabel,
+                    $actorRole
+                ),
+                metadata: [
+                    'sub_event' => 'parent_student_link_revoked',
+                    'parent_user_id' => (int) $parentUser->id,
+                    'parent_email' => $parentUser->email,
+                    'student_id' => (int) $student->id,
+                    'initiated_by_role' => $actorRole,
+                ],
+                requestId: $requestId,
+            );
+        }
+    }
+
+    /**
+     * List parent-student link invitations scoped strictly to the actor's role with effective expiry handling.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function listInvitations(User $actor, array $filters = []): array
+    {
+        $role = $this->userAccessGateway->resolveRole($actor);
+        $perPage = min(50, max(1, (int) ($filters['per_page'] ?? 15)));
+        $page = max(1, (int) ($filters['page'] ?? 1));
+        $now = now();
+
+        $requestedStudentId = isset($filters['student_id']) && (int) $filters['student_id'] > 0
+            ? (int) $filters['student_id']
+            : null;
+        $requestedStatus = isset($filters['status']) && is_string($filters['status']) && trim($filters['status']) !== ''
+            ? strtolower(trim($filters['status']))
+            : null;
+        $requestedParentEmail = isset($filters['parent_email']) && is_string($filters['parent_email']) && trim($filters['parent_email']) !== ''
+            ? strtolower(trim($filters['parent_email']))
+            : null;
+
+        $query = ParentLinkInvitation::query()
+            ->with(['student.user:id,name,email', 'creator:id,name,email'])
+            ->orderByDesc('id');
+
+        if ($role === 'student') {
+            $ownStudentId = $actor->student()->value('id');
+
+            if ($requestedStudentId !== null && ($ownStudentId === null || $requestedStudentId !== (int) $ownStudentId)) {
+                throw new DomainException('Students may only view parent-link invitations for their own student profile.', 403);
+            }
+
+            if ($ownStudentId === null) {
+                $query->whereKey(-1);
+            } else {
+                $query->where('student_id', (int) $ownStudentId);
+            }
+
+            if ($requestedParentEmail !== null) {
+                $escaped = addcslashes($requestedParentEmail, '%_\\');
+                $query->whereRaw('LOWER(parent_email) LIKE ?', ['%'.$escaped.'%']);
+            }
+        } elseif ($role === 'parent') {
+            $parentEmailLower = strtolower(trim((string) $actor->email));
+
+            $query->where(static function (Builder $builder) use ($actor, $parentEmailLower): void {
+                $builder->whereRaw('LOWER(parent_email) = ?', [$parentEmailLower])
+                    ->orWhere('accepted_by_parent_user_id', (int) $actor->id);
+            });
+
+            if ($requestedStudentId !== null) {
+                $query->where('student_id', $requestedStudentId);
+            }
+
+            if ($requestedParentEmail !== null) {
+                $escaped = addcslashes($requestedParentEmail, '%_\\');
+                $query->whereRaw('LOWER(parent_email) LIKE ?', ['%'.$escaped.'%']);
+            }
+        } elseif (in_array($role, ['faculty_admin', 'admin'], true)) {
+            if ($requestedStudentId !== null) {
+                $query->where('student_id', $requestedStudentId);
+            }
+
+            if ($requestedParentEmail !== null) {
+                $escaped = addcslashes($requestedParentEmail, '%_\\');
+                $query->whereRaw('LOWER(parent_email) LIKE ?', ['%'.$escaped.'%']);
+            }
+        } else {
+            throw new DomainException('You are not authorized to view parent-link invitations.', 403);
+        }
+
+        if ($requestedStatus === ParentLinkInvitation::STATUS_PENDING) {
+            $query->where('status', ParentLinkInvitation::STATUS_PENDING)
+                ->where('expires_at', '>', $now)
+                ->whereNull('revoked_at')
+                ->whereNull('accepted_at');
+        } elseif ($requestedStatus === ParentLinkInvitation::STATUS_EXPIRED) {
+            $query->where(static function (Builder $builder) use ($now): void {
+                $builder->where('status', ParentLinkInvitation::STATUS_EXPIRED)
+                    ->orWhere(static function (Builder $pendingExpired) use ($now): void {
+                        $pendingExpired->where('status', ParentLinkInvitation::STATUS_PENDING)
+                            ->where('expires_at', '<=', $now);
+                    });
+            });
+        } elseif (in_array($requestedStatus, [ParentLinkInvitation::STATUS_ACCEPTED, ParentLinkInvitation::STATUS_REVOKED], true)) {
+            $query->where('status', $requestedStatus);
+        }
+
+        $paginator = $query->paginate($perPage, ['*'], 'page', $page);
+
+        $invitations = collect($paginator->items())
+            ->map(function (ParentLinkInvitation $invitation) use ($now): array {
+                $rawStatus = (string) $invitation->status;
+                $isEffectiveExpired = $rawStatus === ParentLinkInvitation::STATUS_PENDING
+                    && $invitation->expires_at !== null
+                    && $invitation->expires_at->lessThanOrEqualTo($now);
+                $effectiveStatus = $isEffectiveExpired
+                    ? ParentLinkInvitation::STATUS_EXPIRED
+                    : $rawStatus;
+
+                return [
+                    'id' => (int) $invitation->id,
+                    'student_id' => (int) $invitation->student_id,
+                    'student_number' => $invitation->student?->student_number,
+                    'student_name' => $invitation->student?->name,
+                    'parent_email' => $invitation->parent_email,
+                    'code_prefix' => $invitation->code_prefix,
+                    'masked_code' => $invitation->code_prefix.'********',
+                    'status' => $effectiveStatus,
+                    'raw_status' => $rawStatus,
+                    'expires_at' => $this->formatUtcIso($invitation->expires_at),
+                    'accepted_at' => $this->formatUtcIso($invitation->accepted_at),
+                    'revoked_at' => $this->formatUtcIso($invitation->revoked_at),
+                    'created_at' => $this->formatUtcIso($invitation->created_at),
+                    'created_by_user_id' => (int) $invitation->created_by_user_id,
+                    'accepted_by_parent_user_id' => $invitation->accepted_by_parent_user_id !== null
+                        ? (int) $invitation->accepted_by_parent_user_id
+                        : null,
+                ];
+            })
+            ->values()
+            ->all();
+
+        return [
+            'invitations' => $invitations,
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+            ],
+        ];
+    }
+
+    /**
+     * Directly link an active parent user to a student as an administrator, recording audit & fail-soft alerts.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return array<string, mixed>
+     */
+    public function createDirectLink(
+        User $actor,
+        int $parentUserId,
+        int $studentId,
+        ?string $note = null,
+        array $meta = []
+    ): array {
+        $actorRole = $this->userAccessGateway->resolveRole($actor);
+        if (! in_array($actorRole, ['faculty_admin', 'admin'], true)) {
+            throw new DomainException('Only faculty administrators may create direct parent-student links.', 403);
+        }
+
+        $parentUser = User::query()->find($parentUserId);
+        if ($parentUser === null) {
+            throw ValidationException::withMessages([
+                'parent_user_id' => ['Selected parent account was not found.'],
+            ]);
+        }
+
+        if ($this->userAccessGateway->resolveRole($parentUser) !== 'parent') {
+            throw ValidationException::withMessages([
+                'parent_user_id' => ['Selected user account must have the parent role.'],
+            ]);
+        }
+
+        $parentStatus = $parentUser->status instanceof UserStatus
+            ? $parentUser->status->value
+            : (string) ($parentUser->getRawOriginal('status') ?? '');
+        if ($parentStatus !== UserStatus::Active->value) {
+            throw ValidationException::withMessages([
+                'parent_user_id' => ['Selected parent account must be active before linking to a student.'],
+            ]);
+        }
+
+        $student = Student::query()
+            ->with(['user:id,name,email,status', 'cohort.programme.faculty'])
+            ->find($studentId);
+        if ($student === null) {
+            throw ValidationException::withMessages([
+                'student_id' => ['Selected student record was not found.'],
+            ]);
+        }
+
+        $sanitizedNote = $note !== null && trim(strip_tags($note)) !== ''
+            ? mb_substr(trim(strip_tags($note)), 0, 255)
+            : null;
+
+        $linkedAt = now();
+
+        DB::transaction(static function () use ($parentUser, $student, $linkedAt): void {
+            $alreadyLinked = DB::table('parent_student')
+                ->where('parent_user_id', (int) $parentUser->id)
+                ->where('student_id', (int) $student->id)
+                ->lockForUpdate()
+                ->exists();
+
+            if ($alreadyLinked) {
+                throw new DomainException('This parent account is already linked to the specified student.', 409);
+            }
+
+            $parentUser->children()->attach((int) $student->id, [
+                'created_at' => $linkedAt,
+                'updated_at' => $linkedAt,
+            ]);
+        });
+
+        $requestId = isset($meta['request_id']) && is_string($meta['request_id']) ? $meta['request_id'] : null;
+
+        $this->auditFacade->recordAuditEvent(
+            actor: $actor,
+            module: 'user_management',
+            eventType: 'parent_link.created_by_admin',
+            action: sprintf(
+                'Admin %s linked parent %s to student %s',
+                $actor->email,
+                $parentUser->email,
+                $student->student_number
+            ),
+            payload: [
+                'parent_user_id' => (int) $parentUser->id,
+                'parent_email' => $parentUser->email,
+                'student_id' => (int) $student->id,
+                'student_number' => $student->student_number,
+                'created_by_user_id' => (int) $actor->id,
+                'note' => $sanitizedNote,
+                'linked_at' => $this->formatUtcIso($linkedAt),
+            ],
+            ipAddress: isset($meta['ip']) && is_string($meta['ip']) ? $meta['ip'] : null,
+            userAgent: isset($meta['ua']) && is_string($meta['ua']) ? $meta['ua'] : null,
+            requestId: $requestId,
+            anchorOnBlockchain: true,
+            generateAiSummary: true,
+        );
+
+        $notifications = [
+            'parent' => $this->dispatchLinkConfirmation(
+                recipientUserId: (int) $parentUser->id,
+                studentId: (int) $student->id,
+                subject: 'Parent-Student Account Link Confirmed',
+                message: sprintf(
+                    'Your parent account (%s) has been linked to student %s (%s) by a faculty administrator. You may now view their attendance and alerts in the Parent Portal.',
+                    $parentUser->email,
+                    $student->name,
+                    $student->student_number
+                ),
+                metadata: [
+                    'sub_event' => 'parent_student_linked_by_admin',
+                    'parent_user_id' => (int) $parentUser->id,
+                    'student_id' => (int) $student->id,
+                    'student_number' => $student->student_number,
+                    'note' => $sanitizedNote,
+                ],
+                requestId: $requestId,
+            ),
+            'student' => null,
+        ];
+
+        if ($student->user_id !== null) {
+            $notifications['student'] = $this->dispatchLinkConfirmation(
+                recipientUserId: (int) $student->user_id,
+                studentId: (int) $student->id,
+                subject: 'Parent Account Linked to Your Student Profile',
+                message: sprintf(
+                    'Parent account %s (%s) has been linked to your AttendChain student profile (%s) by a faculty administrator.',
+                    $parentUser->name,
+                    $parentUser->email,
+                    $student->student_number
+                ),
+                metadata: [
+                    'sub_event' => 'parent_student_linked_by_admin',
+                    'parent_user_id' => (int) $parentUser->id,
+                    'parent_email' => $parentUser->email,
+                    'student_id' => (int) $student->id,
+                    'note' => $sanitizedNote,
+                ],
+                requestId: $requestId,
+            );
+        }
+
+        return [
+            'linked' => true,
+            'parent_user_id' => (int) $parentUser->id,
+            'parent_name' => $parentUser->name,
+            'parent_email' => $parentUser->email,
+            'student_id' => (int) $student->id,
+            'student_number' => $student->student_number,
+            'student_name' => $student->name,
+            'note' => $sanitizedNote,
+            'linked_at' => $this->formatUtcIso($linkedAt),
+            'student' => [
+                'id' => (int) $student->id,
+                'student_number' => $student->student_number,
+                'name' => $student->name,
+                'email' => $student->user?->email,
+            ],
+            'notifications' => $notifications,
+        ];
     }
 
     /**
@@ -419,7 +835,60 @@ class ParentLinkService
         }
 
         if (in_array($role, ['faculty_admin', 'admin', 'internal_service'], true)) {
-            if ($parentUserId !== null && $parentUserId > 0) {
+            $hasParentFilter = $parentUserId !== null && $parentUserId > 0;
+            $hasStudentFilter = $studentId !== null && $studentId > 0;
+
+            if ($hasParentFilter && $hasStudentFilter) {
+                $parent = User::query()->find($parentUserId);
+                $matchedChild = $parent !== null
+                    ? $parent->children()
+                        ->with(['user:id,name,email,status', 'cohort.programme.faculty'])
+                        ->where('students.id', $studentId)
+                        ->first()
+                    : null;
+
+                $links = [];
+                $linkedStudentIds = [];
+                $linkedStudents = [];
+                $linkedParents = [];
+
+                if ($parent !== null && $matchedChild !== null) {
+                    $linkedAt = $this->formatUtcIso($matchedChild->pivot?->created_at ?? null);
+                    $links[] = [
+                        'parent_user_id' => (int) $parent->id,
+                        'parent_name' => $parent->name,
+                        'parent_email' => $parent->email,
+                        'student_id' => (int) $matchedChild->id,
+                        'student_number' => $matchedChild->student_number,
+                        'student_name' => $matchedChild->name,
+                        'programme_code' => $matchedChild->cohort?->programme?->code,
+                        'faculty_code' => $matchedChild->cohort?->programme?->faculty?->code,
+                        'linked_at' => $linkedAt,
+                    ];
+                    $linkedStudentIds[] = (int) $matchedChild->id;
+                    $linkedStudents[] = $this->formatLinkedStudentItem($matchedChild);
+                    $linkedParents[] = [
+                        'parent_user_id' => (int) $parent->id,
+                        'name' => $parent->name,
+                        'email' => $parent->email,
+                        'status' => $parent->status?->value,
+                        'linked_at' => $linkedAt,
+                    ];
+                }
+
+                return [
+                    'scope' => $role,
+                    'parent_user_id' => $parentUserId,
+                    'student_id' => $studentId,
+                    'total_links' => count($links),
+                    'links' => $links,
+                    'linked_student_ids' => $linkedStudentIds,
+                    'linked_students' => $linkedStudents,
+                    'linked_parents' => $linkedParents,
+                ];
+            }
+
+            if ($hasParentFilter) {
                 $parent = User::query()->find($parentUserId);
                 if ($parent === null) {
                     return [
@@ -433,7 +902,7 @@ class ParentLinkService
                 return $this->buildParentLinksPayload($parent, $role);
             }
 
-            if ($studentId !== null && $studentId > 0) {
+            if ($hasStudentFilter) {
                 $student = Student::query()
                     ->with(['parents:id,name,email,status', 'cohort.programme.faculty'])
                     ->find($studentId);
@@ -469,6 +938,7 @@ class ParentLinkService
                         'student_name' => $child->name,
                         'programme_code' => $child->cohort?->programme?->code,
                         'faculty_code' => $child->cohort?->programme?->faculty?->code,
+                        'linked_at' => $this->formatUtcIso($child->pivot?->created_at ?? null),
                     ];
                 }
             }
@@ -528,16 +998,9 @@ class ParentLinkService
             ->values()
             ->all();
 
-        $linkedStudents = $students->map(static fn (Student $student): array => [
-            'student_id' => (int) $student->id,
-            'student_number' => $student->student_number,
-            'name' => $student->name,
-            'email' => $student->user?->email,
-            'cohort_id' => $student->cohort_id,
-            'intake_code' => $student->cohort?->intake_code,
-            'programme_code' => $student->cohort?->programme?->code,
-            'faculty_code' => $student->cohort?->programme?->faculty?->code,
-        ])->values()->all();
+        $linkedStudents = $students->map(
+            fn (Student $student): array => $this->formatLinkedStudentItem($student)
+        )->values()->all();
 
         return [
             'scope' => $scope,
@@ -554,11 +1017,12 @@ class ParentLinkService
     private function buildStudentLinksPayload(Student $student, string $scope): array
     {
         $linkedParents = $student->parents
-            ->map(static fn (User $parent): array => [
+            ->map(fn (User $parent): array => [
                 'parent_user_id' => (int) $parent->id,
                 'name' => $parent->name,
                 'email' => $parent->email,
                 'status' => $parent->status?->value,
+                'linked_at' => $this->formatUtcIso($parent->pivot?->created_at ?? null),
             ])
             ->values()
             ->all();
@@ -578,6 +1042,56 @@ class ParentLinkService
             'linked_parents' => $linkedParents,
             'invitations' => $invitations,
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatLinkedStudentItem(Student $student): array
+    {
+        return [
+            'student_id' => (int) $student->id,
+            'student_number' => $student->student_number,
+            'name' => $student->name,
+            'email' => $student->user?->email,
+            'cohort_id' => $student->cohort_id,
+            'intake_code' => $student->cohort?->intake_code,
+            'programme_code' => $student->cohort?->programme?->code,
+            'faculty_code' => $student->cohort?->programme?->faculty?->code,
+            'linked_at' => $this->formatUtcIso($student->pivot?->created_at ?? null),
+        ];
+    }
+
+    private function formatUtcIso(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if ($value instanceof DateTimeInterface) {
+            return Carbon::instance($value)->utc()->format('Y-m-d\TH:i:s\Z');
+        }
+
+        try {
+            return Carbon::parse((string) $value)->utc()->format('Y-m-d\TH:i:s\Z');
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function findUserByEmailQuietly(?string $email): ?User
+    {
+        if ($email === null || trim($email) === '') {
+            return null;
+        }
+
+        try {
+            return User::query()
+                ->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])
+                ->first();
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

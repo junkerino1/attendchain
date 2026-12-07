@@ -4,13 +4,16 @@
  * Author: Chen Zhi Yi (2509817)
  * Module: Module 3 - Leave Application & Quota Management
  * Description: Standardized JSON API resource for LeaveRequest including State Pattern
- *              available transitions, student/course/session details, and review audit fields.
+ *              available transitions, student/course/session details, review audit fields,
+ *              and 2-hour AWS S3 pre-signed attachment URL serialization.
  */
 
 namespace App\Http\Resources;
 
 use App\Models\LeaveRequest;
 use App\Patterns\State\RequestStateContext;
+use App\Services\Storage\S3MediaStorageService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -27,10 +30,14 @@ class LeaveRequestResource extends JsonResource
     public function toArray(Request $request): array
     {
         $stateContext = RequestStateContext::fromStatus($this->status);
+        $storage = app(S3MediaStorageService::class);
+        $metadata = is_array($this->metadata) ? $this->metadata : [];
+
         $attachmentPath = $this->attachment_reference;
         $configuredDisk = (string) config('attendchain.storage.attachments_disk', config('filesystems.default', 'local'));
-        $metaDisk = is_array($this->metadata) ? ($this->metadata['attachment']['disk'] ?? null) : null;
+        $metaDisk = $metadata['attachment']['disk'] ?? null;
         $attachmentDisk = is_string($metaDisk) && $metaDisk !== '' ? $metaDisk : $configuredDisk;
+        $attachmentMime = $metadata['attachment']['mime_type'] ?? null;
 
         $hasAttachmentFile = false;
         if (
@@ -49,6 +56,102 @@ class LeaveRequestResource extends JsonResource
             } catch (\Throwable) {
                 $hasAttachmentFile = false;
             }
+        }
+
+        $safeAttachmentPath = is_string($attachmentPath)
+            && $storage->isSafePath($attachmentPath, ['leave-attachments']);
+
+        $responseOptions = $storage->inlineResponseOptions(
+            $this->attachment_name,
+            is_string($attachmentPath) ? $attachmentPath : '',
+            is_string($attachmentMime) ? $attachmentMime : null
+        );
+
+        $attachmentUrl = null;
+        $attachmentUrlExpiresAt = null;
+        $attachmentUrlTtlSeconds = null;
+
+        $hasStaticS3Creds = ! empty(config("filesystems.disks.{$attachmentDisk}.key"))
+            && ! empty(config("filesystems.disks.{$attachmentDisk}.secret"));
+
+        if (
+            $safeAttachmentPath
+            && ($hasAttachmentFile || $metaDisk === 's3' || ($storage->isS3Disk($attachmentDisk) && $hasStaticS3Creds))
+        ) {
+            $signed = $storage->temporarySignedUrlDetails(
+                $attachmentDisk,
+                $attachmentPath,
+                $responseOptions,
+                null,
+                ['leave-attachments']
+            );
+
+            if ($signed['signed'] && is_string($signed['url'])) {
+                $attachmentUrl = $signed['url'];
+                $attachmentUrlExpiresAt = $signed['expires_at'];
+                $attachmentUrlTtlSeconds = $signed['ttl_seconds'];
+            } elseif ($hasAttachmentFile) {
+                $attachmentUrl = url('/api/leaves/'.$this->id.'/attachment');
+                $attachmentUrlExpiresAt = null;
+                $attachmentUrlTtlSeconds = null;
+            }
+        } elseif (is_string($attachmentPath) && $attachmentPath !== '') {
+            $trimmedAttachmentPath = trim($attachmentPath);
+            if (preg_match('/^(?:https?|s3):\/\//i', $trimmedAttachmentPath) === 1) {
+                $s3SigningDisk = $storage->isS3Disk($attachmentDisk) ? $attachmentDisk : 's3';
+                $signedUrl = $storage->signUrlIfS3(
+                    $trimmedAttachmentPath,
+                    ['leave-attachments', 'images', 'pdfs', 'documents'],
+                    $s3SigningDisk,
+                    null,
+                    $responseOptions
+                );
+
+                if (is_string($signedUrl) && $signedUrl !== '') {
+                    if ($signedUrl !== $trimmedAttachmentPath) {
+                        $attachmentUrl = $signedUrl;
+                        $ttlSeconds = S3MediaStorageService::DEFAULT_SIGNED_URL_TTL_MINUTES * 60;
+                        $expiresAt = null;
+                        $queryString = (string) parse_url($signedUrl, PHP_URL_QUERY);
+                        if ($queryString !== '') {
+                            parse_str($queryString, $queryParams);
+                            if (isset($queryParams['X-Amz-Expires']) && is_numeric($queryParams['X-Amz-Expires'])) {
+                                $ttlSeconds = max(1, (int) $queryParams['X-Amz-Expires']);
+                            }
+                            if (isset($queryParams['X-Amz-Date']) && is_string($queryParams['X-Amz-Date'])) {
+                                try {
+                                    $parsedDate = CarbonImmutable::createFromFormat('Ymd\THis\Z', $queryParams['X-Amz-Date'], 'UTC');
+                                    if ($parsedDate instanceof CarbonImmutable) {
+                                        $expiresAt = $parsedDate->addSeconds($ttlSeconds)->format('Y-m-d\TH:i:s\Z');
+                                    }
+                                } catch (\Throwable) {
+                                    $expiresAt = null;
+                                }
+                            }
+                        }
+                        $attachmentUrlTtlSeconds = $ttlSeconds;
+                        $attachmentUrlExpiresAt = $expiresAt ?? CarbonImmutable::now('UTC')->addSeconds($ttlSeconds)->format('Y-m-d\TH:i:s\Z');
+                    } elseif (preg_match('/^https?:\/\//i', $trimmedAttachmentPath) === 1) {
+                        $attachmentUrl = $signedUrl;
+                    }
+                }
+            }
+        }
+
+        if (
+            isset($metadata['attachment'])
+            && is_array($metadata['attachment'])
+            && isset($metadata['attachment']['url'])
+            && is_string($metadata['attachment']['url'])
+        ) {
+            $s3SigningDisk = $storage->isS3Disk($attachmentDisk) ? $attachmentDisk : 's3';
+            $metadata['attachment']['url'] = $storage->signUrlIfS3(
+                $metadata['attachment']['url'],
+                S3MediaStorageService::ALLOWED_DIRECTORIES,
+                $s3SigningDisk,
+                null,
+                $responseOptions
+            );
         }
 
         return [
@@ -86,7 +189,10 @@ class LeaveRequestResource extends JsonResource
             'attachment_name' => $this->attachment_name,
             'attachment_reference' => $this->attachment_reference,
             'has_attachment_file' => $hasAttachmentFile,
-            'attachment_mime' => is_array($this->metadata) ? ($this->metadata['attachment']['mime_type'] ?? null) : null,
+            'attachment_mime' => is_string($attachmentMime) ? $attachmentMime : null,
+            'attachment_url' => $attachmentUrl,
+            'attachment_url_expires_at' => $attachmentUrlExpiresAt,
+            'attachment_url_ttl_seconds' => $attachmentUrlTtlSeconds,
             'status' => $this->status,
             'available_transitions' => $stateContext->availableTransitions(),
             'reviewed_by_user_id' => $this->reviewed_by_user_id,
@@ -95,7 +201,7 @@ class LeaveRequestResource extends JsonResource
             'reviewed_at' => $this->reviewed_at?->toIso8601String(),
             'cancelled_at' => $this->cancelled_at?->toIso8601String(),
             'attendance_synced_at' => $this->attendance_synced_at?->toIso8601String(),
-            'metadata' => $this->metadata ?? [],
+            'metadata' => $metadata,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
