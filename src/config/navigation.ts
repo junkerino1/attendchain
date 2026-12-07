@@ -25,6 +25,7 @@ import {
   ScanLine,
   ShieldCheck,
   TriangleAlert,
+  UserCog,
   Users,
 } from 'lucide-react';
 import type { UserRole } from '../types';
@@ -101,7 +102,24 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
             { label: 'Watchlist', to: '/analytics/watchlist' },
           ],
         },
-        { label: 'Activity log', to: '/admin/ledger', icon: ShieldCheck },
+        {
+          label: 'Activity log',
+          to: '/admin/ledger',
+          icon: ShieldCheck,
+          children: [
+            { label: 'Log ledger', to: '/admin/ledger' },
+            { label: 'AI forensics', to: '/admin/ledger/ai' },
+          ],
+        },
+        {
+          label: 'Users',
+          to: '/admin/users',
+          icon: UserCog,
+          children: [
+            { label: 'Directory', to: '/admin/users' },
+            { label: 'Parent links', to: '/admin/users/parent-links' },
+          ],
+        },
       ],
     },
   ],

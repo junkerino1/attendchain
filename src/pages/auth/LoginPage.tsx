@@ -26,6 +26,7 @@ import { Button } from '../../components/common/Button';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { TextField } from '../../components/common/Field';
 import { Wordmark } from '../../components/common/BrandMark';
+import { HandDrawnCampusBackground } from '../../components/common/HandDrawnCampusShell';
 import type { UserRole } from '../../types';
 
 declare global {
@@ -448,33 +449,6 @@ export const LoginPage: React.FC = () => {
     </div>
   );
 };
-
-/**
- * Hand-drawn fountain-pen architectural line-art background (following threerocks/hand-drawn-styles).
- * Uses multiply blend in light mode and inverted screen blend in dark mode so only the pure ink lines
- * sit seamlessly on the warm paper / dark carbon canvas.
- */
-const HandDrawnCampusBackground: React.FC = () => (
-  <div className="absolute inset-0 overflow-hidden pointer-events-none select-none z-0" aria-hidden>
-    {/* Hand-drawn University Building Line-Art Illustration */}
-    <img
-      src="/university-sketch.jpg"
-      alt=""
-      className="w-full h-full object-cover object-center mix-blend-multiply opacity-[0.42] dark:invert dark:mix-blend-screen dark:opacity-[0.28] transition-opacity duration-300"
-    />
-
-    {/* Subtle radial & edge veil so foreground welcome text and sign-in card remain crisp */}
-    <div
-      className="absolute inset-0"
-      style={{
-        background:
-          'radial-gradient(circle at 28% 50%, color-mix(in srgb, var(--canvas) 55%, transparent) 0%, transparent 55%)',
-      }}
-    />
-    <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-canvas/80 to-transparent" />
-    <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-canvas/85 to-transparent" />
-  </div>
-);
 
 /** Unaltered four-colour Google "G" mark. */
 const GoogleMark: React.FC = () => (

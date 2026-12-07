@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { StyleProvider } from '@ant-design/cssinjs';
 import { App as AntApp, ConfigProvider } from 'antd';
 import { App } from './App';
+import { AppErrorBoundary } from './components/common/AppErrorBoundary';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import { RoleProvider } from './context/RoleContext';
@@ -33,7 +34,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <AuthProvider>
               <RoleProvider>
                 <ToastProvider>
-                  <App />
+                  <AppErrorBoundary>
+                    <App />
+                  </AppErrorBoundary>
                 </ToastProvider>
               </RoleProvider>
             </AuthProvider>

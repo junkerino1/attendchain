@@ -4,7 +4,9 @@
  * Provides offline navigation fallback, asset caching, background sync, and push notifications.
  */
 
-const CACHE_NAME = 'tarumt-attendance-v2';
+const CACHE_NAME = 'tarumt-attendance-v3';
+const STATIC_ASSET_EXT_RE =
+  /\.(?:js|css|map|png|jpg|jpeg|svg|ico|webp|woff|woff2|json|xml|txt|webmanifest)$/i;
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -88,14 +90,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // C. Navigation requests (SPA HTML pages): Network-first with /index.html offline fallback
+  // C. Navigation requests (SPA HTML pages): Network-first with /index.html SPA 404 & offline fallback
   if (request.mode === 'navigate') {
+    const isSpaRoute =
+      !url.pathname.startsWith('/api/') && !STATIC_ASSET_EXT_RE.test(url.pathname);
+
     event.respondWith(
       fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response.status === 200) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            return response;
+          }
+          if (response.status === 404 && isSpaRoute) {
+            try {
+              const indexResponse = await fetch('/index.html');
+              if (indexResponse && indexResponse.status === 200) {
+                const copy = indexResponse.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+                return indexResponse;
+              }
+            } catch {
+              // Network fetch for /index.html failed; fall back to precached shell below
+            }
+            const cachedShell = await caches.match('/index.html');
+            if (cachedShell && cachedShell.status === 200) {
+              return cachedShell;
+            }
           }
           return response;
         })

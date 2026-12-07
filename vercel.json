@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|index\\.html|favicon\\.|manifest\\.|robots\\.txt|sw\\.js|pwa-|apple-touch-icon|maskable-icon|logo\\.|university-sketch\\.jpg).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

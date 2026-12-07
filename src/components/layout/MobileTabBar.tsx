@@ -201,7 +201,11 @@ export const MobileTabBar: React.FC = () => {
           body: { padding: 0, display: 'flex', flexDirection: 'column' },
         }}
         title={
-          <div className="flex items-center gap-3 min-w-0">
+          <Link
+            to="/account"
+            onClick={() => setMoreOpen(false)}
+            className="flex items-center gap-3 min-w-0 rounded-lg -mx-1 px-1 py-0.5 hover:bg-fill transition-colors"
+          >
             <Avatar
               size={40}
               className="shrink-0"
@@ -217,7 +221,7 @@ export const MobileTabBar: React.FC = () => {
               <div className="text-[15px] font-semibold text-ink truncate">{user?.name}</div>
               <div className="text-[12px] font-normal text-ink-2 truncate">{user?.email}</div>
             </div>
-          </div>
+          </Link>
         }
       >
         <div className="flex-1 overflow-y-auto py-2">

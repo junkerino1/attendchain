@@ -166,18 +166,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="shrink-0 border-t border-line p-3">
           {collapsed ? (
             <div className="flex flex-col items-center gap-2">
-              <Tooltip title={`${user?.name ?? 'Account'} · ${user?.email ?? ''}`} placement="right">
-                <Avatar
-                  size={34}
-                  style={{
-                    backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
-                    color: isDark ? '#4096ff' : '#1677ff',
-                    fontWeight: 600,
-                    fontSize: 13,
-                  }}
+              <Tooltip title={`${user?.name ?? 'Account'} · Account & API token`} placement="right">
+                <Link
+                  to="/account"
+                  aria-label="Account and API token settings"
+                  className={`inline-flex rounded-full p-0.5 transition-colors hover:bg-fill ${
+                    pathname === '/account' ? 'ring-2 ring-brand' : ''
+                  }`}
                 >
-                  {user?.avatar ?? '?'}
-                </Avatar>
+                  <Avatar
+                    size={34}
+                    style={{
+                      backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
+                      color: isDark ? '#4096ff' : '#1677ff',
+                      fontWeight: 600,
+                      fontSize: 13,
+                    }}
+                  >
+                    {user?.avatar ?? '?'}
+                  </Avatar>
+                </Link>
               </Tooltip>
               <Tooltip title="Sign out" placement="right">
                 <AntButton
@@ -189,23 +197,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </Tooltip>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 px-1.5 py-1">
-              <Avatar
-                size={34}
-                className="shrink-0"
-                style={{
-                  backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
-                  color: isDark ? '#4096ff' : '#1677ff',
-                  fontWeight: 600,
-                  fontSize: 13,
-                }}
-              >
-                {user?.avatar ?? '?'}
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <div className="t-callout font-medium text-ink truncate">{user?.name}</div>
-                <div className="t-caption text-ink-3 truncate">{user?.email}</div>
-              </div>
+            <div className="flex items-center gap-1.5">
+              <Tooltip title="Account & API token settings">
+                <Link
+                  to="/account"
+                  className={`flex items-center gap-2.5 min-w-0 flex-1 px-1.5 py-1.5 rounded-lg transition-colors hover:bg-fill ${
+                    pathname === '/account' ? 'bg-brand-tint/60' : ''
+                  }`}
+                >
+                  <Avatar
+                    size={34}
+                    className="shrink-0"
+                    style={{
+                      backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
+                      color: isDark ? '#4096ff' : '#1677ff',
+                      fontWeight: 600,
+                      fontSize: 13,
+                    }}
+                  >
+                    {user?.avatar ?? '?'}
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="t-callout font-medium text-ink truncate">{user?.name}</div>
+                    <div className="t-caption text-ink-3 truncate">{user?.email}</div>
+                  </div>
+                </Link>
+              </Tooltip>
               <Tooltip title="Sign out">
                 <AntButton
                   type="text"
@@ -249,23 +266,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         <div className="shrink-0 border-t border-line p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <div className="flex items-center gap-2.5 px-1.5 py-1">
-            <Avatar
-              size={36}
-              className="shrink-0"
-              style={{
-                backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
-                color: isDark ? '#4096ff' : '#1677ff',
-                fontWeight: 600,
-                fontSize: 13,
-              }}
+          <div className="flex items-center gap-1.5">
+            <Link
+              to="/account"
+              onClick={onMobileClose}
+              className={`flex items-center gap-2.5 min-w-0 flex-1 px-1.5 py-1.5 rounded-lg transition-colors hover:bg-fill ${
+                pathname === '/account' ? 'bg-brand-tint/60' : ''
+              }`}
             >
-              {user?.avatar ?? '?'}
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <div className="t-callout font-medium text-ink truncate">{user?.name}</div>
-              <div className="t-caption text-ink-3 truncate">{user?.email}</div>
-            </div>
+              <Avatar
+                size={36}
+                className="shrink-0"
+                style={{
+                  backgroundColor: isDark ? '#111a2c' : '#e6f4ff',
+                  color: isDark ? '#4096ff' : '#1677ff',
+                  fontWeight: 600,
+                  fontSize: 13,
+                }}
+              >
+                {user?.avatar ?? '?'}
+              </Avatar>
+              <div className="min-w-0 flex-1">
+                <div className="t-callout font-medium text-ink truncate">{user?.name}</div>
+                <div className="t-caption text-ink-3 truncate">{user?.email}</div>
+              </div>
+            </Link>
             <AntButton
               type="text"
               icon={<LogoutOutlined />}

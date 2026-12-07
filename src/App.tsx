@@ -8,9 +8,15 @@ import { api } from './services/api';
 import { actionUrl } from './services/portalOperations';
 import { ServicesPage } from './pages/ServicesPage';
 import { LiveAuditPage } from './pages/admin/LiveAuditPage';
+import { AuditAiForensicsPage } from './pages/admin/AuditAiForensicsPage';
+import { UsersManagementPage } from './pages/admin/UsersManagementPage';
+import { AdminParentLinksPage } from './pages/admin/AdminParentLinksPage';
+import { AccountPage } from './pages/AccountPage';
 import { ParentInvitationPage } from './pages/ParentInvitationPage';
 import { LinkedParentsPage } from './pages/student/LinkedParentsPage';
 import { PortalOverview } from './pages/PortalOverview';
+import { NotFoundPage } from './pages/errors/NotFoundPage';
+import { ServerErrorPage } from './pages/errors/ServerErrorPage';
 
 // Auth
 import { LoginPage } from './pages/auth/LoginPage';
@@ -88,6 +94,7 @@ export const App: React.FC = () => {
       <Route path="/" element={<RootRedirect />} />
 
       <Route path="/services" element={guard(<ServicesPage />)} />
+      <Route path="/account" element={guard(<AccountPage />)} />
       <Route path="/parent/link" element={guard(<ParentInvitationPage accept />)} />
 
       {/* Admin Portal */}
@@ -114,7 +121,10 @@ export const App: React.FC = () => {
       <Route path="/admin/attendance/classes" element={guard(<AdminClassAttendancePage />)} />
       <Route path="/admin/attendance/tutors" element={guard(<AdminTutorAttendancePage />)} />
       <Route path="/admin/ledger" element={guard(live ? <LiveAuditPage /> : <BlockchainAuditPage />)} />
+      <Route path="/admin/ledger/ai" element={guard(<AuditAiForensicsPage />)} />
       <Route path="/admin/ledger/:id" element={guard(live ? <LiveAuditPage /> : <BlockchainTxDetailPage />)} />
+      <Route path="/admin/users" element={guard(<UsersManagementPage />)} />
+      <Route path="/admin/users/parent-links" element={guard(<AdminParentLinksPage />)} />
 
       {/* Legacy Admin redirects */}
       <Route path="/admin/leaves" element={<Navigate to="/admin/approvals" replace />} />
@@ -165,8 +175,14 @@ export const App: React.FC = () => {
       <Route path="/analytics/watchlist" element={guard(<AnalyticsWatchlistPage />)} />
       <Route path="/notifications" element={guard(<NotificationsPage />)} />
 
-      {/* Catch-all */}
-      <Route path="*" element={<RootRedirect />} />
+      {/* Dedicated Error Pages */}
+      <Route path="/404" element={<NotFoundPage />} />
+      <Route path="/500" element={<ServerErrorPage statusCode={500} />} />
+      <Route path="/503" element={<ServerErrorPage statusCode={503} />} />
+      <Route path="/error" element={<ServerErrorPage />} />
+
+      {/* Catch-all 404 */}
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 };
