@@ -277,7 +277,7 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
     {
         config(['logging.default' => 'null']);
         $this->mock(AttendanceCheckInResolver::class, function ($mock) {
-            $mock->shouldReceive('submit')->once()->andThrow(new \RuntimeException('Isolated private diagnostic sentinel'));
+            $mock->shouldReceive('submit')->once()->andThrow(new \\RuntimeException('Isolated private diagnostic sentinel'));
         });
         $this->central('pin', '000123', 500)->assertJsonPath('message', 'Internal server error.')
             ->assertJsonPath('data', null)->assertDontSee('Isolated private diagnostic sentinel');

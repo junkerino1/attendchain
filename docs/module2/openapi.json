@@ -3598,7 +3598,7 @@
         "x-portal-roles": [
           "student"
         ],
-        "description": "Existing authenticated student identity is authoritative. No session selection or client identity authority. PIN comparisons inspect only eligible active frozen rosters, at most 32. Zero eligible active candidates returns NO_ACTIVE_SESSION; active candidates without a match return INVALID_OR_EXPIRED_PIN. Prior PIN hashes are not retained, so incorrect and regenerated PINs are not distinguished. Signed QR expiry/session-state codes require signature verification and student scope; inaccessible states are never disclosed. Existing lifecycle locks, transactions, unique records and limits remain authoritative.",
+        "description": "Existing authenticated student identity is authoritative. No session selection or client identity authority. PIN comparisons inspect only eligible active frozen rosters, at most 32. Zero eligible active candidates returns NO_ACTIVE_SESSION; active candidates without a match return INVALID_OR_EXPIRED_PIN. Prior PIN hashes are not retained, so incorrect and regenerated PINs are not distinguished. Signed QR expiry/session-state codes require signature verification and student scope; inaccessible states are never disclosed. Existing lifecycle locks, transactions, unique records and limits remain authoritative. Session-specific endpoint remains compatible.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3766,7 +3766,7 @@
                   ]
                 },
                 "example": {
-                  "status": 409,
+                  "status":  409,
                   "success": false,
                   "message": "Unable to identify your class using this PIN. Please use QR Check-In instead.",
                   "data": {
@@ -4443,6 +4443,7 @@
             "description": "Actual server minute-boundary wait for a PIN attempt restriction, also in Retry-After."
           }
         }
+      }
       }
     }
   }
