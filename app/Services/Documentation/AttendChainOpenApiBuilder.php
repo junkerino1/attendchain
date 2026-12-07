@@ -27,21 +27,7 @@ class AttendChainOpenApiBuilder
      */
     public function build(string $serverUrl): array
     {
-        $attendance = json_decode(file_get_contents(base_path('docs/module2/openapi.json')), true, flags: JSON_THROW_ON_ERROR);
-        $attendancePaths = [];
-        foreach ($attendance['paths'] as $path => $methods) {
-            foreach ($methods as $method => $operation) {
-                $operation['tags'] = ['12. Attendance Recording & Verification'];
-                foreach ($operation['security'] ?? [] as $index => $security) {
-                    if (isset($security['bearerAuth'])) {
-                        $operation['security'][$index] = ['BearerAuth' => []];
-                    }
-                }
-                $attendancePaths['/api'.$path][$method] = $operation;
-            }
-        }
-
-        return AttendanceOpenApiContribution::append([
+        $document = AttendanceOpenApiContribution::append([
             'openapi' => '3.0.3',
             'info' => $this->buildInfo(),
             'servers' => [
@@ -51,7 +37,7 @@ class AttendChainOpenApiBuilder
                 ],
             ],
             'tags' => config('swagger.tags', []),
-            'paths' => $this->withPortalRoles(array_merge(
+            'paths' => array_merge(
                 $this->buildTimetablePaths(),
                 $this->buildStaffingAndVenuePaths(),
                 $this->buildAnalyticsPaths(),
@@ -64,14 +50,17 @@ class AttendChainOpenApiBuilder
                 $this->buildBlockchainAuditPaths(),
                 $this->buildUserAndParentLinkPaths(),
                 AcademicApiPaths::build(),
-                $attendancePaths,
-            )),
+            ),
             'components' => [
-                'securitySchemes' => $this->buildSecuritySchemes() + ['internalServiceAuth' => $attendance['components']['securitySchemes']['internalServiceAuth']],
-                'schemas' => $this->buildSchemas() + $attendance['components']['schemas'],
+                'securitySchemes' => $this->buildSecuritySchemes(),
+                'schemas' => $this->buildSchemas(),
                 'responses' => $this->buildCommonResponses(),
             ],
         ]);
+
+        $document['paths'] = $this->withPortalRoles($document['paths']);
+
+        return $document;
     }
 
     /**

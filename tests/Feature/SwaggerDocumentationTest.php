@@ -124,7 +124,7 @@ class SwaggerDocumentationTest extends TestCase
                     $this->assertNotEmpty($operation['responses'] ?? []);
                     if ($path === '/api/attendance/excuse-from-leave') {
                         $this->assertSame([], $operation['x-portal-roles']);
-                        $this->assertSame([['internalServiceAuth' => []]], $operation['security']);
+                        $this->assertSame([['M2InternalServiceAuth' => []]], $operation['security']);
                     } else {
                         $this->assertNotEmpty($operation['x-portal-roles'] ?? []);
                     }
