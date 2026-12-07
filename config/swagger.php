@@ -70,5 +70,9 @@ return [
             'name' => '11. User Management & Parent Linking',
             'description' => 'Google and local development JWT sign-in, Factory Method role-based user provisioning, profile & lifecycle governance, personal API tokens, login security auditing, canonical role resolution, and single-use CSPRNG SHA-256 parent-student link invitations.',
         ],
+        [
+            'name' => '12. Attendance Recording & Verification',
+            'description' => 'Attendance rosters, verification and the reporting feed used by analytics and the parent portal.',
+        ],
     ],
 ];

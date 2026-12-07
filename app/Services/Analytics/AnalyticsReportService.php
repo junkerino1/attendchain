@@ -90,12 +90,15 @@ class AnalyticsReportService
         ?int $studentId = null,
         ?int $courseOfferingId = null,
         ?int $academicTermId = null,
-        bool $force = false
+        bool $force = false,
+        bool $scheduledCheck = false
     ): array {
         $filter = new AnalyticsFilter(
             academicTermId: $academicTermId,
             courseOfferingId: $courseOfferingId,
-            limit: 500
+            limit: PHP_INT_MAX,
+            scheduledCheck: $scheduledCheck,
+            studentId: $studentId
         );
 
         $riskReport = $this->analyticsContext->useStrategy('low_attendance')->execute($filter);

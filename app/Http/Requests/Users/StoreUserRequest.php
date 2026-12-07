@@ -79,6 +79,13 @@ class StoreUserRequest extends FormRequest
             'status' => ['nullable', 'string', Rule::in(['pending', 'active', 'suspended'])],
             'password' => ['nullable', 'string', 'min:8', 'max:128'],
             'profile_picture_url' => ['nullable', 'url:http,https', 'max:2048'],
+            'profile_picture' => [
+                'nullable',
+                'file',
+                'mimes:jpg,jpeg,png,webp,gif',
+                'mimetypes:image/jpeg,image/png,image/webp,image/gif',
+                'max:10240',
+            ],
             'student_number' => [
                 'required_if:role,student',
                 'nullable',

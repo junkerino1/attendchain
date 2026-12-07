@@ -75,7 +75,6 @@ class TurnUpRateStrategy implements AnalyticsReportStrategy
                 ];
             })
             ->sortBy('turn_up_rate')
-            ->take($filter->limit)
             ->values();
 
         $totalSessionsAll = (int) $grouped->sum('total_student_sessions');
@@ -96,6 +95,7 @@ class TurnUpRateStrategy implements AnalyticsReportStrategy
             'total_excused' => $totalExcusedAll,
         ];
 
+        $grouped = $grouped->take($filter->limit);
         $chartData = [
             'labels' => $grouped->map(fn (array $row) => $row['course_code'].' ('.$row['class_code'].')')->all(),
             'turn_up_rates' => $grouped->pluck('turn_up_rate')->all(),

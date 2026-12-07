@@ -7678,6 +7678,12 @@
         "description": "Token possession alone never grants resource access. M2 exposure for M4/M5 and internal callers, not proof consumers are enabled. Student own; tutor assigned/history; admin frozen course faculty; parent linked child; internal configured token. Official totals require ended, finalised, unsuspended, fully verified, noncancelled, published windows. Attendance=(Present+Late+Excused)/total; punctuality=Present/(Present+Late); no denominator=null. outcome/verification filters deliberately ignored. limit truncates groups/recent rows after full aggregation. Group student/class/academic group. Explicit demo provenance; no external delivery.\n\nRequires a student, an authorised tutor, a faculty administrator, a linked parent, an authorised internal service bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes. Parents can request only linked students.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
         "parameters": [
           {
+            "name": "official_only",
+            "in": "query",
+            "schema": { "type": "integer", "enum": [0, 1] },
+            "description": "Use 1 for verified, completed attendance excluding generated demonstration records. The page and limit parameters page student/class/group aggregates. Pagination includes current_page, last_page and total_groups."
+          },
+          {
             "name": "academic_term_id",
             "in": "query",
             "required": false,

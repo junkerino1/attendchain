@@ -1176,6 +1176,7 @@
     data-integration-mode="{{ $integrationMode }}"
     data-demo-fixtures="{{ $demoFixturesEnabled ? 'true' : 'false' }}"
     data-module2-http-enabled="{{ $module2HttpEnabled ? 'true' : 'false' }}"
+    data-module2-mode="{{ $module2Mode }}"
     data-mail-driver="{{ $mailDriver }}"
     data-rate-limits='@json($rateLimits)'
 >
@@ -1205,9 +1206,9 @@
                     <span class="nav-chip-label">Mode</span>
                     <span class="mono">{{ $integrationMode }}</span>
                 </span>
-                <span class="nav-chip" title="ATTENDCHAIN_MODULE2_HTTP_ENABLED">
+                <span class="nav-chip" title="Module 2 verified attendance mode (shared backend / HTTP / demo)">
                     <span class="nav-chip-label">M2 Attendance</span>
-                    <span class="mono">{{ $module2HttpEnabled ? 'live_http' : ($demoFixturesEnabled ? 'demo_fixture' : 'pending') }}</span>
+                    <span class="mono">{{ $module2Mode }}</span>
                 </span>
                 <span class="nav-chip" title="ATTENDCHAIN_MAIL_MAILER">
                     <span class="nav-chip-label">Mailer</span>
@@ -1556,7 +1557,7 @@
                         <div>
                             <h3 class="card-title">Manual Low-Attendance Alert Trigger</h3>
                             <p class="card-subtitle">
-                                <span class="mono">POST /api/analytics/low-attendance/notify</span> (Faculty Admin only · <span class="mono">audit.auto</span>). Requires live <span class="mono">module2_api</span> attendance; otherwise safely rejects with <span class="mono">409 Conflict</span>.
+                                <span class="mono">POST /api/analytics/low-attendance/notify</span> (Faculty Admin only · <span class="mono">audit.auto</span>). Requires verified official Module 2 attendance (shared backend or HTTP <span class="mono">module2_api</span>); demo fixtures and stub mode safely reject with <span class="mono">409 Conflict</span>.
                             </p>
                         </div>
                     </div>
@@ -1664,6 +1665,26 @@
                                 </tr>
                             </thead>
                             <tbody id="child-courses-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                {{-- Recent Verified Attendance Sessions (Module 2) --}}
+                <div>
+                    <h4 style="margin: 0 0 8px; font-size: 13.5px;">Recent Verified Attendance Sessions (Module 2)</h4>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Course / Class</th>
+                                    <th>Venue</th>
+                                    <th>Outcome</th>
+                                    <th>Verification</th>
+                                    <th>Checked In</th>
+                                </tr>
+                            </thead>
+                            <tbody id="child-recent-sessions-tbody"></tbody>
                         </table>
                     </div>
                 </div>

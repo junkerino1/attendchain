@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AlertPolicyApiController;
 use App\Http\Controllers\Api\AnalyticsApiController;
 use App\Http\Controllers\Api\AuditLogApiController;
+use App\Http\Controllers\Api\MediaStorageApiController;
 use App\Http\Controllers\Api\ParentLinkApiController;
 use App\Http\Controllers\Api\UserManagementApiController;
 use App\Http\Controllers\CourseStaffController;
@@ -146,6 +147,15 @@ Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:f
 
 Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin', 'throttle:module5-notification-write', 'audit.auto:notifications,notification_retried'])
     ->post('/notifications/{notification}/retry', [NotificationApiController::class, 'retry']);
+
+// Shared S3 Media Storage (Images & PDFs, max 10MB)
+Route::prefix('media')
+    ->group(function (): void {
+        Route::middleware(['attendchain.api', 'throttle:module5-notification-write', 'audit.auto:media,media_uploaded'])
+            ->post('/upload', [MediaStorageApiController::class, 'upload']);
+        Route::middleware(['attendchain.api', 'throttle:module5-portal-read'])
+            ->get('/file', [MediaStorageApiController::class, 'show']);
+    });
 
 // Module 6: Blockchain Audit, Logging & AI Management (Leong Kai Sheng)
 Route::withoutMiddleware([ApiEnvelope::class])

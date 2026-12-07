@@ -20,6 +20,7 @@ use App\Http\Requests\Users\UserIndexRequest;
 use App\Http\Requests\Users\UserLookupRequest;
 use App\Http\Resources\UserProfileResource;
 use App\Models\User;
+use App\Services\Storage\S3MediaStorageService;
 use App\Services\Users\UserManagementService;
 use App\Support\StandardApiResponse;
 use DomainException;
@@ -86,14 +87,34 @@ class UserManagementApiController extends Controller
         $adminActor = $request->user();
         $requestId = StandardApiResponse::resolveRequestId($request);
 
-        $provisioned = $this->userManagementService->provisionUser(
-            adminActor: $adminActor,
-            payload: $request->validated(),
-            ip: $request->ip(),
-            ua: $request->userAgent(),
-            requestId: $requestId,
-            callerBearerToken: $request->bearerToken(),
-        );
+        $payload = $request->validated();
+        $uploadedAvatar = null;
+        if ($request->hasFile('profile_picture')) {
+            $uploadedAvatar = app(S3MediaStorageService::class)->storeUploadedFile(
+                file: $request->file('profile_picture'),
+                directory: 'profile-pictures',
+                mode: S3MediaStorageService::MODE_IMAGE,
+                fieldName: 'profile_picture',
+            );
+            $payload['profile_picture_url'] = $uploadedAvatar['url'];
+        }
+        unset($payload['profile_picture']);
+
+        try {
+            $provisioned = $this->userManagementService->provisionUser(
+                adminActor: $adminActor,
+                payload: $payload,
+                ip: $request->ip(),
+                ua: $request->userAgent(),
+                requestId: $requestId,
+                callerBearerToken: $request->bearerToken(),
+            );
+        } catch (\Throwable $exception) {
+            if ($uploadedAvatar !== null) {
+                app(S3MediaStorageService::class)->deleteQuietly($uploadedAvatar['disk'], $uploadedAvatar['path']);
+            }
+            throw $exception;
+        }
 
         return StandardApiResponse::created(
             request: $request,
@@ -137,14 +158,34 @@ class UserManagementApiController extends Controller
         $actor = $request->user();
         $requestId = StandardApiResponse::resolveRequestId($request);
 
-        $updated = $this->userManagementService->updateProfile(
-            actor: $actor,
-            target: $user,
-            payload: $request->validated(),
-            ip: $request->ip(),
-            ua: $request->userAgent(),
-            requestId: $requestId,
-        );
+        $payload = $request->validated();
+        $uploadedAvatar = null;
+        if ($request->hasFile('profile_picture')) {
+            $uploadedAvatar = app(S3MediaStorageService::class)->storeUploadedFile(
+                file: $request->file('profile_picture'),
+                directory: 'profile-pictures',
+                mode: S3MediaStorageService::MODE_IMAGE,
+                fieldName: 'profile_picture',
+            );
+            $payload['profile_picture_url'] = $uploadedAvatar['url'];
+        }
+        unset($payload['profile_picture']);
+
+        try {
+            $updated = $this->userManagementService->updateProfile(
+                actor: $actor,
+                target: $user,
+                payload: $payload,
+                ip: $request->ip(),
+                ua: $request->userAgent(),
+                requestId: $requestId,
+            );
+        } catch (\Throwable $exception) {
+            if ($uploadedAvatar !== null) {
+                app(S3MediaStorageService::class)->deleteQuietly($uploadedAvatar['disk'], $uploadedAvatar['path']);
+            }
+            throw $exception;
+        }
 
         return StandardApiResponse::ok(
             request: $request,
