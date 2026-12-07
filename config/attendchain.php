@@ -31,6 +31,7 @@ return [
         'attachments_disk' => env('ATTENDCHAIN_ATTACHMENTS_DISK', env('FILESYSTEM_DISK', 'local')),
         'media_disk' => env('ATTENDCHAIN_MEDIA_DISK', env('ATTENDCHAIN_ATTACHMENTS_DISK', env('FILESYSTEM_DISK', 'local'))),
         'max_upload_kb' => (int) env('ATTENDCHAIN_MAX_UPLOAD_KB', 10240),
+        'signed_url_ttl_minutes' => (int) env('ATTENDCHAIN_S3_SIGNED_URL_TTL_MINUTES', 120),
         'allowed_image_extensions' => ['jpg', 'jpeg', 'png', 'webp', 'gif'],
         'allowed_image_mimes' => ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
         'allowed_pdf_extensions' => ['pdf'],

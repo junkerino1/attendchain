@@ -1527,4 +1527,81 @@ class Module6And7EnhancementsTest extends TestCase
             (string) $filteredBoth->json('data.links.0.linked_at')
         );
     }
+
+    public function test_s3_profile_picture_url_is_signed_for_two_hours_and_protects_private_prefixes(): void
+    {
+        config([
+            'filesystems.disks.s3.driver' => 's3',
+            'filesystems.disks.s3.key' => 'AKIAIOSFODNN7EXAMPLE',
+            'filesystems.disks.s3.secret' => 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+            'filesystems.disks.s3.region' => 'ap-southeast-1',
+            'filesystems.disks.s3.bucket' => 'attendchain-static',
+            'filesystems.disks.s3.url' => null,
+            'filesystems.disks.s3.endpoint' => null,
+            // Intentionally request > 2 hours to verify the 120-minute hard cap.
+            'audit_user.media.profile_picture_signed_ttl_minutes' => 999,
+        ]);
+        \Illuminate\Support\Facades\Storage::forgetDisk('s3');
+
+        $resolver = app(\App\Services\Users\ProfilePictureUrlResolver::class);
+        $this->assertSame(120, $resolver->ttlMinutes());
+
+        $canonicalS3Url = 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/profile-pictures/avatar-wei-123.png';
+        $student = User::query()->where('email', 'student.wei@tarc.edu.my')->firstOrFail();
+        $student->forceFill(['profile_picture_url' => $canonicalS3Url])->save();
+
+        // 1. Virtual-hosted S3 URL returns offline SigV4 pre-signed URL capped at 2 hours (7200s)
+        $meRes = $this->withToken($this->tokenFor('student-wei'))->getJson('/api/users/me');
+        $this->assertStandardApiEnvelope($meRes, 200);
+        $signedUrl = (string) $meRes->json('data.profile_picture_url');
+        $this->assertStringContainsString('attendchain-static', $signedUrl);
+        $this->assertStringContainsString('/profile-pictures/avatar-wei-123.png', $signedUrl);
+        parse_str((string) parse_url($signedUrl, PHP_URL_QUERY), $query);
+        $this->assertSame('AWS4-HMAC-SHA256', $query['X-Amz-Algorithm'] ?? null);
+        $this->assertNotEmpty($query['X-Amz-Signature'] ?? null);
+        $expires = (int) ($query['X-Amz-Expires'] ?? 0);
+        $this->assertGreaterThanOrEqual(7190, $expires);
+        $this->assertLessThanOrEqual(7200, $expires);
+
+        // 2. Echoing the signed URL back on PATCH strips query params in DB while re-signing response
+        $patchRes = $this->withToken($this->tokenFor('student-wei'))
+            ->patchJson("/api/users/{$student->id}", [
+                'name' => 'Lim Jia Wei Updated',
+                'profile_picture_url' => $signedUrl,
+            ]);
+        $this->assertStandardApiEnvelope($patchRes, 200);
+        $this->assertSame($canonicalS3Url, $student->fresh()->profile_picture_url);
+        $this->assertStringContainsString('X-Amz-Signature=', (string) $patchRes->json('data.profile_picture_url'));
+
+        // 3. Path-style S3 URL and s3:// URI under allowed prefixes are also signed for 2 hours
+        $pathStyleSigned = (string) $resolver->resolveForResponse(
+            'https://s3.ap-southeast-1.amazonaws.com/attendchain-static/profile-pictures/avatar-456.jpg'
+        );
+        $this->assertStringContainsString('X-Amz-Signature=', $pathStyleSigned);
+
+        $s3UriSigned = (string) $resolver->resolveForResponse(
+            's3://attendchain-static/images/avatar-789.webp'
+        );
+        $this->assertStringContainsString('X-Amz-Signature=', $s3UriSigned);
+
+        // 4. External URLs and foreign S3 buckets remain untouched
+        $googleAvatar = 'https://lh3.googleusercontent.com/a/example-photo=s96-c';
+        $this->assertSame($googleAvatar, $resolver->resolveForResponse($googleAvatar));
+
+        $foreignBucket = 'https://other-bucket.s3.ap-southeast-1.amazonaws.com/profile-pictures/x.png';
+        $this->assertSame($foreignBucket, $resolver->resolveForResponse($foreignBucket));
+
+        // 5. Private leave-attachments/ in the same bucket MUST NEVER be signed via profile_picture_url
+        $privateLeaveDoc = 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/leave-attachments/mc-secret.pdf';
+        $this->assertNull($resolver->extractS3ObjectKey($privateLeaveDoc));
+        $this->assertSame($privateLeaveDoc, $resolver->resolveForResponse($privateLeaveDoc));
+        $this->assertStringNotContainsString('X-Amz-Signature=', (string) $resolver->resolveForResponse($privateLeaveDoc));
+
+        // 6. Admin listing (/api/users) also returns signed URL for S3 avatars
+        Auth::forgetGuards();
+        $listRes = $this->withToken($this->tokenFor('admin'))->getJson('/api/users?search=student.wei');
+        $this->assertStandardApiEnvelope($listRes, 200);
+        $listedUrl = (string) $listRes->json('data.users.0.profile_picture_url');
+        $this->assertStringContainsString('X-Amz-Signature=', $listedUrl);
+    }
 }

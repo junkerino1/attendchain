@@ -55,6 +55,11 @@ return [
         'strict_ifa_tracking' => (bool) env('ATTENDCHAIN_STRICT_IFA_TRACKING', false),
     ],
 
+    'media' => [
+        // Pre-signed S3 URL TTL for user profile pictures (hard-capped at 120 minutes / 2 hours).
+        'profile_picture_signed_ttl_minutes' => (int) env('ATTENDCHAIN_PROFILE_PICTURE_SIGNED_TTL_MINUTES', 120),
+    ],
+
     'integration' => [
         'notification_http_enabled' => (bool) env('ATTENDCHAIN_MODULE5_HTTP_ENABLED', false),
         'notification_base_url' => env('ATTENDCHAIN_MODULE5_URL', 'http://127.0.0.1:8000'),

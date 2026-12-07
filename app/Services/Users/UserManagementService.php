@@ -538,9 +538,11 @@ class UserManagementService
         }
 
         if (array_key_exists('profile_picture_url', $payload)) {
-            $safeUpdates['profile_picture_url'] = $payload['profile_picture_url'] !== null
+            $rawAvatarUrl = $payload['profile_picture_url'] !== null
                 ? trim((string) $payload['profile_picture_url'])
                 : null;
+            $safeUpdates['profile_picture_url'] = app(ProfilePictureUrlResolver::class)
+                ->normalizeForStorage($rawAvatarUrl);
         }
 
         if ($safeUpdates !== []) {

@@ -171,7 +171,7 @@ class UserManagementApiController extends Controller
                 mode: S3MediaStorageService::MODE_IMAGE,
                 fieldName: 'profile_picture',
             );
-            $payload['profile_picture_url'] = $uploadedAvatar['url'];
+            $payload['profile_picture_url'] = $uploadedAvatar['canonical_url'] ?? $uploadedAvatar['url'];
         }
         unset($payload['profile_picture']);
 
@@ -242,7 +242,7 @@ class UserManagementApiController extends Controller
                 mode: S3MediaStorageService::MODE_IMAGE,
                 fieldName: 'profile_picture',
             );
-            $payload['profile_picture_url'] = $uploadedAvatar['url'];
+            $payload['profile_picture_url'] = $uploadedAvatar['canonical_url'] ?? $uploadedAvatar['url'];
         }
         unset($payload['profile_picture']);
 

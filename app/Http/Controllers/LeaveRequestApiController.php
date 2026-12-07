@@ -26,6 +26,7 @@ use App\Services\Leave\LeaveManagementService;
 use App\Services\Storage\S3MediaStorageService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
@@ -137,9 +138,10 @@ class LeaveRequestApiController extends Controller
     }
 
     /**
-     * Serve the uploaded supporting attachment file inline after enforcing LeaveRequestPolicy::view (BOLA check).
+     * Serve the uploaded supporting attachment file inline, or return/redirect to a 2-hour AWS S3
+     * pre-signed URL (`?format=url`, `?signed=1`, or `?redirect=1`) after enforcing LeaveRequestPolicy::view (BOLA check).
      */
-    public function downloadAttachment(LeaveRequest $leaveRequest): StreamedResponse|BinaryFileResponse|JsonResponse
+    public function downloadAttachment(Request $request, LeaveRequest $leaveRequest): StreamedResponse|BinaryFileResponse|JsonResponse|RedirectResponse
     {
         Gate::authorize('view', $leaveRequest);
 
@@ -172,12 +174,46 @@ class LeaveRequestApiController extends Controller
         $mimeType = is_array($leaveRequest->metadata)
             ? ($leaveRequest->metadata['attachment']['mime_type'] ?? null)
             : null;
+        $resolvedMime = is_string($mimeType) ? $mimeType : null;
 
-        return app(S3MediaStorageService::class)->streamFile(
+        $storage = app(S3MediaStorageService::class);
+        $format = strtolower(trim((string) $request->query('format', '')));
+        $wantsUrl = $format === 'url' || $request->boolean('signed');
+        $wantsRedirect = $request->boolean('redirect');
+
+        if ($wantsUrl || $wantsRedirect) {
+            $options = $storage->inlineResponseOptions($safeName, $path, $resolvedMime);
+            $signed = $storage->temporarySignedUrlDetails($disk, $path, $options, null, ['leave-attachments']);
+
+            if ($wantsUrl) {
+                $fallbackStreamUrl = url('/api/leaves/'.$leaveRequest->id.'/attachment');
+
+                return response()->json([
+                    'status' => 'ok',
+                    'data' => [
+                        'disk' => $disk,
+                        'path' => $path,
+                        'filename' => $safeName,
+                        'mime_type' => $resolvedMime,
+                        'url' => $signed['signed'] && is_string($signed['url']) ? $signed['url'] : $fallbackStreamUrl,
+                        'stream_url' => $fallbackStreamUrl,
+                        'signed' => $signed['signed'],
+                        'expires_at' => $signed['expires_at'],
+                        'ttl_seconds' => $signed['ttl_seconds'],
+                    ],
+                ])->header('Cache-Control', 'no-store');
+            }
+
+            if ($signed['signed'] && is_string($signed['url'])) {
+                return redirect()->away($signed['url'], 302)->header('Cache-Control', 'no-store');
+            }
+        }
+
+        return $storage->streamFile(
             disk: $disk,
             path: $path,
             downloadName: $safeName,
-            mimeType: is_string($mimeType) ? $mimeType : null,
+            mimeType: $resolvedMime,
         );
     }
 

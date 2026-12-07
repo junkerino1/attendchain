@@ -576,7 +576,7 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Upload a validated image or PDF to AWS S3 storage (max 10 MB)',
-                    'description' => 'Accepts `multipart/form-data` uploads for images (`jpg`, `jpeg`, `png`, `webp`, `gif`) and PDF documents (`pdf`) up to **10 MB (10,240 KB)**. Enforces server-side extension allowlist, MIME type allowlist, extension-to-MIME consistency, and binary magic-byte header verification before storing under a UUID filename on the configured AWS S3 disk (`attendchain.storage.media_disk`). Folder `images` and `profile-pictures` accept images only; `pdfs` accepts PDFs only; `documents` accepts images or PDFs. Echoes `X-Request-Id` and anchors successful uploads via Module 6 `audit.auto` (`media` / `media_uploaded`).',
+                    'description' => 'Accepts `multipart/form-data` uploads for images (`jpg`, `jpeg`, `png`, `webp`, `gif`) and PDF documents (`pdf`) up to **10 MB (10,240 KB)**. Enforces server-side extension allowlist, MIME type allowlist, extension-to-MIME consistency, and binary magic-byte header verification before storing under a UUID filename on the configured AWS S3 disk (`attendchain.storage.media_disk`). Folder `images` and `profile-pictures` accept images only; `pdfs` accepts PDFs only; `documents` accepts images or PDFs. Echoes `X-Request-Id` and anchors successful uploads via Module 6 `audit.auto` (`media` / `media_uploaded`). Returns a fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URL in `data.url` alongside `canonical_url`, `url_expires_at`, and `url_ttl_seconds` (falling back to `stream_url` on local/fake disks).',
                     'security' => $sec,
                     'requestBody' => [
                         'required' => true,
@@ -597,20 +597,43 @@ class AttendChainOpenApiBuilder
             '/api/media/file' => [
                 'get' => [
                     'tags' => [$tag],
-                    'summary' => 'Stream a stored image or PDF inline from AWS S3',
-                    'description' => 'Streams an uploaded image or PDF inline from AWS S3 (`X-Content-Type-Options: nosniff`, `Content-Disposition: inline`). Strictly restricted to public media prefixes (`images/`, `pdfs/`, `documents/`, `profile-pictures/`); path traversal and private `leave-attachments/` access are rejected with `403 Forbidden` (leave attachments must be accessed through `GET /api/leaves/{leaveRequest}/attachment` with BOLA policy enforcement).',
+                    'summary' => 'Stream a stored image or PDF inline or return a 2-hour AWS S3 pre-signed URL',
+                    'description' => 'Streams an uploaded image or PDF inline from AWS S3 (`X-Content-Type-Options: nosniff`, `Content-Disposition: inline`) by default (`format=stream`). Passing `?format=url` (or `?signed=1`) returns JSON (`Cache-Control: no-store`) with a fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URL (`expires_at`, `ttl_seconds`); passing `?redirect=1` returns a `302` redirect to the pre-signed URL when stored on S3 (falling back to inline stream on local disks). Strictly restricted to public media prefixes (`images/`, `pdfs/`, `documents/`, `profile-pictures/`); path traversal and private `leave-attachments/` access are rejected with `403 Forbidden` (leave attachments must be accessed through `GET /api/leaves/{leaveRequest}/attachment` with BOLA policy enforcement).',
                     'security' => $sec,
                     'parameters' => [
                         $this->queryParam('path', 'string', 'Stored relative S3 object key (e.g. `images/<uuid>.png` or `pdfs/<uuid>.pdf`)', true, 'images/550e8400-e29b-41d4-a716-446655440000.png'),
+                        $this->queryParam('format', 'string', 'Response format (`stream` returns inline binary; `url` returns JSON with a 2-hour AWS S3 pre-signed URL and `Cache-Control: no-store`)', false, 'stream', ['stream', 'url']),
+                        $this->queryParam('redirect', 'boolean', 'When `true`, returns a `302` redirect to the 2-hour AWS S3 pre-signed URL (falls back to inline stream on local disks)', false, false),
                     ],
                     'responses' => [
                         '200' => [
-                            'description' => 'Inline binary image or PDF stream',
+                            'description' => 'Inline binary image/PDF stream or JSON pre-signed S3 URL metadata (`format=url`)',
                             'content' => [
                                 'image/*' => ['schema' => ['type' => 'string', 'format' => 'binary']],
                                 'application/pdf' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+                                'application/json' => [
+                                    'schema' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'status' => ['type' => 'string', 'example' => 'ok'],
+                                            'data' => [
+                                                'type' => 'object',
+                                                'properties' => [
+                                                    'disk' => ['type' => 'string', 'example' => 's3'],
+                                                    'path' => ['type' => 'string', 'example' => 'images/550e8400-e29b-41d4-a716-446655440000.png'],
+                                                    'url' => ['type' => 'string', 'format' => 'uri'],
+                                                    'stream_url' => ['type' => 'string'],
+                                                    'signed' => ['type' => 'boolean', 'example' => true],
+                                                    'expires_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                                                    'ttl_seconds' => ['type' => 'integer', 'nullable' => true, 'example' => 7200],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
                             ],
                         ],
+                        '302' => ['description' => 'Redirect to time-limited (2-hour) AWS S3 pre-signed URL when `redirect=1` is requested on S3'],
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
@@ -703,14 +726,19 @@ class AttendChainOpenApiBuilder
             '/api/leaves/{leaveRequest}/attachment' => [
                 'get' => [
                     'tags' => [$tag],
-                    'summary' => 'View or download supporting attachment file',
-                    'description' => 'Streams the uploaded supporting photo/PDF inline after verifying `LeaveRequestPolicy::view` (strict BOLA/IDOR enforcement).',
+                    'summary' => 'View, download, or obtain a pre-signed S3 URL for a supporting attachment',
+                    'description' => 'Enforces `LeaveRequestPolicy::view` (strict BOLA/IDOR check) BEFORE checking storage existence or signing. Streams the uploaded supporting photo/PDF inline by default (`format=stream`). Passing `?format=url` (or `?signed=1`) returns JSON (`Cache-Control: no-store`) with a fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URL; passing `?redirect=1` returns a `302` redirect to the pre-signed S3 URL (falling back to inline stream on local disks).',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('leaveRequest', 'integer', 'Leave request ID', 1),
+                        $this->queryParam('format', 'string', 'Response format (`stream` returns inline binary; `url` returns JSON with a 2-hour AWS S3 pre-signed URL and `Cache-Control: no-store`)', false, 'stream', ['stream', 'url']),
+                        $this->queryParam('redirect', 'boolean', 'When `true`, returns a `302` redirect to the 2-hour AWS S3 pre-signed URL (falls back to inline stream on local disks)', false, false),
                     ],
                     'responses' => [
-                        '200' => ['description' => 'Inline file stream (PDF/image/document)'],
+                        '200' => [
+                            'description' => 'Inline file stream (PDF/image/document) or JSON pre-signed S3 URL metadata (`format=url`)',
+                        ],
+                        '302' => ['description' => 'Redirect to time-limited (2-hour) AWS S3 pre-signed URL when `redirect=1` is requested on S3'],
                         '401' => $this->errorRef('Unauthorized'),
                         '403' => $this->errorRef('Forbidden'),
                         '404' => $this->errorRef('NotFound'),
@@ -2636,7 +2664,10 @@ class AttendChainOpenApiBuilder
                         'properties' => [
                             'disk' => ['type' => 'string', 'example' => 's3'],
                             'path' => ['type' => 'string', 'example' => 'pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
-                            'url' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'url' => ['type' => 'string', 'format' => 'uri', 'description' => 'Fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URL (or authenticated `stream_url` fallback on local disks)', 'example' => 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/pdfs/550e8400-e29b-41d4-a716-446655440000.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=7200'],
+                            'canonical_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'description' => 'Unsigned canonical S3 object URL (or fallback `stream_url`) suitable for durable persistence', 'example' => 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'url_expires_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'UTC ISO-8601 expiry timestamp of `url` (`null` for non-S3 fallback URLs)'],
+                            'url_ttl_seconds' => ['type' => 'integer', 'nullable' => true, 'description' => 'Pre-signed URL lifetime in seconds (capped at `7200` seconds / 2 hours; `null` for non-S3 fallback URLs)', 'example' => 7200],
                             'stream_url' => ['type' => 'string', 'example' => '/api/media/file?path=pdfs%2F550e8400-e29b-41d4-a716-446655440000.pdf'],
                             'original_name' => ['type' => 'string', 'example' => 'medical_certificate.pdf'],
                             'mime_type' => ['type' => 'string', 'example' => 'application/pdf'],
@@ -2737,6 +2768,9 @@ class AttendChainOpenApiBuilder
                     'attachment_reference' => ['type' => 'string', 'nullable' => true],
                     'has_attachment_file' => ['type' => 'boolean', 'example' => true],
                     'attachment_mime' => ['type' => 'string', 'nullable' => true, 'example' => 'image/jpeg'],
+                    'attachment_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'description' => 'Fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URL for BOLA-authorized callers (or `/api/leaves/{id}/attachment` fallback on local disks)'],
+                    'attachment_url_expires_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true, 'description' => 'UTC ISO-8601 expiry timestamp of `attachment_url` (`null` for non-S3 fallback URLs)'],
+                    'attachment_url_ttl_seconds' => ['type' => 'integer', 'nullable' => true, 'description' => 'Lifetime of `attachment_url` in seconds (capped at `7200` seconds / 2 hours; `null` for non-S3 fallback URLs)', 'example' => 7200],
                     'status' => ['type' => 'string', 'enum' => LeaveRequest::allowedStatuses()],
                     'available_transitions' => ['type' => 'array', 'items' => ['type' => 'string']],
                     'reviewed_by_user_id' => ['type' => 'integer', 'nullable' => true],
@@ -3533,7 +3567,7 @@ class AttendChainOpenApiBuilder
                     'role' => ['type' => 'string', 'enum' => ['faculty_admin', 'student', 'tutor', 'parent', 'guest'], 'example' => 'faculty_admin'],
                     'raw_role' => ['type' => 'string', 'nullable' => true, 'enum' => ['admin', 'student', 'tutor', 'parent'], 'example' => 'admin'],
                     'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'example' => 'active'],
-                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'description' => 'Profile avatar URL. Private S3 bucket avatars (`profile-pictures/`, `images/`) are automatically serialized as fresh 2-hour (max 7,200s) AWS SigV4 pre-signed S3 URLs; external URLs are returned unchanged.'],
                     'last_login_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
                     'student_profile' => ['type' => 'object', 'nullable' => true],
                     'tutor_profile' => ['type' => 'object', 'nullable' => true],
@@ -3573,7 +3607,7 @@ class AttendChainOpenApiBuilder
                     'role' => ['type' => 'string', 'enum' => ['admin', 'faculty_admin', 'student', 'tutor', 'parent'], 'example' => 'student'],
                     'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'default' => 'active'],
                     'password' => ['type' => 'string', 'nullable' => true, 'minLength' => 8, 'maxLength' => 128, 'example' => 'SecurePass#2026'],
-                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'description' => 'Optional profile avatar URL. Private S3 pre-signed URLs echoed back are canonicalized to their unsigned S3 object URL before persistence and re-signed for 2 hours on read.'],
                     'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'student_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `student`.', 'example' => '25WMR09899'],
                     'cohort_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Required when `role` is `student`; validated via Module 1 catalog.', 'example' => 1],
@@ -3603,7 +3637,7 @@ class AttendChainOpenApiBuilder
                 'description' => 'Strict allowlist accepting only non-privileged fields (`name`, `profile_picture_url`). Privileged attributes are ignored.',
                 'properties' => [
                     'name' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 255, 'example' => 'Lim Jia Wei (Updated)'],
-                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'example' => 'https://cdn.tarc.edu.my/avatars/student1.png'],
+                    'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'description' => 'Optional profile avatar URL. Echoed 2-hour AWS S3 pre-signed URLs are canonicalized before persistence and re-signed for 2 hours (max 7,200s) in API responses.', 'example' => 'https://cdn.tarc.edu.my/avatars/student1.png'],
                     'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
                     'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
