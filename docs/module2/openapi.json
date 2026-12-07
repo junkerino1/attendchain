@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AttendChain M2 Attendance API",
-    "version": "2.0.0",
-    "description": "Author: LIM SHEREEN (2509846). M2-owned contract; existing M7 JWT required. No secrets or sample credentials. Phase 7: 23 operations. Central PIN guard migration prepared locally only."
+    "version": "2.1.0",
+    "description": "Author: LIM SHEREEN (2509846). M2-owned contract with existing M7 JWT authentication; 23 operations. Central PIN guard deployed in batch 12. Classified business errors are additive under data.code; no secrets or live credentials."
   },
   "servers": [
     {
@@ -3598,7 +3598,7 @@
         "x-portal-roles": [
           "student"
         ],
-        "description": "Authenticated user determines student identity. QR window hint is authenticated then revalidated under lifecycle locks. PIN checks only eligible active frozen rosters, at most 32 candidates. More than one match is 409. Session-specific endpoint remains compatible. Central PIN requires migration 2026_12_07_000403, not yet deployed to shared MySQL. No client identity or session fields accepted.",
+        "description": "Existing authenticated student identity is authoritative. No session selection or client identity authority. PIN comparisons inspect only eligible active frozen rosters, at most 32. Zero eligible active candidates returns NO_ACTIVE_SESSION; active candidates without a match return INVALID_OR_EXPIRED_PIN. Prior PIN hashes are not retained, so incorrect and regenerated PINs are not distinguished. Signed QR expiry/session-state codes require signature verification and student scope; inaccessible states are never disclosed. Existing lifecycle locks, transactions, unique records and limits remain authoritative.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3751,7 +3751,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCheckInError"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "status": 409,
+                  "success": false,
+                  "message": "Unable to identify your class using this PIN. Please use QR Check-In instead.",
+                  "data": {
+                    "code": "AMBIGUOUS_PIN"
+                  },
+                  "meta": {
+                    "timestamp": "<server UTC timestamp>"
+                  }
                 }
               }
             }
@@ -3761,7 +3784,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCheckInError"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "status": 422,
+                  "success": false,
+                  "message": "No attendance session is currently available. Please check with your tutor.",
+                  "data": {
+                    "code": "NO_ACTIVE_SESSION"
+                  },
+                  "meta": {
+                    "timestamp": "<server UTC timestamp>"
+                  }
                 }
               }
             }
@@ -3771,8 +3817,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCheckInError"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "status": 429,
+                  "success": false,
+                  "message": "Too many unsuccessful attempts. Please wait before trying again.",
+                  "data": {
+                    "code": "RATE_LIMIT_EXCEEDED",
+                    "retry_after_seconds": 30
+                  },
+                  "meta": {
+                    "timestamp": "<server UTC timestamp>"
+                  }
                 }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Actual server wait in seconds where available."
               }
             }
           },
@@ -3781,7 +3859,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AttendanceCheckInError"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "status": 503,
+                  "success": false,
+                  "message": "Attendance check-in is temporarily unavailable. Please try again later.",
+                  "data": {
+                    "code": "SERVICE_UNAVAILABLE"
+                  },
+                  "meta": {
+                    "timestamp": "<server UTC timestamp>"
+                  }
                 }
               }
             }
@@ -4307,6 +4408,39 @@
           "server_time": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AttendanceCheckInError": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "NO_ACTIVE_SESSION",
+              "ATTENDANCE_NOT_OPEN",
+              "ATTENDANCE_CLOSED",
+              "INVALID_PIN_FORMAT",
+              "INVALID_OR_EXPIRED_PIN",
+              "INVALID_QR",
+              "EXPIRED_CREDENTIAL",
+              "ALREADY_RECORDED",
+              "NOT_ELIGIBLE",
+              "SESSION_CANCELLED",
+              "SESSION_SUSPENDED",
+              "RATE_LIMIT_EXCEEDED",
+              "AMBIGUOUS_PIN",
+              "SERVICE_UNAVAILABLE"
+            ]
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "Actual server minute-boundary wait for a PIN attempt restriction, also in Retry-After."
           }
         }
       }

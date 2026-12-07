@@ -2,7 +2,7 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
-Current status: Phase 8 shared-data quality review completed. Shared MySQL remains operational. Existing synthetic history is preserved; eight historically unsupported demonstration windows were withdrawn using the supported lifecycle. No new attendance was inserted because both current and future term previews contain no safely eligible missing sessions. Phase 7 central PIN shared activation still awaits its separate guard migration approval.
+Current status: Shared PIN guard deployment remains complete in batch 12. M2 check-in now returns contextual business error codes and safe messages; the operational localhost API returned 422 / NO_ACTIVE_SESSION for the named student. The segmented PIN UI retains its design. Genuinely uncertain submissions alone show the uncertain-outcome warning and history action. See the contextual classification section for the latest evidence.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.
 
@@ -2738,3 +2738,270 @@ Actual existing demo API metrics after withdrawal: student.hui has three officia
 The existing overview field `pending_sessions` retains its prior non-reportable-record meaning, as described by the frontend's “not yet reportable” text; it includes retained withdrawn evidence. It must not be interpreted as the database verification-status Pending count. Actual verification distributions are reported separately above. No reporting calculation/contract was changed during Phase 8.
 
 Final file inventory is limited to this guide, `app/Services/Attendance/AttendanceSampleDataService.php`, `tests/Feature/Attendance/AttendanceSampleDataTest.php`, `tests/Feature/Attendance/AttendanceCompletionTest.php` and `database/sql/module2_sample_data.sql`. No new project files were created. Backend began at `da03a4e`, frontend at `3c3f8a3`, both on `shereen` with clean working trees. Frontend remains clean and both HEADs remain unchanged; no stage/commit/push occurred. The existing schema SQL, environment configuration, authentication and other modules are unchanged. No unsafe insertion was forced to overcome academic-data limitations.
+
+
+## Central PIN deployment fix — 7 December 2026
+
+### Confirmed failure and cause
+
+The failing request was `POST /api/attendance/check-ins`, with an authenticated student, method `pin` and a six-digit credential string. Before deployment, actual shared schema inspection found the existing four M2 tables but no `attendance_check_in_guards` table or migration-ledger entry for `2026_12_07_000403_create_m2_check_in_guards_table`.
+
+`AttendanceCheckInGuard::credentials` at the original line 27 deliberately threw `Symfony\Component\HttpKernel\Exception\HttpException`, status **503**, with the safe message “Centralised PIN check-in is not yet available. Please scan your tutor's QR code instead.” The call chain was `AttendanceCheckInResolver::submit` → `AttendanceCheckInGuard::pin` → `credentials`. It failed before locking/inserting guard rows or resolving a PIN; it was not an incorrect-PIN hash exception or an SQL missing-table query exception.
+
+The shared `ApiEnvelope::format` sanitises unwrapped 5xx responses as “Internal server error.” Consequently, the actual endpoint response was HTTP **503**, not HTTP 500, with `data: null`. That generic text concealed a known deployment precondition. The existing logging channel is `stderr`; no `storage/logs/laravel.log` file existed. Diagnosis captured the actual exception safely and reproduced the endpoint response through the existing HTTP middleware. Native browser inspection did not yield a usable retained Network request; no browser Network capture is claimed. The running HTTP endpoint was independently verified below.
+
+### Approved targeted migration and safety evidence
+
+The user explicitly approved only:
+
+`database/migrations/2026_12_07_000403_create_m2_check_in_guards_table.php`
+
+A fresh M2-only snapshot was encrypted with Windows DPAPI CurrentUser, restricted by ACL to the current Windows user and SYSTEM, and stored outside Git:
+
+`C:\Users\shirl\AppData\Local\AttendChain\M2Backups\pin-guard-0e82e64469994c858605176f51fb0b54\m2-before.dpapi`
+
+Decryption was compared with the original in-memory SHA-256. This verifies recoverable snapshot bytes, not a full restore rehearsal. The baseline captured row and schema fingerprints for all 48 existing base tables and a safe target fingerprint. MySQL identity was `attendchain`, server version **8.4.13**, with InnoDB supported as default. The guard table and ledger entry were absent immediately before deployment. No foreign-key dependencies are introduced by this table.
+
+The exact migration source was reviewed and `--pretend` generated only CREATE TABLE and its minute-bucket index. Execution was restricted to the exact path and connection; a query guard permitted only this new table's DDL and its migration-ledger insert. Executed successfully:
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe artisan migrate --database=mysql --path=database/migrations/2026_12_07_000403_create_m2_check_in_guards_table.php --force
+```
+
+The actual invocation used the equivalent structured Artisan call with these exact options after safety checks. The ledger now contains precisely this migration in **batch 12**. No other pending migration was executed. No failure, rollback or recovery was needed; no full-database restore was attempted.
+
+Verified shared schema:
+
+| Column/index | Actual definition |
+|---|---|
+| guard_key | varchar(120), NOT NULL, primary key |
+| failures | unsigned integer, NOT NULL, default 0 |
+| minute_bucket | nullable unsigned bigint |
+| PRIMARY | unique index on guard_key |
+| attendance_check_in_guards_minute_bucket_index | non-unique index on minute_bucket |
+| Engine | InnoDB |
+
+The original tables retain **12 windows, 48 records, 124 immutable history events and zero per-window PIN-attempt rows**. Their row/schema fingerprints remained unchanged. The expected migration-ledger insert changed its count from 43 to 44 and its auto-increment metadata. Runtime cache values also changed during operational use; that infrastructure difference is reported separately and is not attributed exclusively to this task. No other existing business-table change was observed. Shared attendance data, academic relationships and configuration were not modified. Security counter rows may now be created normally in the new guard table by actual PIN requests; they are not attendance records or sample population.
+
+### Narrow M2 error handling
+
+New `app/Exceptions/AttendancePinUnavailable.php` is an M2-owned typed HTTP exception for this known missing-guard deployment state. Its `render(Request)` returns a complete existing-standard envelope with status 503, success false, a safe credential-free message, data null, timestamp and `Cache-Control: no-store, private`. `AttendanceCheckInGuard::credentials` throws it only when central PIN requires the missing guard table. This retains fail-closed security and allows the existing formatter to preserve the already complete safe envelope. No shared formatter, controller, resolver, PIN strategy, authentication or frontend production file was changed.
+
+Unexpected exceptions still follow normal sanitisation. The missing-table check is not bypassed and is not replaced with an unsafe limiter fallback. Database locks, student-level and per-window attempt counters, eligible active-window resolution, collision rejection, leading-zero handling, duplicate prevention and Present/Late/Pending recording remain the same authoritative workflow.
+
+Modified supporting tests: `tests/Feature/Attendance/AttendanceCentralCheckInTest.php` now checks actual PIN success fields and duplicate response, expected migration-unavailable envelope, expiry without scheduler, missing/expired JWT and sanitisation of unexpected exceptions. `C:\xampp\htdocs\IP-frontend\tests\attendance\check-in-tabs.test.tsx` adds the known unavailable response to its existing server-error display cases. No production frontend change was needed: its existing request helper extracts the backend message, and `StudentCheckInPage` displays it without losing leading zeros or adding session selection.
+
+### Running application and targeted verification
+
+After deployment, requests went to the actual running **http://localhost:8000/api** backend, not only Laravel's in-process test kernel. Existing development login for `ooijk-wm23@student.tarc.edu.my` returned HTTP 200 and a Bearer token kept only in memory. A controlled invalid PIN submission returned:
+
+```json
+{
+  "status": 422,
+  "success": false,
+  "message": "Invalid PIN or no matching active attendance session.",
+  "data": null,
+  "meta": { "timestamp": "2026-12-07T00:40:30Z" }
+}
+```
+
+The response demonstrates that the running shared connection can now access the new guard table and proceed through PIN resolution. Missing authentication returned **401** with the existing unauthenticated message. Frontend **http://localhost:3000** returned HTTP 200. No environment/configuration change, configuration-cache clear or backend restart was necessary. Controlled API validation can update normal security/rate-limiter state; it created no attendance outcome or history. The message intentionally does not reveal whether an inaccessible session exists.
+
+There were **zero active shared attendance windows**. Therefore a successful live PIN check-in was **not verified**, and no historical window was opened or fake attendance inserted to manufacture success. Valid PIN recording, including leading zeros, Present/Late classification, Pending verification and duplicate prevention, was verified only in isolated tests.
+
+Targeted isolated SQLite results: **13 affected tests / 71 assertions**, then **one new unexpected-error sanitisation test / five assertions**: **14 tests / 76 assertions** in total. No full suite was rerun. Five frontend error-display cases passed; six unrelated cases were excluded by the name filter. This covers invalid/no-match PINs, collision, throttling, duplicate, and known-unavailable text. PHP syntax/Pint and whitespace checks passed. Local MariaDB was not started or repaired, and no additional MariaDB test run is claimed.
+
+```powershell
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceCentralCheckInTest.php --filter 'pin_selects|ambiguous_pin|no_candidates|cross_endpoint|tampered_expired|closed_cancelled|late_and_session|existing_absent|identity_injection|new_pin_endpoint|expiry_and_closure|central_pin_expiry|central_pin_missing'
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceCentralCheckInTest.php --filter test_unexpected_central_pin_failures_remain_sanitised
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2 -- tests/attendance/check-in-tabs.test.tsx -t 'shows server failure'
+```
+
+### Manual PIN confirmation
+
+When a genuine eligible scheduled session is within its opening period, sign in to the existing tutor interface at localhost:3000 using its assigned tutor. Select that session and open attendance; display its actual current six-digit PIN. In a separate browser context, sign in as an enrolled student, open `/student/check-in`, choose PIN Check-In and enter all six digits including leading zeros. Students select neither a session nor a term. Expected success shows the backend-resolved course/session, actual server timestamp, method pin, Present or Late and Pending verification. A second submission must not create another record. A regenerated PIN invalidates its predecessor; a closed/expired window must reject submission.
+
+If no real active session exists, retain the accurate 422 no-match response and use the already documented isolated TEMP-database demonstration procedure for successful time-dependent operations. Do not modify academic dates, clocks or shared records. Camera/physical QR testing was not repeated. The cancelled short-semester task, population and unrelated MariaDB repair were not resumed.
+
+
+## M2 user messages and segmented PIN refinement
+
+This refinement follows the completed batch-12 guard deployment. It does not rerun that migration, change backend attendance rules or populate additional data. The operational database remains shared MySQL. Existing backend diagnostics and the shared response formatter are unchanged.
+
+### Consistent user messages across the three portals
+
+`C:\xampp\htdocs\IP-frontend\src\services\attendanceMessages.ts` is the M2-only presentation boundary. `attendanceMessage(error, context)` selects safe language for load, save, PIN and QR operations; `attendanceError` wraps it while retaining an existing status/code, and `attendanceSuccess(action)` describes the actual successful operation. Unknown SQL/HTTP/payload/runtime diagnostics are never displayed as raw messages. Unauthenticated requests ask the user to sign in again; permission failures do not disclose other students or classes. Failed requests remain failed: no backend HTTP status is changed to 200.
+
+Centralised PIN failures remain combined: “Invalid or expired attendance PIN, or no active attendance session is available. Please check with your tutor.” The current backend cannot safely distinguish all incorrect/expired/closed/inaccessible cases from a session-independent PIN, so the frontend does not guess. An ambiguity asks the student to use QR Check-In; rate limiting asks them to wait. No countdown is invented when an authoritative remaining time is unavailable. Confirmed tutor correction deadlines, stale-record conflicts, missing approved leave and incomplete verification receive specific safe explanations. Unrecognised conditions use a clear retry message. Known QR validity failures are described as invalid or expired, rather than falsely claiming a proven expiry.
+
+`src/services/attendance.ts::createAttendanceApi` applies this handling only to M2 requests. Existing `/api/attendance/check-ins`, payloads, response structure, authentication, eligibility, collisions and server-side rate limiting are preserved. Invalid/incomplete response structures still reject; they now produce a safe load/save message instead of a technical payload description. Existing status-less login-expiry errors from the shared transport are also recognised. No shared API transport file was modified.
+
+A stalled-request check during browser review exposed an indefinite loading state. M2 requests now have a **20-second AbortController timeout**, propagate caller cancellation and clear timers/listeners in `finally`. Requests are never automatically retried. For a timed-out write, the frontend does not assert that the server failed to save: check-in says “We could not confirm your attendance. Please check your attendance history before trying again.” Tutor writes similarly ask users to refresh before retrying. `ATTENDANCE_TIMEOUT` is a client error code; no HTTP status is invented when no response was received.
+
+`src/hooks/useAttendanceQuery.ts` clears outdated errors immediately on retry/filter changes. A failed refresh clears stale result data and retains the safe error, so an empty table/no-results message does not masquerade as a failed request. Existing explicit refresh controls are preserved, with Try again added where no retry action existed. Empty record lists distinguish no records from selected filters; pending verification, unrecorded attendance and absent official percentages remain separate states. No percentage calculation or null/no-data meaning changed.
+
+Tutor successes use the existing shared ToastContext and its existing placement/duration; failures stay inline in the relevant form. No duplicate toast/inline error, notification library or global alert style was introduced. Correction forms explain the minimum reason length, clear outdated field errors and retain prior evidence/Pending-verification rules. Camera failures explain permission/access problems and the PIN alternative; the camera/scanner lifecycle itself was not reimplemented or physically retested.
+
+### One accessible input, six visual PIN positions
+
+New `src/components/attendance/AttendancePinInput.tsx` accepts the current string, change callback, disabled/invalid flags and an accessible description ID. One labelled text input uses numeric inputMode, a six-digit pattern and maximum length; six aria-hidden visual cells mirror the value. There are not six separate form fields or an extra ordinary input. Leading zeros remain strings. Digit entry advances the selected position; arrows select adjacent digits; Backspace handles selected/current or previous digits; paste accepts a complete PIN; mobile input events strip unsupported characters. Pointer selection focuses without scrolling. Invalid-field state is used for PIN format/validity errors, not for an uncertain network failure.
+
+The component uses existing `bg-surface`, `border-line-strong`, `border-focus`, focus-ring, `text-ink`, `font-mono`, `tabular-nums` and `--radius-control` tokens. No dependency, global stylesheet, palette, font, sidebar, header or shared component was changed. Existing Card, Page, Button, tabs and Notice remain the presentation system. Both QR and PIN share the same page/card alignment and container width.
+
+`src/pages/student/StudentCheckInPage.tsx` contains a compact heading/instruction, segmented input, existing primary Check In button and adjacent reserved feedback area. The button remains disabled until six digits are entered, supports Enter/form submission and says “Checking in...” while processing. Entering the sixth digit does not auto-submit. Pending/generation guards prevent repeated submissions and stale responses after tab changes. PIN edits clear obsolete errors; they do not reset backend rate-limit counters. QR and PIN remain exclusive, with camera cleanup on method change/unmount.
+
+The success heading is “Your attendance has been successfully recorded.” It displays only the returned subject code/name, class identifier/date, scheduled times, actual check-in time, outcome and verification status. References remain expandable, and View Attendance History retains `/student/attendance?tab=history`. No synthetic blockchain claim, premature verification or student session/term selector was added.
+
+### Changed frontend inventory
+
+All paths below are under `C:\xampp\htdocs\IP-frontend`:
+
+| Path | Actual change |
+|---|---|
+| `src/services/attendanceMessages.ts` | New safe M2 errors, context-specific successes and filter-state helper |
+| `src/services/attendance.ts` | M2 error boundary, preserved status/code, bounded requests and cancellation cleanup |
+| `src/hooks/useAttendanceQuery.ts` | Safe query failures, stale-data clearing and retry error reset |
+| `src/components/attendance/AttendancePinInput.tsx` | New single-input segmented PIN control |
+| `src/pages/student/StudentCheckInPage.tsx` | Segmented entry, contextual feedback and actual-result confirmation |
+| `src/components/attendance/AttendanceCamera.tsx` | User-friendly camera feedback/instructions only |
+| `src/components/attendance/AttendanceActionDialog.tsx` | Safe action failures, reason guidance and action-specific success callback |
+| `src/components/attendance/TutorCredentials.tsx` | Safe failures and understandable check-in-code wording |
+| `src/pages/tutor/TutorAttendancePage.tsx` | Safe open failures, precise success toast and clearer timing guidance |
+| `src/pages/tutor/TutorRosterPage.tsx` | Specific action-success toast and roster loading message |
+| `src/components/attendance/AttendanceCommon.tsx` | History retry action using existing Button/Notice |
+| `src/components/attendance/AttendanceRecords.tsx` | Accurate empty/filter states |
+| `src/components/attendance/AttendanceSummary.tsx` | Understandable no-data/report-limit explanations |
+| `src/components/attendance/FacultySessions.tsx` | Loading/no-record/unrecorded feedback |
+| `src/components/attendance/SessionBrowser.tsx` | Ordinary attendance-session/filter terminology |
+| `src/components/attendance/StudentAttendanceHistory.tsx` | History/detail retry and accurate empty/filter wording |
+| `src/pages/student/StudentAttendancePage.tsx` | Overview retry action |
+| `tests/attendance/pin-input.test.tsx` | New accessible entry, keyboard, paste, mobile attributes and state regressions |
+| `tests/attendance/messages.test.tsx` | New diagnostic safety, status/code, timeout and query retry regressions |
+| `tests/attendance/check-in-tabs.test.tsx` | Updated message/confirmation assertions and input/error/limit regressions |
+| `tests/attendance/workflows.test.tsx` | Directly affected copy/confirmation assertions |
+| `tests/attendance/student-attendance.test.tsx` | Directly affected error/no-data/invalid-response assertions |
+
+The only backend repository update for this refinement is this same master guide; the earlier uncommitted PIN fix files remain preserved. No new guide or teammate issue tracker was created.
+
+### Targeted evidence and actual visual review
+
+Targeted frontend evidence covers **47 distinct passing cases**: 13 check-in/tab cases, five segmented-input cases, 17 safe-message/transport/query cases, ten selected existing tutor/student/summary/camera-feedback cases and two selected existing attendance-state/contract cases. Unrelated cases in selected files were excluded by name filters, not failed or claimed as a full-suite rerun. Copy assertions were updated to the newly required messages; keyboard, security and request assertions remain. TypeScript and production build pass, with only the existing non-failing bundle-size warning. No additional backend suite, migration or local MariaDB repair was run for this frontend refinement.
+
+```powershell
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2 -- tests/attendance/pin-input.test.tsx tests/attendance/messages.test.tsx tests/attendance/check-in-tabs.test.tsx
+npm run test:m2 -- tests/attendance/workflows.test.tsx -t 'Tutor|Student check-in|no official data|regeneration'
+npm run test:m2 -- tests/attendance/workflows.test.tsx -t 'camera security|stalled camera|camera permission denial'
+npm run test:m2 -- tests/attendance/student-attendance.test.tsx -t 'loading|validates complete'
+npm run build
+```
+
+The actual localhost interface was reviewed in a temporary browser tab using the existing named student development login. Dashboard, timetable, existing login form, My Attendance headings/tabs and QR panel were inspected as the visual references alongside the actual shared source/design standards. PIN and QR were compared at desktop size (1280×900), with mobile (375×812) and tablet (768×1024) layout checks. At 375px the six slots measured about **45×48px** and document scrollWidth matched clientWidth; at 768px there was also no horizontal overflow. Existing tokens, typography, borders, primary button and contextual inline alert presentation remained consistent. This is browser responsive emulation, not a claim of physical-device testing.
+
+Leading-zero entry, button enablement, tab exclusivity and clearing an error on edit were observed in the browser. One controlled invalid PIN browser request stalled; the new 20-second safeguard was then observed displaying its safe uncertain-result message and returning the button to its normal state. No successful shared attendance was fabricated or claimed. The earlier actual HTTP 422 shared API verification remains the completed backend evidence; the later browser latency is not described as a successful live check-in. Camera startup remains user-confirmed and physical QR scanning remains pending the user's manual verification. Temporary review viewport overrides were reset and the review tab closed.
+
+No academic relationships, existing attendance evidence, shared settings or unrelated module implementation was changed. Controlled invalid requests may affect normal security counters; no additional attendance population, historical opening, maintenance, external delivery or fake record insertion was performed. Nothing was staged, committed or pushed.
+
+Final refinement check: a non-JSON 503 response is also mapped to the safe service-unavailable message while preserving its actual status; HTML/diagnostic content is not displayed or mistaken for an incorrect PIN. All 47 distinct targeted cases are accounted for above. The final TypeScript/production build and Git whitespace checks passed. The production build retains its existing non-failing large-bundle warning. No production changes outside M2 or shared component/styles/dependencies were made.
+
+Three directly affected camera-feedback assertions were updated and checked with mocked camera APIs only, because their user-facing wording changed. This did not repeat physical camera startup troubleshooting or QR scanning.
+
+
+## Contextual check-in error classification — current behaviour
+
+This section supersedes the earlier broad combined PIN/no-session fallback and the previous timeout wording. Earlier test/build records remain historical evidence. The actual attendance rules, frozen eligibility, existing guard deployment, unique constraints and recording/verification workflow are unchanged.
+
+### Why errors previously looked the same
+
+The old resolver used the same exception for an empty eligible active-window set and an active set whose PINs did not match. Frontend regex fallback then treated unclassified check-in errors too broadly. In addition, the shared transport consumed non-success bodies and discarded M2 codes before the M2 client could read them. These prevented reliable presentation of distinct business conditions.
+
+The quoted “We could not confirm your attendance...” message was a separate **20-second request timeout** branch. It did not prove that the PIN was incorrect or attendance was closed: the server had not supplied a usable result. Adding error codes cannot infer a business result when a response is genuinely unavailable. The current client therefore distinguishes an actual confirmed rejection from a timeout, post-dispatch network interruption or uninterpretable successful response.
+
+### Backend classification, scope and response contract
+
+New `app/Exceptions/AttendanceCheckInFailure.php` owns the safe M2 code/message definitions and renders the same top-level `status`, `success`, `message`, `data`, `meta` envelope. `data.code` is additive; rate-limit responses can also contain `data.retry_after_seconds` and `Retry-After`. Actual HTTP status codes remain meaningful. No raw exception, credentials, class information or schema metadata is returned. The shared formatter is unchanged; unexpected errors retain normal sanitisation/logging.
+
+| Code | What has actually been established |
+|---|---|
+| NO_ACTIVE_SESSION | No usable active frozen-roster attendance window exists for this student |
+| INVALID_PIN_FORMAT | Submitted PIN has an invalid format/type; six numeric digits are required |
+| INVALID_OR_EXPIRED_PIN | Eligible active windows exist, but none match the current PIN |
+| AMBIGUOUS_PIN | More than one eligible current PIN matches, or the bounded candidate limit prevents safe resolution; use QR |
+| INVALID_QR | QR shape/signature/window binding cannot be authenticated |
+| EXPIRED_CREDENTIAL | A signed QR belongs to the student's own roster but is expired or superseded |
+| NOT_ELIGIBLE | A signed QR is not available to this student's frozen roster; no session-state details are disclosed |
+| ATTENDANCE_NOT_OPEN | An identified, scoped session's attendance has not been opened |
+| ATTENDANCE_CLOSED | An identified, scoped session is closed/ended |
+| SESSION_CANCELLED | The identified authorised academic session is cancelled |
+| SESSION_SUSPENDED | The identified authorised attendance session needs review/is suspended |
+| ALREADY_RECORDED | The authorised record already has an outcome; no duplicate recording occurs |
+| RATE_LIMIT_EXCEEDED | Existing minute-based PIN/global limits reject the attempt |
+| SERVICE_UNAVAILABLE | A known M2 service/configuration precondition is unavailable |
+
+A bare central PIN cannot identify a closed class after its credentials have been invalidated. The resolver therefore does **not** search arbitrary closed windows or guess which unopened class the student intended. Empty active scope returns NO_ACTIVE_SESSION. It cannot reliably distinguish an incorrect PIN from a regenerated old PIN because old hashes are not retained; INVALID_OR_EXPIRED_PIN intentionally says “Invalid or expired attendance PIN. Please check with your tutor.” It does not claim that another class has the supplied PIN.
+
+`AttendanceCheckInResolver::resolvePin` keeps the original bounded query and frozen-student filter, counts eligible active windows separately from hash matches, and emits the corresponding code. Format checking remains within the student attempt guard for normal string attempts. The Form Request classifies framework-level credential type/required-field rejection as INVALID_PIN_FORMAT; prohibited identities and role checks remain in place.
+
+`QrCheckInStrategy::condition` authenticates the existing signed payload before distinguishing valid, invalid or expired credentials. `valid` delegates to this classification, preserving acceptance requirements. Future/forged fields never become accepted credentials. QR expiry/state details are checked only after student roster scope. Inaccessible QR requests get the same eligibility denial regardless of cancellation, suspension or expiry, and tampered tokens get INVALID_QR without state details.
+
+`AttendanceLifecycleService::checkInProtected` still makes the authoritative decision under the original session/window/record locks. Its existing state, duplicate, eligibility and strategy failures now carry typed codes. Suspension evidence remains committed before the error is raised. An already-revoked/expired signed QR remains HTTP 422 even when its scoped state can be described as closed; a lifecycle state conflict remains 409. The change does not reinterpret an expired token as permission to record attendance.
+
+`AttendanceCheckInGuard::pin` preserves typed exceptions when it commits failed-attempt counters, rather than reconstructing an exception from message text and losing the code. Failures still count once per submission; per-window/global limits and the credential mutex remain effective. The server's actual next-minute boundary supplies the remaining retry seconds. `AttendancePinUnavailable` is now a small specialised subclass of the common typed M2 failure. No security fallback or new persistence was introduced.
+
+An actual controlled request to **http://localhost:8000/api/attendance/check-ins**, using the existing named student's development JWT in memory, returned:
+
+```json
+{
+  "status": 422,
+  "success": false,
+  "message": "No attendance session is currently available. Please check with your tutor.",
+  "data": { "code": "NO_ACTIVE_SESSION" },
+  "meta": { "timestamp": "2026-12-07T01:37:26Z" }
+}
+```
+
+This is real operational API evidence, not an isolated fixture response. No successful attendance was claimed or manufactured. A controlled invalid request can update normal security counters but creates no attendance outcome/history. No shared migration, academic change or data population ran in this refinement.
+
+### Frontend classification and genuine uncertainty
+
+`attendanceMessages.ts` now prioritises an allowlist of stable M2 codes over message text or status alone. Legacy safe text mappings remain for older known M2 responses, including tutor correction/verification errors. Unknown backend failures are not guessed to be incorrect PINs. Unknown codes never authorise display of private server text. Existing status/code fields survive error wrapping.
+
+A minimal M2-only branch in `src/services/api.ts::apiRequest` returns non-success `/attendance/` Responses to the existing M2 client instead of consuming their bodies. All other module paths retain their original behaviour. The existing session/JWT handling and 401 session-clearing flow are unchanged. A targeted test verifies both M2 code forwarding and unchanged non-M2 error behaviour. This small bridge is necessary because code handling inside `createAttendanceApi` alone cannot recover a body already discarded by shared transport.
+
+`createAttendanceApi` distinguishes:
+
+| Observation | Presentation |
+|---|---|
+| Browser is explicitly offline before dispatch | NETWORK_UNAVAILABLE; “Unable to connect. Please check your internet connection and try again.” No request is sent. |
+| Backend supplies a business failure/code | Specific code-based message; never an uncertain-outcome warning |
+| Known backend 5xx response | Safe temporary-service message; diagnostics remain private |
+| Request times out before its outcome is known | ATTENDANCE_UNCERTAIN |
+| Network TypeError after dispatch | ATTENDANCE_UNCERTAIN; the browser cannot prove whether the server committed |
+| Successful HTTP response cannot be parsed/validated | ATTENDANCE_UNCERTAIN; a write may have succeeded |
+| Failure HTTP status was received but reading its body stalls | A confirmed rejection/service error, not uncertain attendance |
+
+The uncertain message is now exactly: **“We could not confirm whether your attendance was recorded. Please check your attendance history before trying again.”** Its adjacent **View Attendance History** button uses the existing Button style and consolidated History URL. It appears only for ATTENDANCE_UNCERTAIN, not for known PIN/session/duplicate failures. A timeout without an HTTP response does not invent a response status, and requests are not automatically retried.
+
+StudentCheckInPage retains leading-zero entry, segmented positions, one active QR/PIN panel, current selection guards, inline Notice feedback and actual success receipt. Incorrect-PIN errors clear on edit. A known PIN retry boundary displays remaining seconds and disables only PIN submission until expiry, surviving input edits and tab switches. QR can still be selected. Without authoritative timing, no countdown is fabricated; the backend remains authoritative. Stale responses cannot replace the current tab's message. A new local malformed QR clears any old uncertain-submission action.
+
+### Files and targeted evidence
+
+Backend additions/changes: `app/Exceptions/AttendanceCheckInFailure.php`, `app/Exceptions/AttendancePinUnavailable.php`, `app/Http/Requests/Attendance/CentralAttendanceCheckInRequest.php`, `app/Services/Attendance/AttendanceCheckInResolver.php`, `AttendanceCheckInGuard.php`, `AttendanceLifecycleService.php`, `Strategies/QrCheckInStrategy.php` and `tests/Feature/Attendance/AttendanceCentralCheckInTest.php`.
+
+Frontend changes: `src/services/attendanceMessages.ts`, `src/services/attendance.ts`, the narrowly scoped bridge in `src/services/api.ts`, `src/pages/student/StudentCheckInPage.tsx`, `tests/attendance/messages.test.tsx` and `tests/attendance/check-in-tabs.test.tsx`. All existing pending work from the previous UI refinement is preserved. There are no new colours, stylesheets, dependencies, authentication implementations or notification designs.
+
+The M2-owned `docs/module2/openapi.json` is updated to v2.1.0 with error-code and retry metadata examples; there are still **23 operations**. No shared documentation builder was changed.
+
+Targeted isolated SQLite results: **20 tests / 121 assertions**, covering new classifications plus affected expiry, tampering, collisions, duplicates, rates and backward-compatible session-specific submission. Inaccessible QR state non-disclosure and failed-counter commits are explicitly tested. Frontend: **45 targeted cases passed** across the two directly affected files, including code precedence, the actual shared transport bridge, offline/no-dispatch, interrupted requests, malformed responses, confirmed rejection versus uncertainty, retry metadata, countdown persistence and conditional history navigation. TypeScript, production build, PHP syntax, Pint and whitespace checks pass. The existing non-failing large-bundle warning remains. Full suites, local MariaDB repair and physical camera tests were not rerun.
+
+```powershell
+Set-Location C:\xampp\htdocs\attendchain
+& C:\xampp\php\php.exe vendor/bin/phpunit --no-progress --do-not-cache-result tests/Feature/Attendance/AttendanceCentralCheckInTest.php --filter 'classification|pin_selects|ambiguous_pin|no_candidates|cross_endpoint|tampered_expired|closed_cancelled|late_and_session|existing_absent|identity_injection|new_pin_endpoint|expiry_and_closure|central_pin_'
+Set-Location C:\xampp\htdocs\IP-frontend
+npm run test:m2 -- tests/attendance/messages.test.tsx tests/attendance/check-in-tabs.test.tsx
+npm run build
+```
+
+The earlier desktop/mobile visual review remains applicable: this refinement reuses the same inline Notice, Button, spacing, focus and colour tokens, adding only contextual text, retry countdown and the existing-style history action. No new browser visual-review claim is made for this classification change. No commit, push or unrelated module behaviour change was performed.

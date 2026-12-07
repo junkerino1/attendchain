@@ -10,9 +10,12 @@ use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
 use App\Models\TeachingClass;
 use App\Services\Attendance\AttendanceCheckInGuard;
+use App\Services\Attendance\AttendanceCheckInResolver;
 use App\Services\Attendance\AttendanceLifecycleService;
 use App\Services\Attendance\AttendanceService;
+use App\Services\Attendance\Strategies\QrCheckInStrategy;
 use Carbon\CarbonImmutable;
+use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -57,7 +60,10 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $w = $this->open();
         $this->setPin($w, '000123');
         $other = $this->second();
-        $this->central('pin', '000123')->assertJsonPath('data.record.class_session_id', $this->session->id);
+        $this->central('pin', '000123')->assertJsonPath('data.record.class_session_id', $this->session->id)
+            ->assertJsonPath('data.record.outcome', 'present')->assertJsonPath('data.record.verification_status', 'pending')
+            ->assertJsonPath('data.record.recording_method', 'pin')->assertJsonPath('data.session.session_id', $this->session->id);
+        $this->central('pin', '000123', 409)->assertJsonPath('message', 'Your attendance for this class has already been recorded.');
         $this->assertNull($other->records()->first()->outcome);
     }
 
@@ -66,7 +72,7 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $w = $this->open();
         $this->setPin($w, '012345');
         $other = $this->second();
-        $this->central('pin', '012345', 409)->assertJsonPath('message', "This PIN matches more than one eligible attendance session. Please scan your tutor's QR code instead.");
+        $this->central('pin', '012345', 409)->assertJsonPath('message', 'Unable to identify your class using this PIN. Please use QR Check-In instead.');
         $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
         DB::table('attendance_records')->where('attendance_window_id', $other->id)->delete();
         $outsider = $this->user('student');
@@ -162,6 +168,7 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $w = $this->open();
         $c = $this->creds($this->session);
         DB::table('attendance_records')->where('attendance_window_id', $w->id)->delete();
+        $this->central('pin', $c['pin'], 422);
         $this->central('qr', $c['qr']['credential'], 403);
     }
 
@@ -194,7 +201,11 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $this->open();
         $c = $this->creds($this->session);
         Schema::drop('attendance_check_in_guards');
-        $this->central('pin', $c['pin'], 503);
+        $this->central('pin', $c['pin'], 503)
+            ->assertJsonPath('status', 503)->assertJsonPath('success', false)->assertJsonPath('data.code', 'SERVICE_UNAVAILABLE')
+            ->assertJsonPath('message', 'Attendance check-in is temporarily unavailable. Please try again later.')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
         $this->central('qr', $c['qr']['credential']);
     }
 
@@ -203,8 +214,8 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $this->open();
         $c = $this->creds($this->session);
         app(AttendanceLifecycleService::class)->close($this->tutor, $this->session, 'Explicit fixture closure.');
-        $this->central('qr', $c['qr']['credential'], 422);
-        $this->central('pin', $c['pin'], 422);
+        $this->central('qr', $c['qr']['credential'], 422)->assertJsonPath('data.code', 'ATTENDANCE_CLOSED');
+        $this->central('pin', $c['pin'], 422)->assertJsonPath('data.code', 'NO_ACTIVE_SESSION');
         $this->assertSame(0, AttendanceRecordChange::where('event_type', 'attendance.checked_in')->count());
     }
 
@@ -239,5 +250,104 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $this->actingAs($outsider)->getJson('/api/attendance/records/'.$id)->assertForbidden();
         config(['attendchain.analytics.default_min_attendance_percentage' => 85]);
         $this->actingAs($this->student)->getJson('/api/attendance/my-overview')->assertOk()->assertJsonPath('data.overall.threshold', 85);
+    }
+
+    public function test_central_pin_expiry_is_rejected_without_scheduler_execution(): void
+    {
+        $this->open();
+        $pin = $this->creds($this->session)['pin'];
+        CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
+        $this->central('pin', $pin, 422)->assertJsonPath('message', 'No attendance session is currently available. Please check with your tutor.');
+        $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
+        $this->assertSame(0, AttendanceRecordChange::where('event_type', 'attendance.checked_in')->count());
+    }
+
+    public function test_central_pin_missing_and_expired_authentication_remain_unauthorised(): void
+    {
+        $this->postJson('/api/attendance/check-ins', ['method' => 'pin', 'credential' => '000123'])->assertUnauthorized();
+        $token = JWT::encode(['iss' => config('app.url'), 'aud' => 'attendchain-api',
+            'sub' => (string) $this->student->id, 'iat' => time() - 120, 'exp' => time() - 60],
+            hex2bin(config('services.api_jwt_secret')), 'HS256');
+        $this->withToken($token)->postJson('/api/attendance/check-ins', ['method' => 'pin', 'credential' => '000123'])
+            ->assertUnauthorized()->assertJsonPath('message', 'Invalid or expired API token.');
+        $this->assertSame(0, AttendanceRecord::count());
+    }
+
+    public function test_unexpected_central_pin_failures_remain_sanitised(): void
+    {
+        config(['logging.default' => 'null']);
+        $this->mock(AttendanceCheckInResolver::class, function ($mock) {
+            $mock->shouldReceive('submit')->once()->andThrow(new \RuntimeException('Isolated private diagnostic sentinel'));
+        });
+        $this->central('pin', '000123', 500)->assertJsonPath('message', 'Internal server error.')
+            ->assertJsonPath('data', null)->assertDontSee('Isolated private diagnostic sentinel');
+    }
+
+    public function test_classification_distinguishes_no_active_invalid_format_and_mismatched_pin(): void
+    {
+        $this->central('pin', '12345', 422)->assertJsonPath('data.code', 'INVALID_PIN_FORMAT');
+        $this->central('pin', '012345', 422)->assertJsonPath('data.code', 'NO_ACTIVE_SESSION');
+        $w = $this->open();
+        $this->setPin($w, '012345');
+        $this->central('pin', '654321', 422)->assertJsonPath('data.code', 'INVALID_OR_EXPIRED_PIN');
+        $this->assertSame(3, (int) DB::table('attendance_check_in_guards')->where('guard_key', 'like', 'student:%')->sum('failures'));
+    }
+
+    public function test_classification_authenticated_qr_expiry_and_invalid_signature_are_distinct(): void
+    {
+        $this->open();
+        $credential = $this->creds($this->session)['qr']['credential'];
+        $this->central('qr', $credential.'x', 422)->assertJsonPath('data.code', 'INVALID_QR');
+        CarbonImmutable::setTestNow('2026-12-06 02:01:00 UTC');
+        $this->central('qr', $credential, 422)->assertJsonPath('data.code', 'EXPIRED_CREDENTIAL');
+        $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
+    }
+
+    public function test_classification_closed_cancelled_and_suspended_own_qr_sessions(): void
+    {
+        $w = $this->open();
+        $credential = $this->creds($this->session)['qr']['credential'];
+        $w->forceFill(['suspended_at' => CarbonImmutable::now('UTC')])->save();
+        $this->central('qr', $credential, 409)->assertJsonPath('data.code', 'SESSION_SUSPENDED');
+        $w->forceFill(['suspended_at' => null])->save();
+        $this->session->update(['status' => 'cancelled']);
+        $this->central('qr', $credential, 409)->assertJsonPath('data.code', 'SESSION_CANCELLED');
+        $this->session->update(['status' => 'scheduled']);
+        $w->refresh()->forceFill(['suspended_at' => null])->save();
+        CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
+        $this->central('qr', $credential, 422)->assertJsonPath('data.code', 'ATTENDANCE_CLOSED');
+    }
+
+    public function test_classification_rate_limit_keeps_code_and_actual_retry_boundary(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->central('pin', '111111', 422);
+        }
+        $this->central('pin', '111111', 429)->assertJsonPath('data.code', 'RATE_LIMIT_EXCEEDED')
+            ->assertJsonPath('data.retry_after_seconds', 60)->assertHeader('Retry-After', '60');
+        CarbonImmutable::setTestNow('2026-12-06 02:01:00 UTC');
+        $this->central('pin', '111111', 422)->assertJsonPath('data.code', 'NO_ACTIVE_SESSION');
+    }
+
+    public function test_classification_no_pin_match_never_searches_unrelated_rosters(): void
+    {
+        $w = $this->open();
+        $credential = $this->creds($this->session)['qr']['credential'];
+        DB::table('attendance_records')->where('attendance_window_id', $w->id)->delete();
+        $this->central('pin', $this->creds($this->session)['pin'], 422)->assertJsonPath('data.code', 'NO_ACTIVE_SESSION');
+        $this->central('qr', $credential, 403)->assertJsonPath('data.code', 'NOT_ELIGIBLE');
+        $this->session->update(['status' => 'cancelled']);
+        $this->central('qr', $credential, 403)->assertJsonPath('data.code', 'NOT_ELIGIBLE');
+        $this->central('qr', $credential.'x', 422)->assertJsonPath('data.code', 'INVALID_QR');
+    }
+
+    public function test_classification_request_format_rejection_and_identified_unopened_roster(): void
+    {
+        $this->actingAs($this->student)->postJson('/api/attendance/check-ins', ['method' => 'pin', 'credential' => 123456])
+            ->assertUnprocessable()->assertJsonPath('data.code', 'INVALID_PIN_FORMAT');
+        $w = app(AttendanceService::class)->open($this->tutor, $this->session, false);
+        $qr = app(QrCheckInStrategy::class)->issue($w, CarbonImmutable::now('UTC'));
+        $this->central('qr', $qr['credential'], 409)->assertJsonPath('data.code', 'ATTENDANCE_NOT_OPEN');
+        $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
     }
 }
