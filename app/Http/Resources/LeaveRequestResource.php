@@ -14,6 +14,7 @@ use App\Patterns\State\RequestStateContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 
 /**
  * @mixin LeaveRequest
@@ -26,6 +27,29 @@ class LeaveRequestResource extends JsonResource
     public function toArray(Request $request): array
     {
         $stateContext = RequestStateContext::fromStatus($this->status);
+        $attachmentPath = $this->attachment_reference;
+        $configuredDisk = (string) config('attendchain.storage.attachments_disk', config('filesystems.default', 'local'));
+        $metaDisk = is_array($this->metadata) ? ($this->metadata['attachment']['disk'] ?? null) : null;
+        $attachmentDisk = is_string($metaDisk) && $metaDisk !== '' ? $metaDisk : $configuredDisk;
+
+        $hasAttachmentFile = false;
+        if (
+            is_string($attachmentPath)
+            && str_starts_with($attachmentPath, 'leave-attachments/')
+            && ! str_contains($attachmentPath, '..')
+        ) {
+            try {
+                $diskInstance = Storage::disk($attachmentDisk);
+                $s3MissingCreds = $diskInstance->getAdapter() instanceof AwsS3V3Adapter
+                    && (empty(config("filesystems.disks.{$attachmentDisk}.key")) || empty(config("filesystems.disks.{$attachmentDisk}.secret")));
+
+                if (! $s3MissingCreds) {
+                    $hasAttachmentFile = $diskInstance->exists($attachmentPath);
+                }
+            } catch (\Throwable) {
+                $hasAttachmentFile = false;
+            }
+        }
 
         return [
             'id' => $this->id,
@@ -61,10 +85,7 @@ class LeaveRequestResource extends JsonResource
             'reason' => $this->reason,
             'attachment_name' => $this->attachment_name,
             'attachment_reference' => $this->attachment_reference,
-            'has_attachment_file' => is_string($this->attachment_reference)
-                && str_starts_with($this->attachment_reference, 'leave-attachments/')
-                && ! str_contains($this->attachment_reference, '..')
-                && Storage::disk('local')->exists($this->attachment_reference),
+            'has_attachment_file' => $hasAttachmentFile,
             'attachment_mime' => is_array($this->metadata) ? ($this->metadata['attachment']['mime_type'] ?? null) : null,
             'status' => $this->status,
             'available_transitions' => $stateContext->availableTransitions(),

@@ -3244,6 +3244,12 @@
         "description": "Existing M7 authentication and object-level M2 policies apply. Admin write access is restricted. Demonstration provenance is additive; no external anchoring is implied. Official counts deliberately ignore outcome/verification narrowing: a complete frozen roster must be verified. Punctuality is Present/(Present+Late); low_attendance uses threshold (default 80).",
         "parameters": [
           {
+            "name": "official_only",
+            "in": "query",
+            "schema": { "type": "integer", "enum": [0, 1] },
+            "description": "Use 1 for verified, completed attendance excluding generated demonstration records. The page and limit parameters page student/class/group aggregates. Pagination includes current_page, last_page and total_groups."
+          },
+          {
             "name": "academic_term_id",
             "in": "query",
             "required": false,

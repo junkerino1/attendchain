@@ -46,7 +46,7 @@ class AttendChainAlertMail extends Mailable
 
         return new Envelope(
             from: new Address(
-                (string) config('attendchain.mail.from_address', 'noreply@attendchain.tarc.edu.my'),
+                (string) config('attendchain.mail.from_address', 'attendchain-noreply@samsam123.name.my'),
                 (string) config('attendchain.mail.from_name', 'AttendChain TAR UMT')
             ),
             subject: '[AttendChain] '.$safeSubject,

@@ -9,15 +9,23 @@ use App\Enums\UserStatus;
 use App\Models\User;
 use App\Services\ApiJwt;
 use App\Services\GoogleIdentity;
+use App\Services\Notifications\NotificationDispatchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class GoogleLoginController extends Controller
 {
     /** Exchange a Google Identity Services credential for an AttendChain bearer token. */
-    public function __invoke(Request $request, GoogleIdentity $google, ApiJwt $jwt): JsonResponse
-    {
+    public function __invoke(
+        Request $request,
+        GoogleIdentity $google,
+        ApiJwt $jwt,
+        NotificationDispatchService $notifications
+    ): JsonResponse {
         // A separate frontend submits JSON and receives a token in the response body.
         abort_unless($request->isJson(), 415, 'Send the Google credential as JSON.');
         $input = $request->validate(['credential' => ['required', 'string', 'max:8192']]);
@@ -48,6 +56,22 @@ class GoogleLoginController extends Controller
 
             return [$user, $token];
         });
+
+        // Module 5 (Chaw Chun Jia): Dispatch post-commit login security alert (fail-soft so auth never blocks).
+        if (Schema::hasTable('notifications')) {
+            try {
+                $notifications->dispatchLoginAlert(
+                    user: $user,
+                    ipAddress: (string) ($request->ip() ?? '127.0.0.1'),
+                    userAgent: $request->userAgent(),
+                );
+            } catch (Throwable $exception) {
+                Log::warning('Module 5 login alert dispatch skipped after Google sign-in', [
+                    'user_id' => $user->id,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
 
         return response()->json([
             'message' => 'Signed in successfully.',

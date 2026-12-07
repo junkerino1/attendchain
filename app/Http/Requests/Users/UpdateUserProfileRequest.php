@@ -35,6 +35,14 @@ class UpdateUserProfileRequest extends FormRequest
         return [
             'name' => ['sometimes', 'required', 'string', 'min:2', 'max:255'],
             'profile_picture_url' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
+            'profile_picture' => [
+                'sometimes',
+                'nullable',
+                'file',
+                'mimes:jpg,jpeg,png,webp,gif',
+                'mimetypes:image/jpeg,image/png,image/webp,image/gif',
+                'max:10240',
+            ],
         ];
     }
 }
