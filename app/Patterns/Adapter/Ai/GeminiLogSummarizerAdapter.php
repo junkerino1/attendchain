@@ -27,12 +27,30 @@ class GeminiLogSummarizerAdapter implements AiLogSummarizerInterface
     /**
      * {@inheritDoc}
      */
-    public function summarize(array $redactedLogPayload, string $blockchainHash): AiSummaryResult
-    {
-        $configuredModel = (string) config('audit_user.ai.gemini_model', 'gemini-2.0-flash');
+    public function summarize(
+        array $redactedLogPayload,
+        string|array $blockchainHash = '',
+        array $options = [],
+    ): AiSummaryResult {
+        if (is_array($blockchainHash)) {
+            $options = $blockchainHash;
+            $resolvedHash = trim((string) (
+                $redactedLogPayload['blockchain_tx_hash']
+                ?? $redactedLogPayload['payload_hash']
+                ?? ''
+            ));
+        } else {
+            $resolvedHash = $blockchainHash;
+        }
+
+        $tier = strtolower(trim((string) ($options['tier'] ?? 'fast'))) === 'deep' ? 'deep' : 'fast';
+        $configuredModel = isset($options['tier']) || isset($options['model'])
+            ? $this->geminiClient->resolveModelForTier($tier, $options)
+            : $this->geminiClient->resolveLegacyCompatibleFastModel();
+        $thinkingLevel = $this->geminiClient->resolveThinkingLevel($tier, $options);
 
         try {
-            $response = $this->geminiClient->generateNarrative($redactedLogPayload, $blockchainHash);
+            $response = $this->geminiClient->generateNarrative($redactedLogPayload, $resolvedHash, $options);
             $cleanText = $this->sanitizeModelOutput($response['text']);
 
             if ($cleanText === '') {
@@ -46,20 +64,28 @@ class GeminiLogSummarizerAdapter implements AiLogSummarizerInterface
                 model: $response['model'],
                 error: null,
                 metadata: [
+                    'tier' => $tier,
+                    'thinking_level' => $response['thinking_level'],
                     'finish_reason' => $response['finish_reason'],
+                    'thought_parts_skipped' => $response['thought_parts_skipped'],
+                    'usage' => $response['usage'],
                 ],
             );
         } catch (Throwable $exception) {
-            $fallbackSummary = $this->fallbackNarrator->narrateAuditRecord($redactedLogPayload, $blockchainHash);
+            $fallbackSummary = $this->fallbackNarrator->narrateAuditRecord($redactedLogPayload, $resolvedHash);
+            $fallbackReason = mb_substr($this->sanitizeModelOutput($exception->getMessage()), 0, 250);
 
             return new AiSummaryResult(
                 summary: $fallbackSummary,
                 provider: 'gemini_fallback_rule_based',
                 status: Log::AI_STATUS_FALLBACK,
                 model: $configuredModel,
-                error: mb_substr($exception->getMessage(), 0, 250),
+                error: $fallbackReason,
                 metadata: [
                     'fallback_used' => true,
+                    'fallback_reason' => $fallbackReason,
+                    'tier' => $tier,
+                    'thinking_level' => $thinkingLevel,
                 ],
             );
         }

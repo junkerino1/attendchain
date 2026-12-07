@@ -86,6 +86,30 @@ class LocalBlockchainHttpClient
     }
 
     /**
+     * Query the local blockchain microservice health endpoint via GET /api/v1/chain/health.
+     *
+     * @return array<string, mixed>
+     */
+    public function checkHealth(): array
+    {
+        $url = $this->buildValidatedUrl('/api/v1/chain/health');
+        $response = $this->httpClient()->get($url);
+
+        if (! $response->successful()) {
+            throw new RuntimeException(
+                sprintf('Local blockchain health check failed with HTTP %d.', $response->status())
+            );
+        }
+
+        $json = $response->json();
+        if (! is_array($json)) {
+            throw new RuntimeException('Local blockchain health response was not valid JSON.');
+        }
+
+        return $json;
+    }
+
+    /**
      * Validate full remote chain integrity via GET /api/v1/chain/validate.
      *
      * @return array<string, mixed>
@@ -142,10 +166,14 @@ class LocalBlockchainHttpClient
         }
 
         $host = strtolower((string) ($parts['host'] ?? ''));
-        $allowedHosts = array_map(
+        $rawAllowedHosts = config('audit_user.blockchain.allowed_hosts', ['127.0.0.1', 'localhost']);
+        $allowedHostsList = is_array($rawAllowedHosts)
+            ? $rawAllowedHosts
+            : explode(',', (string) $rawAllowedHosts);
+        $allowedHosts = array_values(array_filter(array_map(
             static fn (mixed $item): string => strtolower(trim((string) $item)),
-            (array) config('audit_user.blockchain.allowed_hosts', ['127.0.0.1', 'localhost'])
-        );
+            $allowedHostsList
+        )));
 
         if ($host === '' || ! in_array($host, $allowedHosts, true)) {
             throw new RuntimeException(sprintf('Blockchain endpoint host "%s" is blocked by SSRF allowlist.', $host));
@@ -159,6 +187,7 @@ class LocalBlockchainHttpClient
 
         return Http::acceptJson()
             ->asJson()
+            ->withoutRedirecting()
             ->timeout($timeout)
             ->withHeaders([
                 'X-Blockchain-Api-Key' => $apiKey,

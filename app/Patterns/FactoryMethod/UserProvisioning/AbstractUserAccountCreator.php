@@ -13,6 +13,7 @@ use App\DTOs\Users\ProvisionedUserAccount;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Services\Users\ProfilePictureUrlResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -57,7 +58,8 @@ abstract class AbstractUserAccountCreator
             }
 
             if (array_key_exists('profile_picture_url', $normalized) && $normalized['profile_picture_url'] !== null && $normalized['profile_picture_url'] !== '') {
-                $safeAttributes['profile_picture_url'] = trim((string) $normalized['profile_picture_url']);
+                $safeAttributes['profile_picture_url'] = app(ProfilePictureUrlResolver::class)
+                    ->normalizeForStorage(trim((string) $normalized['profile_picture_url']));
             }
 
             $user = User::query()->create($safeAttributes);

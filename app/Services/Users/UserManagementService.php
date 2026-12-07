@@ -14,6 +14,8 @@ use App\DTOs\Users\ProvisionedUserAccount;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\NotificationRecord;
+use App\Models\ParentLinkInvitation;
+use App\Models\Student;
 use App\Models\User;
 use App\Patterns\Facade\AuditManagementFacade;
 use App\Patterns\FactoryMethod\UserProvisioning\AbstractUserAccountCreator;
@@ -26,11 +28,18 @@ use App\Services\Integration\NotificationServiceClient;
 use DomainException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class UserManagementService
 {
+    private const MAX_EXPORT_ROWS = 5000;
+
+    private const EXPORT_CHUNK_SIZE = 250;
     public function __construct(
         private readonly StudentAccountCreator $studentCreator,
         private readonly TutorAccountCreator $tutorCreator,
@@ -50,42 +59,401 @@ class UserManagementService
      */
     public function listUsers(array $filters = []): LengthAwarePaginator
     {
-        $query = User::query()
-            ->with([
-                'student.cohort.programme.faculty',
-                'tutor.faculty',
-                'admin.faculty',
-            ])
-            ->orderByDesc('id');
-
-        if (! empty($filters['role'])) {
-            $normalizedRole = $this->normalizeRoleFilter((string) $filters['role']);
-            if ($normalizedRole !== null) {
-                $query->where('role', $normalizedRole->value);
-            }
-        }
-
-        if (! empty($filters['status'])) {
-            $status = UserStatus::tryFrom(strtolower(trim((string) $filters['status'])));
-            if ($status !== null) {
-                $query->where('status', $status->value);
-            }
-        }
-
-        if (! empty($filters['search'])) {
-            $search = trim((string) $filters['search']);
-            $escaped = addcslashes($search, '%_\\');
-            $pattern = '%'.$escaped.'%';
-
-            $query->where(static function (Builder $builder) use ($pattern): void {
-                $builder->where('name', 'like', $pattern)
-                    ->orWhere('email', 'like', $pattern);
-            });
-        }
-
         $perPage = min(100, max(1, (int) ($filters['per_page'] ?? 15)));
 
-        return $query->paginate($perPage);
+        return $this->buildFilteredUserQuery($filters)
+            ->orderByDesc('id')
+            ->paginate($perPage);
+    }
+
+    /**
+     * Compute aggregated user account, authentication linkage, and parent-student linking statistics.
+     *
+     * @return array<string, mixed>
+     */
+    public function getUserStats(): array
+    {
+        $totalUsers = 0;
+        $byRole = [
+            'admin' => 0,
+            'tutor' => 0,
+            'student' => 0,
+            'parent' => 0,
+        ];
+        $unassignedCount = 0;
+
+        $byStatus = [
+            'active' => 0,
+            'pending' => 0,
+            'suspended' => 0,
+        ];
+
+        $googleLinkedCount = 0;
+        $apiTokenEnabledCount = 0;
+        $activeLast7DaysCount = 0;
+        $sevenDaysAgo = now()->subDays(7);
+
+        User::query()
+            ->select([
+                'id',
+                'role',
+                'status',
+                'google_sub',
+                'api_token_hash',
+                'last_login_at',
+            ])
+            ->chunkById(1000, function (Collection $chunk) use (
+                &$totalUsers,
+                &$byRole,
+                &$unassignedCount,
+                &$byStatus,
+                &$googleLinkedCount,
+                &$apiTokenEnabledCount,
+                &$activeLast7DaysCount,
+                $sevenDaysAgo
+            ): void {
+                /** @var User $user */
+                foreach ($chunk as $user) {
+                    $totalUsers++;
+
+                    $rawRole = $user->getRawOriginal('role');
+                    $roleString = is_string($rawRole) ? strtolower(trim($rawRole)) : '';
+                    if ($roleString === 'faculty_admin') {
+                        $roleString = 'admin';
+                    }
+
+                    if (array_key_exists($roleString, $byRole)) {
+                        $byRole[$roleString]++;
+                    } else {
+                        $unassignedCount++;
+                    }
+
+                    $rawStatus = $user->getRawOriginal('status');
+                    $statusString = is_string($rawStatus) && trim($rawStatus) !== ''
+                        ? strtolower(trim($rawStatus))
+                        : UserStatus::Pending->value;
+                    $byStatus[$statusString] = ($byStatus[$statusString] ?? 0) + 1;
+
+                    if (! empty($user->google_sub)) {
+                        $googleLinkedCount++;
+                    }
+
+                    if (! empty($user->api_token_hash)) {
+                        $apiTokenEnabledCount++;
+                    }
+
+                    if ($user->last_login_at !== null && $user->last_login_at->greaterThanOrEqualTo($sevenDaysAgo)) {
+                        $activeLast7DaysCount++;
+                    }
+                }
+            });
+
+        if ($unassignedCount > 0) {
+            $byRole['unassigned'] = $unassignedCount;
+        }
+
+        $parentStudentLinksCount = Schema::hasTable('parent_student')
+            ? (int) DB::table('parent_student')->count()
+            : 0;
+
+        $pendingParentInvitationsCount = Schema::hasTable('parent_link_invitations')
+            ? (int) ParentLinkInvitation::query()->activePending()->count()
+            : 0;
+
+        return [
+            'total_users' => $totalUsers,
+            'by_role' => $byRole,
+            'by_status' => $byStatus,
+            'google_linked_count' => $googleLinkedCount,
+            'api_token_enabled_count' => $apiTokenEnabledCount,
+            'active_last_7_days_count' => $activeLast7DaysCount,
+            'parent_student_links_count' => $parentStudentLinksCount,
+            'pending_parent_invitations_count' => $pendingParentInvitationsCount,
+        ];
+    }
+
+    /**
+     * Retrieve role, status, academic catalog, and lightweight picker options for user provisioning & linking.
+     *
+     * @return array<string, mixed>
+     */
+    public function getProvisioningOptions(?string $bearerToken = null, ?string $requestId = null): array
+    {
+        $faculties = $this->catalogClient->listFaculties($requestId, $bearerToken);
+        $cohorts = $this->catalogClient->listCohorts($bearerToken);
+
+        $students = Student::query()
+            ->with(['user:id,name,email,status'])
+            ->where(static function (Builder $query): void {
+                $query->whereNull('user_id')
+                    ->orWhereHas('user', static function (Builder $userQuery): void {
+                        $userQuery->where('status', UserStatus::Active->value);
+                    });
+            })
+            ->orderBy('student_number')
+            ->orderBy('id')
+            ->limit(300)
+            ->get(['id', 'user_id', 'student_number', 'cohort_id'])
+            ->map(static fn (Student $student): array => [
+                'id' => (int) $student->id,
+                'user_id' => $student->user_id !== null ? (int) $student->user_id : null,
+                'student_number' => (string) $student->student_number,
+                'name' => (string) ($student->user?->name ?? $student->student_number),
+                'email' => $student->user?->email,
+                'cohort_id' => $student->cohort_id !== null ? (int) $student->cohort_id : null,
+            ])
+            ->values()
+            ->all();
+
+        $parents = User::query()
+            ->where('role', UserRole::Parent->value)
+            ->orderBy('name')
+            ->orderBy('id')
+            ->limit(300)
+            ->get(['id', 'name', 'email', 'status'])
+            ->map(static fn (User $parent): array => [
+                'id' => (int) $parent->id,
+                'name' => (string) $parent->name,
+                'email' => (string) $parent->email,
+                'status' => $parent->status instanceof UserStatus
+                    ? $parent->status->value
+                    : (string) ($parent->getRawOriginal('status') ?? ''),
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'roles' => ['admin', 'tutor', 'student', 'parent'],
+            'statuses' => ['active', 'pending', 'suspended'],
+            'faculties' => $faculties,
+            'cohorts' => $cohorts,
+            'students' => $students,
+            'parents' => $parents,
+        ];
+    }
+
+    /**
+     * Stream filtered users as UTF-8 CSV (capped at 5,000 rows) with CSV formula injection neutralization.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public function exportUsersCsv(array $filters, User $actor, ?string $requestId = null): StreamedResponse
+    {
+        $filename = 'attendchain-users-'.now()->utc()->format('Ymd-His').'.csv';
+
+        $columns = [
+            'id',
+            'name',
+            'email',
+            'role',
+            'status',
+            'google_linked',
+            'has_api_token',
+            'institutional_number',
+            'faculty_code',
+            'last_login_at',
+            'created_at',
+        ];
+
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+
+        if ($requestId !== null && trim($requestId) !== '') {
+            $headers['X-Request-Id'] = trim($requestId);
+        }
+
+        return response()->stream(function () use ($filters, $columns): void {
+            $handle = fopen('php://output', 'wb');
+            if ($handle === false) {
+                return;
+            }
+
+            try {
+                fputcsv($handle, $columns, ',', '"', '');
+
+                $exported = 0;
+                $lastId = null;
+
+                while ($exported < self::MAX_EXPORT_ROWS) {
+                    $batchSize = min(self::EXPORT_CHUNK_SIZE, self::MAX_EXPORT_ROWS - $exported);
+
+                    $query = $this->buildFilteredUserQuery($filters);
+                    if ($lastId !== null) {
+                        $query->where('id', '<', $lastId);
+                    }
+
+                    $rows = $query
+                        ->orderByDesc('id')
+                        ->limit($batchSize)
+                        ->get();
+
+                    if ($rows->isEmpty()) {
+                        break;
+                    }
+
+                    /** @var User $user */
+                    foreach ($rows as $user) {
+                        $rawRole = $user->role instanceof UserRole
+                            ? $user->role->value
+                            : (string) ($user->getRawOriginal('role') ?? '');
+                        $canonicalRole = $rawRole === 'admin'
+                            ? 'faculty_admin'
+                            : ($rawRole !== '' ? $rawRole : 'guest');
+                        $statusValue = $user->status instanceof UserStatus
+                            ? $user->status->value
+                            : (string) ($user->getRawOriginal('status') ?? '');
+
+                        [$institutionalNumber, $facultyCode] = match ($rawRole) {
+                            UserRole::Student->value => [
+                                $user->student?->student_number,
+                                $user->student?->cohort?->programme?->faculty?->code,
+                            ],
+                            UserRole::Tutor->value => [
+                                $user->tutor?->staff_number,
+                                $user->tutor?->faculty?->code,
+                            ],
+                            UserRole::Admin->value => [
+                                $user->admin?->staff_number,
+                                $user->admin?->faculty?->code,
+                            ],
+                            default => [null, null],
+                        };
+
+                        fputcsv($handle, [
+                            $this->sanitizeCsvCell((int) $user->id),
+                            $this->sanitizeCsvCell($user->name),
+                            $this->sanitizeCsvCell($user->email),
+                            $this->sanitizeCsvCell($canonicalRole),
+                            $this->sanitizeCsvCell($statusValue),
+                            $this->sanitizeCsvCell(! empty($user->google_sub)),
+                            $this->sanitizeCsvCell(! empty($user->api_token_hash)),
+                            $this->sanitizeCsvCell($institutionalNumber),
+                            $this->sanitizeCsvCell($facultyCode),
+                            $this->sanitizeCsvCell($user->last_login_at?->utc()->format('Y-m-d\TH:i:s\Z')),
+                            $this->sanitizeCsvCell($user->created_at?->utc()->format('Y-m-d\TH:i:s\Z')),
+                        ], ',', '"', '');
+
+                        $exported++;
+                        $lastId = (int) $user->id;
+                    }
+
+                    if ($rows->count() < $batchSize) {
+                        break;
+                    }
+                }
+            } finally {
+                fclose($handle);
+            }
+        }, 200, $headers);
+    }
+
+    /**
+     * Bulk-update lifecycle status for multiple users inside a transaction and record one blockchain audit event.
+     *
+     * @param  array<int, int|string>  $userIds
+     * @param  array<string, mixed>  $meta
+     * @return array<string, mixed>
+     */
+    public function bulkUpdateStatus(
+        User $actor,
+        array $userIds,
+        string $status,
+        ?string $reason = null,
+        array $meta = []
+    ): array {
+        $normalizedIds = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $userIds),
+            static fn (int $id): bool => $id > 0
+        )));
+
+        if ($normalizedIds === []) {
+            throw ValidationException::withMessages([
+                'user_ids' => ['At least one valid user ID must be provided.'],
+            ]);
+        }
+
+        $targetStatus = UserStatus::tryFrom(strtolower(trim($status)));
+        if ($targetStatus === null) {
+            throw ValidationException::withMessages([
+                'status' => ['Status must be one of: active, pending, suspended.'],
+            ]);
+        }
+
+        if ($targetStatus !== UserStatus::Active && in_array((int) $actor->id, $normalizedIds, true)) {
+            throw ValidationException::withMessages([
+                'user_ids' => ['Administrators cannot suspend or deactivate their own active account.'],
+            ]);
+        }
+
+        [$updatedIds, $unchangedIds] = DB::transaction(static function () use ($normalizedIds, $targetStatus): array {
+            $users = User::query()
+                ->whereIn('id', $normalizedIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $updated = [];
+            $unchanged = [];
+
+            /** @var User $user */
+            foreach ($users as $user) {
+                $currentStatus = $user->status instanceof UserStatus
+                    ? $user->status->value
+                    : (string) $user->getRawOriginal('status');
+
+                if ($currentStatus === $targetStatus->value) {
+                    $unchanged[] = (int) $user->id;
+                    continue;
+                }
+
+                $user->forceFill([
+                    'status' => $targetStatus,
+                ])->save();
+
+                $updated[] = (int) $user->id;
+            }
+
+            return [$updated, $unchanged];
+        });
+
+        $sanitizedReason = $reason !== null && trim(strip_tags($reason)) !== ''
+            ? mb_substr(trim(strip_tags($reason)), 0, 255)
+            : null;
+
+        $this->auditFacade->recordAuditEvent(
+            actor: $actor,
+            module: 'user_management',
+            eventType: 'user.bulk_status_updated',
+            action: sprintf(
+                'Bulk updated status to %s for %d user(s) (%d unchanged)',
+                $targetStatus->value,
+                count($updatedIds),
+                count($unchangedIds)
+            ),
+            payload: [
+                'updated_ids' => $updatedIds,
+                'unchanged_ids' => $unchangedIds,
+                'target_status' => $targetStatus->value,
+                'reason' => $sanitizedReason,
+            ],
+            ipAddress: isset($meta['ip']) && is_string($meta['ip']) ? $meta['ip'] : null,
+            userAgent: isset($meta['ua']) && is_string($meta['ua']) ? $meta['ua'] : null,
+            requestId: isset($meta['request_id']) && is_string($meta['request_id']) ? $meta['request_id'] : null,
+            anchorOnBlockchain: true,
+            generateAiSummary: true,
+        );
+
+        return [
+            'updated_count' => count($updatedIds),
+            'unchanged_count' => count($unchangedIds),
+            'target_status' => $targetStatus->value,
+            'updated_user_ids' => $updatedIds,
+            'unchanged_user_ids' => $unchangedIds,
+        ];
     }
 
     /**
@@ -170,9 +538,11 @@ class UserManagementService
         }
 
         if (array_key_exists('profile_picture_url', $payload)) {
-            $safeUpdates['profile_picture_url'] = $payload['profile_picture_url'] !== null
+            $rawAvatarUrl = $payload['profile_picture_url'] !== null
                 ? trim((string) $payload['profile_picture_url'])
                 : null;
+            $safeUpdates['profile_picture_url'] = app(ProfilePictureUrlResolver::class)
+                ->normalizeForStorage($rawAvatarUrl);
         }
 
         if ($safeUpdates !== []) {
@@ -487,6 +857,79 @@ class UserManagementService
             'revoked_at' => $revokedAt->format('Y-m-d\TH:i:s\Z'),
             'audit_log_id' => (int) $auditLog->id,
         ];
+    }
+
+    /**
+     * Build a filtered User Eloquent query shared by listUsers() and exportUsersCsv().
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function buildFilteredUserQuery(array $filters = []): Builder
+    {
+        $query = User::query()
+            ->with([
+                'student.cohort.programme.faculty',
+                'tutor.faculty',
+                'admin.faculty',
+            ]);
+
+        if (! empty($filters['role'])) {
+            $normalizedRole = $this->normalizeRoleFilter((string) $filters['role']);
+            if ($normalizedRole !== null) {
+                $query->where('role', $normalizedRole->value);
+            }
+        }
+
+        if (! empty($filters['status'])) {
+            $status = UserStatus::tryFrom(strtolower(trim((string) $filters['status'])));
+            if ($status !== null) {
+                $query->where('status', $status->value);
+            }
+        }
+
+        if (! empty($filters['search'])) {
+            $search = trim((string) $filters['search']);
+            $escaped = addcslashes($search, '%_\\');
+            $pattern = '%'.$escaped.'%';
+
+            $query->where(static function (Builder $builder) use ($pattern): void {
+                $builder->where('name', 'like', $pattern)
+                    ->orWhere('email', 'like', $pattern);
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Neutralize spreadsheet CSV formula injection by prefixing risky leading characters with "'".
+     */
+    private function sanitizeCsvCell(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        $string = (string) $value;
+        if ($string === '') {
+            return '';
+        }
+
+        $triggerChars = ['=', '+', '-', '@', "\t", "\r"];
+        if (in_array($string[0], $triggerChars, true)) {
+            return "'".$string;
+        }
+
+        $trimmedLeft = ltrim($string, ' ');
+        if ($trimmedLeft !== '' && in_array($trimmedLeft[0], $triggerChars, true)) {
+            return "'".$string;
+        }
+
+        return $string;
     }
 
     private function resolveCreator(UserRole $role): AbstractUserAccountCreator

@@ -7,6 +7,7 @@
  */
 
 use App\Http\Middleware\AuthenticateAttendChainApi;
+use App\Http\Middleware\AutoAuditApiMutationMiddleware;
 use App\Http\Middleware\EnsureAttendChainRole;
 use App\Http\Middleware\ApiEnvelope;
 use App\Http\Middleware\RecordAuditEventMiddleware;
@@ -24,7 +25,10 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->api(prepend: [ApiEnvelope::class]);
+        $middleware->api(
+            prepend: [ApiEnvelope::class],
+            append: [AutoAuditApiMutationMiddleware::class],
+        );
         $middleware->alias([
             'attendchain.api' => AuthenticateAttendChainApi::class,
             'attendchain.role' => EnsureAttendChainRole::class,
