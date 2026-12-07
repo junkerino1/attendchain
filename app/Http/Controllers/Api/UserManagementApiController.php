@@ -12,6 +12,7 @@ namespace App\Http\Controllers\Api;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Users\BulkUpdateUserStatusRequest;
 use App\Http\Requests\Users\LoginAuditRequest;
 use App\Http\Requests\Users\StoreUserRequest;
 use App\Http\Requests\Users\UpdateUserProfileRequest;
@@ -27,6 +28,7 @@ use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class UserManagementApiController extends Controller
 {
@@ -76,6 +78,79 @@ class UserManagementApiController extends Controller
                     'last_page' => $paginated->lastPage(),
                 ],
             ],
+        );
+    }
+
+    public function stats(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', User::class);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'User Statistics Retrieved',
+            desc: 'Aggregated user account and parent-student linking statistics retrieved successfully.',
+            data: $this->userManagementService->getUserStats(),
+        );
+    }
+
+    public function options(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', User::class);
+
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'User Provisioning Options Retrieved',
+            desc: 'Role, status, academic catalog, and parent-student linking options retrieved successfully.',
+            data: $this->userManagementService->getProvisioningOptions(
+                bearerToken: $request->bearerToken(),
+                requestId: $requestId,
+            ),
+        );
+    }
+
+    public function export(UserIndexRequest $request): StreamedResponse
+    {
+        Gate::authorize('viewAny', User::class);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        return $this->userManagementService->exportUsersCsv(
+            filters: $request->validated(),
+            actor: $actor,
+            requestId: $requestId,
+        );
+    }
+
+    public function bulkUpdateStatus(BulkUpdateUserStatusRequest $request): JsonResponse
+    {
+        /** @var User $adminActor */
+        $adminActor = $request->user();
+        Gate::authorize('updateStatus', $adminActor);
+
+        $validated = $request->validated();
+        $requestId = StandardApiResponse::resolveRequestId($request);
+
+        $result = $this->userManagementService->bulkUpdateStatus(
+            actor: $adminActor,
+            userIds: (array) $validated['user_ids'],
+            status: (string) $validated['status'],
+            reason: isset($validated['reason']) ? (string) $validated['reason'] : null,
+            meta: [
+                'ip' => $request->ip(),
+                'ua' => $request->userAgent(),
+                'request_id' => $requestId,
+            ],
+        );
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Bulk User Status Updated',
+            desc: 'Eligible user account statuses updated and audited successfully.',
+            data: $result,
         );
     }
 

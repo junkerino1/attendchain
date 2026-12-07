@@ -168,6 +168,61 @@ class AcademicCatalogServiceClient
     }
 
     /**
+     * List normalized cohort options from the local academic catalog (Cohort -> Programme -> Faculty).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listCohorts(?string $bearerToken = null): array
+    {
+        $this->lastSource = 'local_eloquent';
+
+        return Cohort::query()
+            ->with(['programme.faculty'])
+            ->orderBy('intake_code')
+            ->orderBy('id')
+            ->get()
+            ->map(static function (Cohort $cohort): array {
+                /** @var Programme|null $programme */
+                $programme = $cohort->programme;
+                $faculty = $programme?->faculty;
+
+                $intakeCode = (string) $cohort->intake_code;
+                $programmeCode = (string) ($programme?->code ?? '');
+                $programmeName = (string) ($programme?->name ?? '');
+                $facultyId = $programme?->faculty_id !== null
+                    ? (int) $programme->faculty_id
+                    : ($faculty !== null ? (int) $faculty->id : null);
+                $facultyCode = (string) ($faculty?->code ?? '');
+
+                $label = match (true) {
+                    $programmeCode !== '' && $facultyCode !== '' => sprintf('%s · %s (%s)', $programmeCode, $intakeCode, $facultyCode),
+                    $programmeCode !== '' => sprintf('%s · %s', $programmeCode, $intakeCode),
+                    $facultyCode !== '' => sprintf('%s (%s)', $intakeCode, $facultyCode),
+                    default => $intakeCode,
+                };
+
+                return [
+                    'id' => (int) $cohort->id,
+                    'intake_code' => $intakeCode,
+                    'programme_id' => $programme !== null ? (int) $programme->id : null,
+                    'programme_code' => $programmeCode,
+                    'programme_name' => $programmeName,
+                    'faculty_id' => $facultyId,
+                    'faculty_code' => $facultyCode,
+                    'label' => $label,
+                    'source' => 'local_eloquent',
+                ];
+            })
+            ->sortBy(static fn (array $item): array => [
+                (string) ($item['programme_code'] ?? ''),
+                (string) ($item['intake_code'] ?? ''),
+                (int) ($item['id'] ?? 0),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
      * Reject non-HTTP(S) schemes, embedded URL credentials, and hosts outside the SSRF allowlist.
      *
      * @throws RuntimeException

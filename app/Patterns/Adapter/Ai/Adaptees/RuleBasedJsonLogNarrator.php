@@ -49,7 +49,43 @@ class RuleBasedJsonLogNarrator
 
         $sentence .= sprintf(' Immutable blockchain ref: %s.', $hashDisplay);
 
+        $proofParts = $this->buildShortProofParts($redactedRecord, $hashDisplay);
+        if ($proofParts !== []) {
+            $sentence .= sprintf(' [%s]', implode(' | ', $proofParts));
+        }
+
         return $sentence;
+    }
+
+    /**
+     * Build short hash proof tags ([Hash: <first12>… | TX: <first12>…]) when hashes are present.
+     *
+     * @param  array<string, mixed>  $redactedRecord
+     * @return list<string>
+     */
+    private function buildShortProofParts(array $redactedRecord, string $hashDisplay): array
+    {
+        $parts = [];
+
+        $payloadHash = trim((string) ($redactedRecord['payload_hash'] ?? ''));
+        if ($payloadHash !== '') {
+            $parts[] = sprintf('Hash: %s', $this->truncateHash($payloadHash));
+        }
+
+        $txHash = trim((string) ($redactedRecord['blockchain_tx_hash'] ?? ''));
+        if ($txHash === '' && $hashDisplay !== 'unanchored') {
+            $txHash = $hashDisplay;
+        }
+        if ($txHash !== '' && $txHash !== 'unanchored') {
+            $parts[] = sprintf('TX: %s', $this->truncateHash($txHash));
+        }
+
+        return $parts;
+    }
+
+    private function truncateHash(string $hash): string
+    {
+        return mb_strlen($hash) > 12 ? mb_substr($hash, 0, 12).'…' : $hash;
     }
 
     /**

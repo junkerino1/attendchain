@@ -1076,8 +1076,12 @@ export function createBlockchainServer(options = {}) {
           return;
         }
 
+        const expectedHash = computeBlockHash(foundBlock);
+        const hashIntact = typeof foundBlock.block_hash === 'string' && foundBlock.block_hash === expectedHash;
+
         sendJson(res, 200, {
           found: true,
+          hash_intact: hashIntact,
           block: foundBlock,
           timestamp,
         });

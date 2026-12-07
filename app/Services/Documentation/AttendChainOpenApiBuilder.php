@@ -90,7 +90,7 @@ class AttendChainOpenApiBuilder
                         $paths[$path][$key]['x-portal-roles'] = match ($path) {
                             '/api/timetables' => ['admin', 'student', 'tutor'],
                             '/api/student/academic-group' => ['admin', 'student'],
-                            '/api/users/parent-links' => ['admin', 'student', 'parent'],
+                            '/api/users/parent-links' => $key === 'get' ? ['admin', 'student', 'parent'] : $roles,
                             '/api/users/parent-links/verify' => ['admin', 'parent'],
                             default => $roles,
                         };
@@ -1164,6 +1164,77 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            '/api/audit-logs/chain-health' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Probe live blockchain node connectivity and database anchoring summary',
+                    'description' => 'Probes the active blockchain ledger driver (`GET /api/v1/chain/health` with SSRF allowlist validation in `http` mode, or `EmbeddedHashChainEngine::auditLedgerFile()` in `embedded` mode) and combines it with live database log counts (`total_logs`, `anchored_logs`, `unanchored_logs`, `tampered_logs`, `pending_logs`, `verified_logs`, `failed_logs`). Fail-soft when the node is offline (`reachable: false`, `status: "unreachable"`). Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('request_id', 'string', 'Optional IFA correlation request ID', false),
+                        $this->queryParam('timestamp', 'string', 'Optional IFA ISO-8601 UTC request timestamp', false, null, null, 'date-time'),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Live blockchain node health probe and DB anchoring summary (`StandardApiEnvelope`)', 'AuditChainHealthEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/ai/digest' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Generate an AI executive compliance digest across filtered audit logs',
+                    'description' => 'Synthesizes an executive compliance summary, attendance overview, highlights, risk signals, and recommendations across up to 100 filtered audit logs (`AuditAiForensicsService::buildDigest`) with referenced immutable SHA-256 `payload_hash` and `blockchain_tx_hash` citations, strict PII/prompt-injection redaction, and deterministic rule-based fallback. Supports optional model `tier` (`fast` = `gemini-3.5-flash-lite` `MINIMAL`, `deep` = `gemma-4-31b-it` `HIGH`; defaults to `deep`). Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-verify` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('AuditAiDigestRequestPayload', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('AI executive compliance digest with referenced SHA-256 and blockchain TX hashes (`StandardApiEnvelope`)', 'AuditAiDigestEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/ai/investigate' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Run AI forensic tamper and anomaly root-cause investigation',
+                    'description' => 'Performs single-log plus adjacent neighbor segment verification (when `log_id` is supplied, returning `404` if missing) or a chain-wide priority scan across tampered, failed, unanchored, and behavioral anomalies (`AuditAiForensicsService::investigate`), returning `overall_severity`, `root_cause_hypotheses`, `anomalies`, `affected_chain_segment`, and `remediation_steps`. Supports optional model `tier` (`fast` = `gemini-3.5-flash-lite` `MINIMAL`, `deep` = `gemma-4-31b-it` `HIGH`; defaults to `deep`). Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-verify` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('AuditAiInvestigateRequestPayload', false),
+                    'responses' => [
+                        '200' => $this->jsonResponse('AI tamper & anomaly root-cause investigation report (`StandardApiEnvelope`)', 'AuditAiInvestigateEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/audit-logs/ai/ask' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Ask a natural-language forensic question across redacted audit logs',
+                    'description' => 'Answers a required natural-language `question` grounded strictly in filtered, redacted audit log records (`AuditAiForensicsService::ask`), returning `answer`, `confidence`, clickable hash `citations` (`log_id`, `payload_hash`, `blockchain_tx_hash`), and `limitations`. Enforces OWASP LLM01 prompt-injection defense via `AuditPayloadRedactor` sanitization and `<<<USER_QUESTION>>>` / `<<<FORENSICS_CONTEXT_JSON>>>` delimiter isolation with deterministic fallback. Supports optional model `tier` (`fast` / `deep`, defaults to `deep`) and `limit` (1-80, default 50). Restricted to `faculty_admin` (`AuditLogPolicy::viewAny`). Rate limit: `module6-audit-verify` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('AuditAiAskRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Grounded forensic audit Q&A answer with hash citations (`StandardApiEnvelope`)', 'AuditAiAskEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
             '/api/audit-logs/{log}' => [
                 'get' => [
                     'tags' => [$tag],
@@ -1229,17 +1300,19 @@ class AttendChainOpenApiBuilder
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Regenerate AI compliance summary for an audit log',
-                    'description' => 'Re-redacts payload fields and invokes the configured `AiLogSummarizerInterface` adapter (`GeminiLogSummarizerAdapter` with automatic fallback or `RuleBasedLogSummarizerAdapter`) to refresh `summarize_message` without altering any hashed immutable fields. Restricted to `faculty_admin`. Rate limit: `module6-audit-write` (20 req/min).',
+                    'description' => 'Re-redacts payload fields and invokes the configured `AiLogSummarizerInterface` adapter (`GeminiLogSummarizerAdapter` with automatic fallback or `RuleBasedLogSummarizerAdapter`) to refresh `summarize_message` without altering any hashed immutable fields. Accepts optional `tier` (`fast` = `gemini-3.5-flash-lite` `MINIMAL` default; `deep` = `gemma-4-31b-it` `HIGH`) and returns the updated audit log along with `tier`, `ai_provider`, and `ai_summary_status`. Restricted to `faculty_admin`. Rate limit: `module6-audit-write` (20 req/min).',
                     'security' => $sec,
                     'parameters' => [
                         $this->pathParam('log', 'integer', 'Audit log record ID', 1),
                         $requestIdHeader,
                     ],
+                    'requestBody' => $this->jsonRequestBody('SummarizeAuditLogRequestPayload', false),
                     'responses' => [
-                        '200' => $this->jsonResponse('Audit log with regenerated AI summary (`StandardApiEnvelope`)', 'AuditLogSingleEnvelopeResponse'),
+                        '200' => $this->jsonResponse('Audit log with regenerated AI summary (`StandardApiEnvelope`)', 'AuditLogSummarizeEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
                         '403' => $this->errorRef('StandardForbidden'),
                         '404' => $this->errorRef('StandardNotFound'),
+                        '422' => $this->errorRef('StandardValidationError'),
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
@@ -1364,6 +1437,23 @@ class AttendChainOpenApiBuilder
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Directly link an active parent account to a student (Admin only)',
+                    'description' => 'Allows a `faculty_admin` to attach an active `parent` user account (`parent_user_id`) directly to a `student` (`student_id`) inside a row-locked transaction without an invitation code, records a `parent_link.created_by_admin` audit event in Module 6, and dispatches fail-soft confirmation notifications via Module 5. Returns `409 Conflict` if the parent and student are already linked. Restricted to `faculty_admin`. Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('DirectParentLinkRequestPayload', true),
+                    'responses' => [
+                        '201' => $this->jsonResponse('Parent-student link created directly by administrator (`StandardApiEnvelope`)', 'DirectParentLinkEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '404' => $this->errorRef('StandardNotFound'),
+                        '409' => $this->errorRef('StandardConflict'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
             ],
             '/api/users/parent-links/verify' => [
                 'get' => [
@@ -1388,6 +1478,27 @@ class AttendChainOpenApiBuilder
                 ],
             ],
             '/api/users/parent-links/invitations' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'List paginated parent-student link invitations (role-scoped)',
+                    'description' => 'Returns paginated `ParentLinkInvitation` records strictly scoped to the authenticated caller role with effective expiry evaluation (`pending` past `expires_at` reports as `expired`): `student` sees own invitations (`403 Forbidden` if requesting another `student_id`), `parent` sees invitations bound to their email or accepted by them, and `faculty_admin` sees all invitations with optional filters (`status`, `student_id`, `parent_email`, `per_page`, `page`). Allowed roles: `student`, `parent`, `faculty_admin`. Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('status', 'string', 'Filter by invitation status (`pending`, `accepted`, `revoked`, `expired`)', false, null, ParentLinkInvitation::STATUSES),
+                        $this->queryParam('student_id', 'integer', 'Filter by student ID (students may only query their own student profile)', false),
+                        $this->queryParam('parent_email', 'string', 'Case-insensitive substring filter by bound parent email (max 255 chars)', false),
+                        $this->queryParam('per_page', 'integer', 'Items per page (1-50)', false, 15),
+                        $this->queryParam('page', 'integer', 'Page number (>= 1)', false, 1),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Paginated role-scoped parent-student link invitations (`StandardApiEnvelope`)', 'ParentLinkInvitationIndexEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
                 'post' => [
                     'tags' => [$tag],
                     'summary' => 'Generate a single-use CSPRNG parent-student link invitation code',
@@ -1464,6 +1575,81 @@ class AttendChainOpenApiBuilder
                         '403' => $this->errorRef('StandardForbidden'),
                         '404' => $this->errorRef('StandardNotFound'),
                         '409' => $this->errorRef('StandardConflict'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/stats' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get aggregated user account and parent-student linking statistics',
+                    'description' => 'Returns summary counts across user accounts grouped by role (`admin`, `tutor`, `student`, `parent`) and lifecycle status (`active`, `pending`, `suspended`), plus Google-linked users, API-token-enabled users, logins within the last 7 days, active parent-student links, and active pending parent invitations. Restricted to `faculty_admin` (`UserAccountPolicy::viewAny`). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Aggregated user account and parent-student linking statistics (`StandardApiEnvelope`)', 'UserStatsEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/options' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Get provisioning and direct-linking dropdown options',
+                    'description' => 'Returns role and lifecycle status enums, Module 1 academic catalog faculties and cohorts, and active student and parent picker lists (up to 300 items each) for Create User and Direct Parent-Student Link UIs. Restricted to `faculty_admin` (`UserAccountPolicy::viewAny`). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'responses' => [
+                        '200' => $this->jsonResponse('User provisioning and linking dropdown options (`StandardApiEnvelope`)', 'UserOptionsEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/export' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Export filtered user accounts as streamed UTF-8 CSV',
+                    'description' => 'Streams up to 5,000 filtered user accounts (`chunk = 250`) as downloadable `text/csv; charset=UTF-8` with spreadsheet CSV formula-injection neutralization (prefixes risky leading `=`, `+`, `-`, `@`, tab, or CR characters with `\'`). Honors `role`, `status`, and `search` filters. Returns `Content-Disposition: attachment`, `Cache-Control: no-store, no-cache, must-revalidate`, `X-Content-Type-Options: nosniff`, and echoed `X-Request-Id`. Restricted to `faculty_admin` (`UserAccountPolicy::viewAny`). Rate limit: `module7-user-read` (60 req/min).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $requestIdHeader,
+                        $this->queryParam('role', 'string', 'Filter by user role', false, null, ['admin', 'faculty_admin', 'student', 'tutor', 'parent']),
+                        $this->queryParam('status', 'string', 'Filter by lifecycle status', false, null, ['pending', 'active', 'suspended']),
+                        $this->queryParam('search', 'string', 'Search by user name or email (max 120 chars)', false),
+                    ],
+                    'responses' => [
+                        '200' => [
+                            'description' => 'Streamed UTF-8 CSV download (`text/csv; charset=UTF-8`, formula-injection sanitized, up to 5,000 rows)',
+                            'content' => [
+                                'text/csv' => [
+                                    'schema' => ['type' => 'string', 'format' => 'binary'],
+                                ],
+                            ],
+                        ],
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
+                        '422' => $this->errorRef('StandardValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/users/bulk-status' => [
+                'patch' => [
+                    'tags' => [$tag],
+                    'summary' => 'Bulk-update lifecycle status for multiple user accounts',
+                    'description' => 'Updates account lifecycle status (`active`, `pending`, `suspended`) for 1 to 100 distinct user IDs inside a row-locked transaction (`lockForUpdate`), rejects administrator self-suspension or self-deactivation (`422 Validation Failed`), and records a consolidated `user.bulk_status_updated` blockchain audit event in Module 6. Restricted to `faculty_admin` (`UserAccountPolicy::updateStatus`). Rate limit: `module7-user-write` (15 req/min).',
+                    'security' => $sec,
+                    'parameters' => [$requestIdHeader],
+                    'requestBody' => $this->jsonRequestBody('BulkUpdateUserStatusRequestPayload', true),
+                    'responses' => [
+                        '200' => $this->jsonResponse('Bulk user status update summary (`StandardApiEnvelope`)', 'BulkUpdateUserStatusEnvelopeResponse'),
+                        '401' => $this->errorRef('StandardUnauthorized'),
+                        '403' => $this->errorRef('StandardForbidden'),
                         '422' => $this->errorRef('StandardValidationError'),
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
@@ -3058,6 +3244,284 @@ class AttendChainOpenApiBuilder
                     ],
                 ]
             ),
+            'AuditChainHealthEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Blockchain Health Retrieved',
+                'Blockchain ledger health probe and audit summary retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'driver' => ['type' => 'string', 'enum' => ['http', 'embedded'], 'example' => 'http'],
+                        'provider' => ['type' => 'string', 'example' => 'local_blockchain_api'],
+                        'base_url' => ['type' => 'string', 'nullable' => true, 'example' => 'http://127.0.0.1:8545'],
+                        'allowed_hosts' => ['type' => 'array', 'items' => ['type' => 'string'], 'example' => ['127.0.0.1', 'localhost']],
+                        'reachable' => ['type' => 'boolean', 'example' => true],
+                        'status' => ['type' => 'string', 'enum' => ['healthy', 'degraded', 'unreachable'], 'example' => 'healthy'],
+                        'service' => ['type' => 'string', 'nullable' => true, 'example' => 'attendchain-local-blockchain'],
+                        'ledger_exists' => ['type' => 'boolean', 'nullable' => true, 'example' => true],
+                        'block_count' => ['type' => 'integer', 'nullable' => true, 'example' => 12],
+                        'head_hash' => ['type' => 'string', 'nullable' => true],
+                        'chain_valid' => ['type' => 'boolean', 'nullable' => true, 'example' => true],
+                        'latency_ms' => ['type' => 'integer', 'example' => 4],
+                        'error' => ['type' => 'string', 'nullable' => true, 'example' => null],
+                        'db_summary' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'total_logs' => ['type' => 'integer', 'example' => 12],
+                                'anchored_logs' => ['type' => 'integer', 'example' => 11],
+                                'unanchored_logs' => ['type' => 'integer', 'example' => 1],
+                                'tampered_logs' => ['type' => 'integer', 'example' => 0],
+                                'pending_logs' => ['type' => 'integer', 'example' => 0],
+                                'verified_logs' => ['type' => 'integer', 'example' => 11],
+                                'failed_logs' => ['type' => 'integer', 'example' => 0],
+                            ],
+                        ],
+                        'checked_at' => ['type' => 'string', 'format' => 'date-time'],
+                    ],
+                ]
+            ),
+            'SummarizeAuditLogRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'tier' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['fast', 'deep'],
+                        'default' => 'fast',
+                        'description' => 'Optional AI model tier: `fast` (`gemini-3.5-flash-lite`, thinking=`MINIMAL`) or `deep` (`gemma-4-31b-it`, thinking=`HIGH`). Defaults to `fast`.',
+                        'example' => 'fast',
+                    ],
+                ],
+            ],
+            'AuditLogSummarizeEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Summary Regenerated',
+                'Audit log narrative summary regenerated successfully.',
+                [
+                    'allOf' => [
+                        ['$ref' => '#/components/schemas/AuditLogItem'],
+                        [
+                            'type' => 'object',
+                            'properties' => [
+                                'tier' => ['type' => 'string', 'enum' => ['fast', 'deep'], 'example' => 'fast'],
+                            ],
+                        ],
+                    ],
+                ]
+            ),
+            'AuditAiDigestRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'module' => ['type' => 'string', 'nullable' => true, 'maxLength' => 60, 'example' => 'attendance'],
+                    'event_type' => ['type' => 'string', 'nullable' => true, 'maxLength' => 80, 'example' => 'attendance_recorded'],
+                    'verification_status' => ['type' => 'string', 'nullable' => true, 'enum' => Log::VERIFICATION_STATUSES],
+                    'actor_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'example' => 1],
+                    'date_from' => ['type' => 'string', 'nullable' => true, 'format' => 'date', 'example' => '2026-12-01'],
+                    'date_to' => ['type' => 'string', 'nullable' => true, 'format' => 'date', 'example' => '2026-12-07'],
+                    'search' => ['type' => 'string', 'nullable' => true, 'maxLength' => 120, 'example' => 'BMIT3173'],
+                    'tier' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['fast', 'deep'],
+                        'default' => 'deep',
+                        'description' => 'AI model tier: `fast` (`gemini-3.5-flash-lite` `MINIMAL`) or `deep` (`gemma-4-31b-it` `HIGH`). Defaults to `deep`.',
+                        'example' => 'deep',
+                    ],
+                    'limit' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'maximum' => 100, 'default' => 60, 'example' => 60],
+                ],
+            ],
+            'AuditForensicHashReference' => [
+                'type' => 'object',
+                'properties' => [
+                    'log_id' => ['type' => 'integer', 'example' => 1],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'module' => ['type' => 'string', 'example' => 'attendance'],
+                    'event_type' => ['type' => 'string', 'example' => 'attendance_recorded'],
+                    'actor_role' => ['type' => 'string', 'nullable' => true, 'example' => 'tutor'],
+                    'verification_status' => ['type' => 'string', 'enum' => Log::VERIFICATION_STATUSES, 'example' => Log::VERIFICATION_VERIFIED],
+                    'payload_hash' => ['type' => 'string', 'nullable' => true],
+                    'blockchain_tx_hash' => ['type' => 'string', 'nullable' => true],
+                ],
+            ],
+            'AuditAiDigestEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit AI Digest Generated',
+                'AI forensic compliance digest generated successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'executive_summary' => ['type' => 'string'],
+                        'attendance_overview' => ['type' => 'string'],
+                        'highlights' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        'risk_signals' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'severity' => ['type' => 'string', 'enum' => ['low', 'medium', 'high', 'critical']],
+                                    'title' => ['type' => 'string'],
+                                    'detail' => ['type' => 'string'],
+                                    'log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                                ],
+                            ],
+                        ],
+                        'recommendations' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        'referenced_hashes' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/AuditForensicHashReference'],
+                        ],
+                        'stats_snapshot' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'analyzed_count' => ['type' => 'integer', 'example' => 15],
+                                'total_matching' => ['type' => 'integer', 'example' => 15],
+                                'by_module' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+                                'by_status' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+                                'by_event_type' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+                                'date_from' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                                'date_to' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                            ],
+                        ],
+                        'tier' => ['type' => 'string', 'enum' => ['fast', 'deep'], 'example' => 'deep'],
+                        'model_used' => ['type' => 'string', 'example' => 'gemma-4-31b-it'],
+                        'thinking_level' => ['type' => 'string', 'example' => 'HIGH'],
+                        'ai_provider' => ['type' => 'string', 'example' => 'gemini'],
+                        'fallback_reason' => ['type' => 'string', 'nullable' => true],
+                        'generated_at' => ['type' => 'string', 'format' => 'date-time'],
+                    ],
+                ]
+            ),
+            'AuditAiInvestigateRequestPayload' => [
+                'type' => 'object',
+                'properties' => [
+                    'log_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Optional target log ID for single-log + neighbor segment investigation; omit for global chain scan.', 'example' => 1],
+                    'module' => ['type' => 'string', 'nullable' => true, 'maxLength' => 60, 'example' => 'attendance'],
+                    'event_type' => ['type' => 'string', 'nullable' => true, 'maxLength' => 80],
+                    'verification_status' => ['type' => 'string', 'nullable' => true, 'enum' => Log::VERIFICATION_STATUSES],
+                    'date_from' => ['type' => 'string', 'nullable' => true, 'format' => 'date'],
+                    'date_to' => ['type' => 'string', 'nullable' => true, 'format' => 'date'],
+                    'tier' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['fast', 'deep'],
+                        'default' => 'deep',
+                        'description' => 'AI model tier: `fast` (`gemini-3.5-flash-lite` `MINIMAL`) or `deep` (`gemma-4-31b-it` `HIGH`). Defaults to `deep`.',
+                        'example' => 'deep',
+                    ],
+                    'limit' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'maximum' => 100, 'default' => 60, 'example' => 60],
+                ],
+            ],
+            'AuditAiInvestigateEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit Forensic Investigation Completed',
+                'Forensic investigation completed successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'scope' => ['type' => 'string', 'enum' => ['single_log', 'chain_scan'], 'example' => 'single_log'],
+                        'target_log_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                        'overall_severity' => ['type' => 'string', 'enum' => ['low', 'medium', 'high', 'critical'], 'example' => 'low'],
+                        'summary' => ['type' => 'string'],
+                        'root_cause_hypotheses' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        'anomalies' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'type' => ['type' => 'string', 'example' => 'tampered_log'],
+                                    'severity' => ['type' => 'string', 'enum' => ['low', 'medium', 'high', 'critical']],
+                                    'description' => ['type' => 'string'],
+                                    'log_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                                    'hashes' => ['type' => 'array', 'items' => ['type' => 'string']],
+                                ],
+                            ],
+                        ],
+                        'affected_chain_segment' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'log_id' => ['type' => 'integer'],
+                                    'module' => ['type' => 'string'],
+                                    'event_type' => ['type' => 'string'],
+                                    'verification_status' => ['type' => 'string', 'enum' => Log::VERIFICATION_STATUSES],
+                                    'payload_hash' => ['type' => 'string', 'nullable' => true],
+                                    'previous_hash' => ['type' => 'string', 'nullable' => true],
+                                    'blockchain_tx_hash' => ['type' => 'string', 'nullable' => true],
+                                    'chain_link_intact' => ['type' => 'boolean', 'nullable' => true],
+                                ],
+                            ],
+                        ],
+                        'remediation_steps' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        'tier' => ['type' => 'string', 'enum' => ['fast', 'deep'], 'example' => 'deep'],
+                        'model_used' => ['type' => 'string', 'example' => 'gemma-4-31b-it'],
+                        'thinking_level' => ['type' => 'string', 'example' => 'HIGH'],
+                        'ai_provider' => ['type' => 'string', 'example' => 'gemini'],
+                        'fallback_reason' => ['type' => 'string', 'nullable' => true],
+                        'generated_at' => ['type' => 'string', 'format' => 'date-time'],
+                    ],
+                ]
+            ),
+            'AuditAiAskRequestPayload' => [
+                'type' => 'object',
+                'required' => ['question'],
+                'properties' => [
+                    'question' => ['type' => 'string', 'minLength' => 3, 'maxLength' => 500, 'example' => 'Which audit logs failed verification or show manual attendance overrides?'],
+                    'module' => ['type' => 'string', 'nullable' => true, 'maxLength' => 60],
+                    'event_type' => ['type' => 'string', 'nullable' => true, 'maxLength' => 80],
+                    'verification_status' => ['type' => 'string', 'nullable' => true, 'enum' => Log::VERIFICATION_STATUSES],
+                    'date_from' => ['type' => 'string', 'nullable' => true, 'format' => 'date'],
+                    'date_to' => ['type' => 'string', 'nullable' => true, 'format' => 'date'],
+                    'tier' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['fast', 'deep'],
+                        'default' => 'deep',
+                        'description' => 'AI model tier: `fast` (`gemini-3.5-flash-lite` `MINIMAL`) or `deep` (`gemma-4-31b-it` `HIGH`). Defaults to `deep`.',
+                        'example' => 'deep',
+                    ],
+                    'limit' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'maximum' => 80, 'default' => 50, 'example' => 50],
+                ],
+            ],
+            'AuditForensicCitationItem' => [
+                'type' => 'object',
+                'properties' => [
+                    'log_id' => ['type' => 'integer', 'example' => 1],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'module' => ['type' => 'string', 'example' => 'attendance'],
+                    'event_type' => ['type' => 'string', 'example' => 'attendance_recorded'],
+                    'actor_role' => ['type' => 'string', 'nullable' => true, 'example' => 'tutor'],
+                    'verification_status' => ['type' => 'string', 'enum' => Log::VERIFICATION_STATUSES, 'example' => Log::VERIFICATION_VERIFIED],
+                    'summary' => ['type' => 'string'],
+                    'payload_hash' => ['type' => 'string', 'nullable' => true],
+                    'blockchain_tx_hash' => ['type' => 'string', 'nullable' => true],
+                ],
+            ],
+            'AuditAiAskEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Audit AI Query Answered',
+                'Grounded forensic audit Q&A response generated successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'question' => ['type' => 'string'],
+                        'answer' => ['type' => 'string'],
+                        'confidence' => ['type' => 'string', 'enum' => ['high', 'medium', 'low'], 'example' => 'high'],
+                        'citations' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/AuditForensicCitationItem'],
+                        ],
+                        'limitations' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        'analyzed_count' => ['type' => 'integer', 'example' => 20],
+                        'tier' => ['type' => 'string', 'enum' => ['fast', 'deep'], 'example' => 'deep'],
+                        'model_used' => ['type' => 'string', 'example' => 'gemma-4-31b-it'],
+                        'thinking_level' => ['type' => 'string', 'example' => 'HIGH'],
+                        'ai_provider' => ['type' => 'string', 'example' => 'gemini'],
+                        'fallback_reason' => ['type' => 'string', 'nullable' => true],
+                        'generated_at' => ['type' => 'string', 'format' => 'date-time'],
+                    ],
+                ]
+            ),
 
             // --- Module 7: User Management & Parent-Student Linking ---
             'UserProfileItem' => [
@@ -3366,6 +3830,223 @@ class AttendChainOpenApiBuilder
                         'parent_user_id' => ['type' => 'integer', 'example' => 3],
                         'student_id' => ['type' => 'integer', 'example' => 1],
                         'linked' => ['type' => 'boolean', 'example' => false],
+                    ],
+                ]
+            ),
+            'UserStatsEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'User Statistics Retrieved',
+                'Aggregated user account and parent-student linking statistics retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'total_users' => ['type' => 'integer', 'example' => 25],
+                        'by_role' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'admin' => ['type' => 'integer', 'example' => 2],
+                                'tutor' => ['type' => 'integer', 'example' => 5],
+                                'student' => ['type' => 'integer', 'example' => 14],
+                                'parent' => ['type' => 'integer', 'example' => 4],
+                            ],
+                            'additionalProperties' => ['type' => 'integer'],
+                        ],
+                        'by_status' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'active' => ['type' => 'integer', 'example' => 22],
+                                'pending' => ['type' => 'integer', 'example' => 2],
+                                'suspended' => ['type' => 'integer', 'example' => 1],
+                            ],
+                            'additionalProperties' => ['type' => 'integer'],
+                        ],
+                        'google_linked_count' => ['type' => 'integer', 'example' => 12],
+                        'api_token_enabled_count' => ['type' => 'integer', 'example' => 6],
+                        'active_last_7_days_count' => ['type' => 'integer', 'example' => 15],
+                        'parent_student_links_count' => ['type' => 'integer', 'example' => 4],
+                        'pending_parent_invitations_count' => ['type' => 'integer', 'example' => 2],
+                    ],
+                ]
+            ),
+            'UserOptionsEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'User Provisioning Options Retrieved',
+                'Role, status, academic catalog, and parent-student linking options retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'roles' => ['type' => 'array', 'items' => ['type' => 'string'], 'example' => ['admin', 'tutor', 'student', 'parent']],
+                        'statuses' => ['type' => 'array', 'items' => ['type' => 'string'], 'example' => ['active', 'pending', 'suspended']],
+                        'faculties' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'integer', 'example' => 1],
+                                    'code' => ['type' => 'string', 'example' => 'FOCS'],
+                                    'name' => ['type' => 'string', 'example' => 'Faculty of Computing and Information Technology'],
+                                    'source' => ['type' => 'string', 'example' => 'local_eloquent'],
+                                ],
+                            ],
+                        ],
+                        'cohorts' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'integer', 'example' => 1],
+                                    'intake_code' => ['type' => 'string', 'example' => '202506'],
+                                    'programme_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'programme_code' => ['type' => 'string', 'example' => 'RDS'],
+                                    'programme_name' => ['type' => 'string', 'example' => 'Bachelor of Computer Science (Data Science)'],
+                                    'faculty_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'faculty_code' => ['type' => 'string', 'example' => 'FOCS'],
+                                    'label' => ['type' => 'string', 'example' => 'RDS · 202506 (FOCS)'],
+                                    'source' => ['type' => 'string', 'example' => 'local_eloquent'],
+                                ],
+                            ],
+                        ],
+                        'students' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'integer', 'example' => 1],
+                                    'user_id' => ['type' => 'integer', 'nullable' => true, 'example' => 10],
+                                    'student_number' => ['type' => 'string', 'example' => '25WMR09804'],
+                                    'name' => ['type' => 'string', 'example' => 'Tan Wei Lun'],
+                                    'email' => ['type' => 'string', 'format' => 'email', 'nullable' => true, 'example' => 'student.tan@tarc.edu.my'],
+                                    'cohort_id' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                ],
+                            ],
+                        ],
+                        'parents' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'integer', 'example' => 3],
+                                    'name' => ['type' => 'string', 'example' => 'Mr. Lim Kok Wing'],
+                                    'email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
+                                    'status' => ['type' => 'string', 'enum' => ['active', 'pending', 'suspended'], 'example' => 'active'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ]
+            ),
+            'BulkUpdateUserStatusRequestPayload' => [
+                'type' => 'object',
+                'required' => ['user_ids', 'status'],
+                'properties' => [
+                    'user_ids' => [
+                        'type' => 'array',
+                        'minItems' => 1,
+                        'maxItems' => 100,
+                        'uniqueItems' => true,
+                        'items' => ['type' => 'integer', 'minimum' => 1],
+                        'example' => [2, 3, 4],
+                    ],
+                    'status' => ['type' => 'string', 'enum' => ['active', 'pending', 'suspended'], 'example' => 'suspended'],
+                    'reason' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'Semester end account suspension'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'BulkUpdateUserStatusEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Bulk User Status Updated',
+                'Eligible user account statuses updated and audited successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'updated_count' => ['type' => 'integer', 'example' => 2],
+                        'unchanged_count' => ['type' => 'integer', 'example' => 1],
+                        'target_status' => ['type' => 'string', 'enum' => ['active', 'pending', 'suspended'], 'example' => 'suspended'],
+                        'updated_user_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'example' => [2, 3]],
+                        'unchanged_user_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'example' => [4]],
+                    ],
+                ]
+            ),
+            'DirectParentLinkRequestPayload' => [
+                'type' => 'object',
+                'required' => ['parent_user_id', 'student_id'],
+                'properties' => [
+                    'parent_user_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 3],
+                    'student_id' => ['type' => 'integer', 'minimum' => 1, 'example' => 1],
+                    'note' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'Verified guardian documentation at Faculty Office'],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
+                ],
+            ],
+            'DirectParentLinkEnvelopeResponse' => $this->standardEnvelopeSchema(
+                201,
+                'Parent-Student Link Created',
+                'Parent-student link created directly by administrator and recorded in the audit ledger.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'linked' => ['type' => 'boolean', 'example' => true],
+                        'parent_user_id' => ['type' => 'integer', 'example' => 3],
+                        'parent_name' => ['type' => 'string', 'example' => 'Mr. Lim Kok Wing'],
+                        'parent_email' => ['type' => 'string', 'format' => 'email', 'example' => 'parent.lim@tarc.edu.my'],
+                        'student_id' => ['type' => 'integer', 'example' => 1],
+                        'student_number' => ['type' => 'string', 'example' => '25WMR09804'],
+                        'student_name' => ['type' => 'string', 'example' => 'Lim Jia Wei'],
+                        'note' => ['type' => 'string', 'nullable' => true],
+                        'linked_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                        'student' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'id' => ['type' => 'integer', 'example' => 1],
+                                'student_number' => ['type' => 'string', 'example' => '25WMR09804'],
+                                'name' => ['type' => 'string', 'example' => 'Lim Jia Wei'],
+                                'email' => ['type' => 'string', 'format' => 'email', 'nullable' => true],
+                            ],
+                        ],
+                        'notifications' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'parent' => ['type' => 'object', 'nullable' => true],
+                                'student' => ['type' => 'object', 'nullable' => true],
+                            ],
+                        ],
+                    ],
+                ]
+            ),
+            'ParentLinkInvitationListItem' => [
+                'type' => 'object',
+                'description' => 'Sanitized paginated ParentLinkInvitation record (`code_hash` hidden, effective expiry computed as `status`).',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'example' => 1],
+                    'student_id' => ['type' => 'integer', 'example' => 4],
+                    'student_number' => ['type' => 'string', 'nullable' => true, 'example' => '25WMR09804'],
+                    'student_name' => ['type' => 'string', 'nullable' => true, 'example' => 'Tan Wei Lun'],
+                    'parent_email' => ['type' => 'string', 'format' => 'email', 'nullable' => true, 'example' => 'parent.tan@tarc.edu.my'],
+                    'code_prefix' => ['type' => 'string', 'example' => 'ATT-DEMO'],
+                    'masked_code' => ['type' => 'string', 'example' => 'ATT-DEMO********'],
+                    'status' => ['type' => 'string', 'enum' => ParentLinkInvitation::STATUSES, 'example' => ParentLinkInvitation::STATUS_PENDING],
+                    'raw_status' => ['type' => 'string', 'enum' => ParentLinkInvitation::STATUSES, 'example' => ParentLinkInvitation::STATUS_PENDING],
+                    'expires_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'accepted_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'revoked_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'created_at' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                    'created_by_user_id' => ['type' => 'integer', 'example' => 1],
+                    'accepted_by_parent_user_id' => ['type' => 'integer', 'nullable' => true],
+                ],
+            ],
+            'ParentLinkInvitationIndexEnvelopeResponse' => $this->standardEnvelopeSchema(
+                200,
+                'Parent Link Invitations Retrieved',
+                'Scoped parent-student link invitations retrieved successfully.',
+                [
+                    'type' => 'object',
+                    'properties' => [
+                        'invitations' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/ParentLinkInvitationListItem'],
+                        ],
+                        'pagination' => ['$ref' => '#/components/schemas/StandardPaginationMeta'],
                     ],
                 ]
             ),

@@ -24,9 +24,24 @@ class RuleBasedLogSummarizerAdapter implements AiLogSummarizerInterface
     /**
      * {@inheritDoc}
      */
-    public function summarize(array $redactedLogPayload, string $blockchainHash): AiSummaryResult
-    {
-        $summary = $this->narrator->narrateAuditRecord($redactedLogPayload, $blockchainHash);
+    public function summarize(
+        array $redactedLogPayload,
+        string|array $blockchainHash = '',
+        array $options = [],
+    ): AiSummaryResult {
+        if (is_array($blockchainHash)) {
+            $options = $blockchainHash;
+            $resolvedHash = trim((string) (
+                $redactedLogPayload['blockchain_tx_hash']
+                ?? $redactedLogPayload['payload_hash']
+                ?? ''
+            ));
+        } else {
+            $resolvedHash = $blockchainHash;
+        }
+
+        $tier = strtolower(trim((string) ($options['tier'] ?? 'fast'))) === 'deep' ? 'deep' : 'fast';
+        $summary = $this->narrator->narrateAuditRecord($redactedLogPayload, $resolvedHash);
 
         return new AiSummaryResult(
             summary: $summary,
@@ -36,6 +51,8 @@ class RuleBasedLogSummarizerAdapter implements AiLogSummarizerInterface
             error: null,
             metadata: [
                 'deterministic' => true,
+                'tier' => $tier,
+                'thinking_level' => 'NONE',
             ],
         );
     }

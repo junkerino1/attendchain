@@ -12,7 +12,10 @@ return [
         'driver' => env('ATTENDCHAIN_BLOCKCHAIN_DRIVER', 'embedded'),
         'base_url' => env('ATTENDCHAIN_BLOCKCHAIN_URL', 'http://127.0.0.1:8545'),
         'api_key' => env('ATTENDCHAIN_BLOCKCHAIN_API_KEY', 'attendchain-local-chain-key'),
-        'allowed_hosts' => ['127.0.0.1', 'localhost'],
+        'allowed_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('ATTENDCHAIN_BLOCKCHAIN_ALLOWED_HOSTS', '127.0.0.1,localhost'))
+        ))),
         'timeout_seconds' => (int) env('ATTENDCHAIN_BLOCKCHAIN_TIMEOUT', 5),
         'embedded_ledger_path' => env(
             'ATTENDCHAIN_BLOCKCHAIN_LEDGER_PATH',
@@ -20,13 +23,29 @@ return [
         ),
     ],
 
+    'auto_audit' => [
+        'enabled' => (bool) env('ATTENDCHAIN_AUTO_AUDIT_ENABLED', true),
+    ],
+
     'ai' => [
         'driver' => env('ATTENDCHAIN_AI_DRIVER', 'rule_based'),
         'gemini_api_key' => env('GEMINI_API_KEY', ''),
-        'gemini_model' => env('GEMINI_MODEL', 'gemini-2.0-flash'),
+        'gemini_model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+        'gemini_fast_model' => env('GEMINI_FAST_MODEL', env('GEMINI_MODEL', 'gemini-3.5-flash-lite')),
+        'gemini_fast_thinking_level' => env('GEMINI_FAST_THINKING_LEVEL', 'MINIMAL'),
+        'gemini_deep_model' => env('GEMINI_DEEP_MODEL', 'gemma-4-31b-it'),
+        'gemini_deep_thinking_level' => env('GEMINI_DEEP_THINKING_LEVEL', 'HIGH'),
+        'gemini_enable_google_search' => (bool) env('GEMINI_ENABLE_GOOGLE_SEARCH', false),
         'gemini_base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com'),
-        'allowed_hosts' => ['generativelanguage.googleapis.com', '127.0.0.1', 'localhost'],
-        'timeout_seconds' => (int) env('ATTENDCHAIN_AI_TIMEOUT', 8),
+        'allowed_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('ATTENDCHAIN_AI_ALLOWED_HOSTS', 'generativelanguage.googleapis.com,127.0.0.1,localhost'))
+        ))),
+        'timeout_seconds' => (int) env('ATTENDCHAIN_AI_TIMEOUT', 12),
+        'deep_timeout_seconds' => (int) env('ATTENDCHAIN_AI_DEEP_TIMEOUT', 45),
+        'max_output_tokens_fast' => (int) env('GEMINI_MAX_OUTPUT_TOKENS_FAST', 320),
+        'max_output_tokens_deep' => (int) env('GEMINI_MAX_OUTPUT_TOKENS_DEEP', 2048),
+        'retry_times' => (int) env('ATTENDCHAIN_AI_RETRIES', 1),
     ],
 
     'security' => [

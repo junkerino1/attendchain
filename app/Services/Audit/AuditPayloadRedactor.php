@@ -21,6 +21,8 @@ class AuditPayloadRedactor
         'passwd',
         'pwd',
         'token',
+        'qr_token',
+        'qr_payload',
         'secret',
         'authorization',
         'api_token_hash',
@@ -30,8 +32,18 @@ class AuditPayloadRedactor
         'remember_token',
         'cookie',
         'otp',
+        'totp',
         'pin_code',
+        'verification_code',
+        'invite_code',
+        'plain_code',
+        'raw_code',
         'ssn',
+    ];
+
+    /** @var list<string> */
+    private const EXACT_OR_SEGMENT_SENSITIVE_TOKENS = [
+        'pin',
     ];
 
     /** @var list<string> */
@@ -44,7 +56,7 @@ class AuditPayloadRedactor
         '/\b(system|assistant|developer)\s*:/i',
         '/<\|[^|]{1,64}\|>/',
         '/```\s*(system|prompt|instructions?)/i',
-        '/<<<\s*AUDIT_EVENT_JSON|AUDIT_EVENT_JSON\s*>>>/i',
+        '/<<<\s*(AUDIT_EVENT_JSON|AUDIT_CONTEXT_JSON|FORENSICS_CONTEXT_JSON|USER_QUESTION)|(AUDIT_EVENT_JSON|AUDIT_CONTEXT_JSON|FORENSICS_CONTEXT_JSON|USER_QUESTION)\s*>>>/i',
     ];
 
     /**
@@ -91,6 +103,14 @@ class AuditPayloadRedactor
     }
 
     /**
+     * Sanitize a natural-language AI prompt/question while preserving legitimate semantic text.
+     */
+    public function sanitizeFreeText(string $input, int $maxLength = 500): string
+    {
+        return $this->sanitizeText($input, $maxLength, true);
+    }
+
+    /**
      * Determine whether an array key refers to sensitive credential/secret material.
      */
     public function isSensitiveKey(string $key): bool
@@ -102,6 +122,15 @@ class AuditPayloadRedactor
 
         foreach (self::SENSITIVE_KEY_TOKENS as $sensitiveToken) {
             if ($normalized === $sensitiveToken || str_contains($normalized, $sensitiveToken)) {
+                return true;
+            }
+        }
+
+        foreach (self::EXACT_OR_SEGMENT_SENSITIVE_TOKENS as $exactToken) {
+            if (
+                $normalized === $exactToken
+                || preg_match('/(^|[_\-.])'.preg_quote($exactToken, '/').'([_\-.]|$)/', $normalized) === 1
+            ) {
                 return true;
             }
         }
