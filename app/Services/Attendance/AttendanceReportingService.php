@@ -137,6 +137,9 @@ class AttendanceReportingService
     {
         // Aggregate the complete authorised record set before applying the consumer's row limit.
         $records = $this->records($actor, $internal, array_diff_key($filters, array_flip(['outcome', 'verification_status'])))->orderBy('id')->get();
+        if ($filters['official_only'] ?? false) {
+            $records = $records->filter(fn ($record) => AttendanceSampleDataService::provenance($record->academic_snapshot) === null && $this->reportable($record));
+        }
         $offerings = CourseOffering::with(['course', 'academicTerm'])
             ->whereIn('id', $records->map(fn ($r) => $r->academic_snapshot['course_offering_id'])->unique())->get()->keyBy('id');
         $sessions = $this->visibleSessions($actor, $internal, $filters)->with('timetableSlot')->get();
@@ -187,11 +190,13 @@ class AttendanceReportingService
         $unrecorded = $unrecordedSessions->count();
         $limit = (int) ($filters['limit'] ?? 100);
 
-        return ['source' => 'module2_api', 'records' => $rows->take($limit)->all(), 'recent_sessions' => $recent->take($limit)->all(),
+        $page = (int) ($filters['page'] ?? 1);
+
+        return ['source' => 'module2_api', 'records' => $rows->forPage($page, $limit)->values()->all(), 'recent_sessions' => $recent->take($limit)->all(),
             'diagnostics' => ['unrecorded_sessions' => $unrecorded, 'unrecorded_scope' => 'authorised non-cancelled published academic sessions without a frozen roster',
                 'pending_verification_sessions' => $records->filter(fn ($r) => ! $this->reportable($r) && $r->classSession->status !== 'cancelled')->pluck('class_session_id')->unique()->count(),
                 'reportable_sessions' => $records->filter(fn ($r) => $this->reportable($r))->pluck('class_session_id')->unique()->count()],
-            'pagination' => ['limit' => $limit, 'total_groups' => $rows->count(), 'truncated' => $rows->count() > $limit]];
+            'pagination' => ['limit' => $limit, 'current_page' => $page, 'last_page' => max(1, (int) ceil($rows->count() / $limit)), 'total_groups' => $rows->count(), 'truncated' => $rows->count() > $limit]];
     }
 
     /** Complete student-only aggregation, independent of history pagination and consumer row limits. */

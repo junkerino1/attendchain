@@ -31,7 +31,7 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
     public function getLeaveAndReplacementTrends(AnalyticsFilter $filter): array
     {
         if (request()->user()?->getRawOriginal('role') === 'tutor') {
-            if (! $this->apiProxy->isModuleHttpEnabled('leave') && $this->hasLiveModule3Records()) {
+            if (! $this->apiProxy->isModuleHttpEnabled('leave') && $this->hasModule3Tables()) {
                 return $this->buildTutorScopedTrends($filter);
             }
 
@@ -44,7 +44,7 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             }
         }
 
-        if (Schema::hasTable('leave_requests') && Schema::hasTable('leave_quotas') && Schema::hasTable('class_replacement_requests')) {
+        if ($this->hasModule3Tables()) {
             /** @var LeaveManagementService $leaveService */
             $leaveService = app(LeaveManagementService::class);
 
@@ -152,7 +152,7 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             }
         }
 
-        if (Schema::hasTable('leave_requests') && Schema::hasTable('leave_quotas') && Schema::hasTable('class_replacement_requests')) {
+        if ($this->hasModule3Tables()) {
             /** @var LeaveManagementService $leaveService */
             $leaveService = app(LeaveManagementService::class);
 
@@ -188,15 +188,9 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
         ];
     }
 
-    private function hasLiveModule3Records(): bool
+    private function hasModule3Tables(): bool
     {
-        if (! Schema::hasTable('leave_requests') || ! Schema::hasTable('leave_quotas')) {
-            return false;
-        }
-
-        return LeaveRequest::query()->exists()
-            || LeaveQuota::query()->exists()
-            || (Schema::hasTable('class_replacement_requests') && ClassReplacementRequest::query()->exists());
+        return Schema::hasTable('leave_requests') && Schema::hasTable('leave_quotas') && Schema::hasTable('class_replacement_requests');
     }
 
     /**

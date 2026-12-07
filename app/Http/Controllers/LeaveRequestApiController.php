@@ -23,12 +23,14 @@ use App\Models\Student;
 use App\Models\Tutor;
 use App\DTOs\AnalyticsFilter;
 use App\Services\Leave\LeaveManagementService;
+use App\Services\Storage\S3MediaStorageService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LeaveRequestApiController extends Controller
 {
@@ -137,17 +139,29 @@ class LeaveRequestApiController extends Controller
     /**
      * Serve the uploaded supporting attachment file inline after enforcing LeaveRequestPolicy::view (BOLA check).
      */
-    public function downloadAttachment(LeaveRequest $leaveRequest): BinaryFileResponse|JsonResponse
+    public function downloadAttachment(LeaveRequest $leaveRequest): StreamedResponse|BinaryFileResponse|JsonResponse
     {
         Gate::authorize('view', $leaveRequest);
 
         $path = (string) ($leaveRequest->attachment_reference ?? '');
+        $configuredDisk = (string) config('attendchain.storage.attachments_disk', config('filesystems.default', 'local'));
+        $metaDisk = is_array($leaveRequest->metadata) ? ($leaveRequest->metadata['attachment']['disk'] ?? null) : null;
+        $disk = is_string($metaDisk) && $metaDisk !== '' ? $metaDisk : $configuredDisk;
+
+        $exists = false;
         if (
-            $path === ''
-            || ! str_starts_with($path, 'leave-attachments/')
-            || str_contains($path, '..')
-            || ! Storage::disk('local')->exists($path)
+            $path !== ''
+            && str_starts_with($path, 'leave-attachments/')
+            && ! str_contains($path, '..')
         ) {
+            try {
+                $exists = Storage::disk($disk)->exists($path);
+            } catch (\Throwable) {
+                $exists = false;
+            }
+        }
+
+        if (! $exists) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'No uploaded supporting attachment file exists for this leave application.',
@@ -155,19 +169,16 @@ class LeaveRequestApiController extends Controller
         }
 
         $safeName = basename((string) ($leaveRequest->attachment_name ?: $path));
-        $absolutePath = Storage::disk('local')->path($path);
         $mimeType = is_array($leaveRequest->metadata)
             ? ($leaveRequest->metadata['attachment']['mime_type'] ?? null)
             : null;
 
-        $headers = [
-            'Content-Disposition' => 'inline; filename="' . str_replace('"', '', $safeName) . '"',
-        ];
-        if (is_string($mimeType) && $mimeType !== '') {
-            $headers['Content-Type'] = $mimeType;
-        }
-
-        return response()->file($absolutePath, $headers);
+        return app(S3MediaStorageService::class)->streamFile(
+            disk: $disk,
+            path: $path,
+            downloadName: $safeName,
+            mimeType: is_string($mimeType) ? $mimeType : null,
+        );
     }
 
     public function approve(ReviewLeaveRequest $request, LeaveRequest $leaveRequest): JsonResponse

@@ -41,6 +41,10 @@ class AnalyticsStrategyAndSanitizerTest extends TestCase
         $this->assertGreaterThan(0, count($turnUp->rows));
         $this->assertArrayHasKey('overall_turn_up_rate', $turnUp->summary);
 
+        $limited = $context->useStrategy('turn_up')->execute(new AnalyticsFilter(limit: 1));
+        $this->assertCount(1, $limited->rows);
+        $this->assertSame($turnUp->summary, $limited->summary);
+
         $lowRisk = $context->useStrategy('low_attendance')->execute($filter);
         $this->assertSame('low_attendance', $lowRisk->strategyKey);
         $this->assertGreaterThan(0, count($lowRisk->rows));

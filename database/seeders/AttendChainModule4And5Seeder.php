@@ -81,6 +81,8 @@ class AttendChainModule4And5Seeder extends Seeder
             ['name' => 'Faculty of Computing and Information Technology']
         );
 
+        $adminUser->admin()->firstOrCreate([], ['faculty_id' => $focs->id, 'staff_number' => 'M45-DEMO-ADMIN']);
+
         $programme = Programme::query()->firstOrCreate(
             ['code' => 'RSD'],
             ['faculty_id' => $focs->id, 'name' => 'Bachelor of Information Technology (Software Systems Development)']

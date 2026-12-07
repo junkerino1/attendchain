@@ -12,6 +12,7 @@ namespace App\Services\Notifications;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Events\AcademicEvent;
 use App\Mail\AttendChainAlertMail;
+use App\Models\AcademicTerm;
 use App\Models\AnalyticsAlertPolicy;
 use App\Models\CourseOffering;
 use App\Models\LowAttendanceAlertLog;
@@ -235,11 +236,16 @@ class NotificationDispatchService
         $resolvedTermId = $academicTermId ?? $courseOffering?->academic_term_id;
         $courseCode = $courseOffering?->course?->code ?? $courseOffering?->offering_code;
         $courseName = $courseOffering?->course?->name;
-        $termCode = $courseOffering?->academicTerm?->code;
+        $termCode = $courseOffering?->academicTerm?->code
+            ?? ($resolvedTermId !== null ? AcademicTerm::query()->whereKey($resolvedTermId)->value('code') : null);
 
         $targetLabel = $courseCode
             ? ($courseName ? "{$courseCode} - {$courseName}" : $courseCode)
             : ($groupLabel ?: 'Academic Cohort');
+
+        $groupSuffix = ($groupLabel !== null && $groupLabel !== '' && $groupLabel !== $targetLabel)
+            ? " [Group: {$groupLabel}]"
+            : '';
 
         $subject = "Enrolment Confirmed: {$student->student_number} ({$targetLabel})";
         $message = sprintf(
@@ -247,7 +253,7 @@ class NotificationDispatchService
             $student->name,
             $student->student_number,
             $targetLabel,
-            $groupLabel ? " [Group: {$groupLabel}]" : '',
+            $groupSuffix,
             $termCode ? " for term {$termCode}" : ''
         );
 

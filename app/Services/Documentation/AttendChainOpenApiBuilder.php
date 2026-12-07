@@ -27,6 +27,20 @@ class AttendChainOpenApiBuilder
      */
     public function build(string $serverUrl): array
     {
+        $attendance = json_decode(file_get_contents(base_path('docs/module2/openapi.json')), true, flags: JSON_THROW_ON_ERROR);
+        $attendancePaths = [];
+        foreach ($attendance['paths'] as $path => $methods) {
+            foreach ($methods as $method => $operation) {
+                $operation['tags'] = ['12. Attendance Recording & Verification'];
+                foreach ($operation['security'] ?? [] as $index => $security) {
+                    if (isset($security['bearerAuth'])) {
+                        $operation['security'][$index] = ['BearerAuth' => []];
+                    }
+                }
+                $attendancePaths['/api'.$path][$method] = $operation;
+            }
+        }
+
         return [
             'openapi' => '3.0.3',
             'info' => $this->buildInfo(),
@@ -50,10 +64,11 @@ class AttendChainOpenApiBuilder
                 $this->buildBlockchainAuditPaths(),
                 $this->buildUserAndParentLinkPaths(),
                 AcademicApiPaths::build(),
+                $attendancePaths,
             )),
             'components' => [
-                'securitySchemes' => $this->buildSecuritySchemes(),
-                'schemas' => $this->buildSchemas(),
+                'securitySchemes' => $this->buildSecuritySchemes() + ['internalServiceAuth' => $attendance['components']['securitySchemes']['internalServiceAuth']],
+                'schemas' => $this->buildSchemas() + $attendance['components']['schemas'],
                 'responses' => $this->buildCommonResponses(),
             ],
         ];
@@ -564,6 +579,52 @@ class AttendChainOpenApiBuilder
                         '404' => $this->errorRef('NotFound'),
                         '409' => $this->jsonResponse('Conflict — low-attendance notifications require re-evaluating verified attendance before retrying', 'ErrorMessage'),
                         '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/media/upload' => [
+                'post' => [
+                    'tags' => [$tag],
+                    'summary' => 'Upload a validated image or PDF to AWS S3 storage (max 10 MB)',
+                    'description' => 'Accepts `multipart/form-data` uploads for images (`jpg`, `jpeg`, `png`, `webp`, `gif`) and PDF documents (`pdf`) up to **10 MB (10,240 KB)**. Enforces server-side extension allowlist, MIME type allowlist, extension-to-MIME consistency, and binary magic-byte header verification before storing under a UUID filename on the configured AWS S3 disk (`attendchain.storage.media_disk`). Folder `images` and `profile-pictures` accept images only; `pdfs` accepts PDFs only; `documents` accepts images or PDFs. Echoes `X-Request-Id` and anchors successful uploads via Module 6 `audit.auto` (`media` / `media_uploaded`).',
+                    'security' => $sec,
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'multipart/form-data' => [
+                                'schema' => ['$ref' => '#/components/schemas/MediaUploadRequest'],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '201' => $this->jsonResponse('Image or PDF validated and stored on AWS S3', 'MediaUploadResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
+            '/api/media/file' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Stream a stored image or PDF inline from AWS S3',
+                    'description' => 'Streams an uploaded image or PDF inline from AWS S3 (`X-Content-Type-Options: nosniff`, `Content-Disposition: inline`). Strictly restricted to public media prefixes (`images/`, `pdfs/`, `documents/`, `profile-pictures/`); path traversal and private `leave-attachments/` access are rejected with `403 Forbidden` (leave attachments must be accessed through `GET /api/leaves/{leaveRequest}/attachment` with BOLA policy enforcement).',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('path', 'string', 'Stored relative S3 object key (e.g. `images/<uuid>.png` or `pdfs/<uuid>.pdf`)', true, 'images/550e8400-e29b-41d4-a716-446655440000.png'),
+                    ],
+                    'responses' => [
+                        '200' => [
+                            'description' => 'Inline binary image or PDF stream',
+                            'content' => [
+                                'image/*' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+                                'application/pdf' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+                            ],
+                        ],
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
@@ -1447,7 +1508,13 @@ class AttendChainOpenApiBuilder
                     'description' => 'Validates faculty/cohort foreign references against Module 1 (`AcademicCatalogServiceClient`), provisions the `User` and role-specific profile (`Student`, `Tutor`, `Admin`, or `Parent`) via `AbstractUserAccountCreator` concrete factories with strict mass-assignment defense (`role`/`status` excluded from `User::$fillable`), and records a blockchain audit log via Module 6. Restricted to `faculty_admin`. Rate limit: `module7-user-write` (15 req/min).',
                     'security' => $sec,
                     'parameters' => [$requestIdHeader],
-                    'requestBody' => $this->jsonRequestBody('StoreUserRequestPayload', true),
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => ['schema' => ['$ref' => '#/components/schemas/StoreUserRequestPayload']],
+                            'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/StoreUserRequestPayload']],
+                        ],
+                    ],
                     'responses' => [
                         '201' => $this->jsonResponse('User account and role profile provisioned (`StandardApiEnvelope`)', 'ProvisionUserEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
@@ -1484,7 +1551,13 @@ class AttendChainOpenApiBuilder
                         $this->pathParam('user', 'integer', 'Target user ID', 1),
                         $requestIdHeader,
                     ],
-                    'requestBody' => $this->jsonRequestBody('UpdateUserProfileRequestPayload', true),
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => ['schema' => ['$ref' => '#/components/schemas/UpdateUserProfileRequestPayload']],
+                            'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/UpdateUserProfileRequestPayload']],
+                        ],
+                    ],
                     'responses' => [
                         '200' => $this->jsonResponse('Updated user profile (`StandardApiEnvelope`)', 'UserProfileSingleEnvelopeResponse'),
                         '401' => $this->errorRef('StandardUnauthorized'),
@@ -2359,6 +2432,47 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            'MediaUploadRequest' => [
+                'type' => 'object',
+                'required' => ['file'],
+                'properties' => [
+                    'file' => [
+                        'type' => 'string',
+                        'format' => 'binary',
+                        'description' => 'Image (`jpg,jpeg,png,webp,gif`) or PDF (`pdf`) file up to 10 MB (10,240 KB).',
+                    ],
+                    'folder' => [
+                        'type' => 'string',
+                        'nullable' => true,
+                        'enum' => ['images', 'pdfs', 'documents', 'profile-pictures'],
+                        'description' => 'Optional S3 prefix. Defaults to `pdfs` for PDF uploads and `images` for image uploads.',
+                    ],
+                    'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
+                    'timestamp' => ['type' => 'string', 'format' => 'date-time', 'nullable' => true],
+                ],
+            ],
+            'MediaUploadResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'message' => ['type' => 'string', 'example' => 'File uploaded to AWS S3 storage successfully.'],
+                    'data' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'disk' => ['type' => 'string', 'example' => 's3'],
+                            'path' => ['type' => 'string', 'example' => 'pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'url' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://attendchain-static.s3.ap-southeast-1.amazonaws.com/pdfs/550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'stream_url' => ['type' => 'string', 'example' => '/api/media/file?path=pdfs%2F550e8400-e29b-41d4-a716-446655440000.pdf'],
+                            'original_name' => ['type' => 'string', 'example' => 'medical_certificate.pdf'],
+                            'mime_type' => ['type' => 'string', 'example' => 'application/pdf'],
+                            'extension' => ['type' => 'string', 'example' => 'pdf'],
+                            'size_bytes' => ['type' => 'integer', 'example' => 245760],
+                            'max_size_bytes' => ['type' => 'integer', 'example' => 10485760],
+                            'category' => ['type' => 'string', 'enum' => ['image', 'pdf'], 'example' => 'pdf'],
+                        ],
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -2422,7 +2536,7 @@ class AttendChainOpenApiBuilder
                     ],
                     'attachment_name' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'mc_dec08.pdf'],
                     'attachment_reference' => ['type' => 'string', 'nullable' => true, 'maxLength' => 255, 'example' => 'leaves/202612/mc_dec08.pdf'],
-                    'attachment' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded file (`pdf,jpg,jpeg,png,doc,docx`, max 5 MB)'],
+                    'attachment' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded file (`pdf,jpg,jpeg,png,webp,gif,doc,docx`, max 10 MB) stored on AWS S3 with server-side MIME and magic-byte validation'],
                 ],
             ],
             'LeaveRequestItem' => [
@@ -3007,6 +3121,7 @@ class AttendChainOpenApiBuilder
                     'status' => ['type' => 'string', 'nullable' => true, 'enum' => ['pending', 'active', 'suspended'], 'default' => 'active'],
                     'password' => ['type' => 'string', 'nullable' => true, 'minLength' => 8, 'maxLength' => 128, 'example' => 'SecurePass#2026'],
                     'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048],
+                    'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'student_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `student`.', 'example' => '25WMR09899'],
                     'cohort_id' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'description' => 'Required when `role` is `student`; validated via Module 1 catalog.', 'example' => 1],
                     'staff_number' => ['type' => 'string', 'nullable' => true, 'maxLength' => 30, 'description' => 'Required when `role` is `tutor`, `admin`, or `faculty_admin`.', 'example' => 'STF-2099'],
@@ -3036,6 +3151,7 @@ class AttendChainOpenApiBuilder
                 'properties' => [
                     'name' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 255, 'example' => 'Lim Jia Wei (Updated)'],
                     'profile_picture_url' => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'maxLength' => 2048, 'example' => 'https://cdn.tarc.edu.my/avatars/student1.png'],
+                    'profile_picture' => ['type' => 'string', 'format' => 'binary', 'nullable' => true, 'description' => 'Optional uploaded avatar image (`jpg,jpeg,png,webp,gif`, max 10 MB) stored on AWS S3 under `profile-pictures/`'],
                     'request_id' => ['type' => 'string', 'nullable' => true, 'maxLength' => 64],
                     'timestamp' => ['type' => 'string', 'nullable' => true, 'format' => 'date-time'],
                 ],

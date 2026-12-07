@@ -76,6 +76,7 @@ class SwaggerDocumentationTest extends TestCase
             '09. Class Replacements',
             '10. Blockchain Audit & AI Logging',
             '11. User Management & Parent Linking',
+            '12. Attendance Recording & Verification',
         ], $tagNames);
 
         // Ensure every JSON Schema $ref in paths/components resolves cleanly.
@@ -121,7 +122,12 @@ class SwaggerDocumentationTest extends TestCase
                     $operation = $paths[$path][$lower] ?? [];
                     $this->assertNotEmpty($operation['tags'] ?? [], "Missing {$httpMethod} {$path}");
                     $this->assertNotEmpty($operation['responses'] ?? []);
-                    $this->assertNotEmpty($operation['x-portal-roles'] ?? []);
+                    if ($path === '/api/attendance/excuse-from-leave') {
+                        $this->assertSame([], $operation['x-portal-roles']);
+                        $this->assertSame([['internalServiceAuth' => []]], $operation['security']);
+                    } else {
+                        $this->assertNotEmpty($operation['x-portal-roles'] ?? []);
+                    }
                     foreach ($operation['x-portal-roles'] as $role) {
                         $this->assertContains($role, ['admin', 'tutor', 'student', 'parent'], "Invalid x-portal-roles entry on {$httpMethod} {$path}");
                     }

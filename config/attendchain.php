@@ -21,10 +21,20 @@ return [
     ],
 
     'mail' => [
-        // Defaults to MAIL_MAILER from .env ('log' offline, 'ses' for live AWS SES).
+        // Defaults to MAIL_MAILER from .env ('log' offline, 'ses-v2' / 'ses' for live AWS SES HTTP API).
         'mailer' => env('ATTENDCHAIN_MAIL_MAILER', env('MAIL_MAILER', 'log')),
-        'from_address' => env('MAIL_FROM_ADDRESS', 'noreply@attendchain.tarc.edu.my'),
+        'from_address' => env('MAIL_FROM_ADDRESS', 'attendchain-noreply@samsam123.name.my'),
         'from_name' => env('MAIL_FROM_NAME', 'AttendChain TAR UMT'),
+    ],
+
+    'storage' => [
+        'attachments_disk' => env('ATTENDCHAIN_ATTACHMENTS_DISK', env('FILESYSTEM_DISK', 'local')),
+        'media_disk' => env('ATTENDCHAIN_MEDIA_DISK', env('ATTENDCHAIN_ATTACHMENTS_DISK', env('FILESYSTEM_DISK', 'local'))),
+        'max_upload_kb' => (int) env('ATTENDCHAIN_MAX_UPLOAD_KB', 10240),
+        'allowed_image_extensions' => ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+        'allowed_image_mimes' => ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+        'allowed_pdf_extensions' => ['pdf'],
+        'allowed_pdf_mimes' => ['application/pdf'],
     ],
 
     'integration' => [

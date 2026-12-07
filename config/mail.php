@@ -53,6 +53,13 @@ return [
             'transport' => 'ses',
         ],
 
+        'ses-v2' => [
+            'transport' => 'ses-v2',
+            'options' => array_filter([
+                'FromEmailAddressIdentityArn' => env('AWS_SES_IDENTITY_ARN'),
+            ]),
+        ],
+
         'postmark' => [
             'transport' => 'postmark',
             // 'message_stream_id' => env('POSTMARK_MESSAGE_STREAM_ID'),
@@ -109,8 +116,8 @@ return [
     */
 
     'from' => [
-        'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
-        'name' => env('MAIL_FROM_NAME', 'Example'),
+        'address' => env('MAIL_FROM_ADDRESS', 'attendchain-noreply@samsam123.name.my'),
+        'name' => env('MAIL_FROM_NAME', 'AttendChain TAR UMT'),
     ],
 
 ];

@@ -37,6 +37,8 @@ class Module45IntegrationSafetyTest extends TestCase
     public function test_unavailable_empty_and_demo_attendance_are_distinguished_and_demo_alerts_are_blocked(): void
     {
         $admin = User::where('email', 'admin@tarc.edu.my')->firstOrFail();
+        $this->actingAs($admin)->getJson('/api/analytics/turn-up-rates')->assertOk()->assertJsonPath('data.data.data_status', 'empty');
+        config(['attendchain.integration.mode' => 'stub']);
         $this->actingAs($admin)->getJson('/api/analytics/turn-up-rates')->assertOk()->assertJsonPath('data.data.data_status', 'unavailable');
         $this->actingAs($admin)->postJson('/api/analytics/low-attendance/notify')->assertStatus(409);
         config(['attendchain.integration.demo_fixtures' => true]);
@@ -46,12 +48,12 @@ class Module45IntegrationSafetyTest extends TestCase
             'recipient_user_id' => $admin->id, 'event_type' => 'low_attendance',
             'subject' => 'Warning', 'message' => 'Attendance warning',
         ])->assertStatus(409);
-        config(['attendchain.integration.modules.attendance.enabled' => true]);
+        config(['attendchain.integration.mode' => 'auto', 'attendchain.integration.modules.attendance.enabled' => true]);
         \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['records' => []])]);
         $this->actingAs($admin)->getJson('/api/analytics/turn-up-rates')->assertOk()->assertJsonPath('data.data.data_status', 'empty');
     }
 
-    public function test_tutor_only_sees_assigned_classes_and_scoped_leave_is_unavailable(): void
+    public function test_tutor_only_sees_assigned_classes_and_empty_scoped_leave_report(): void
     {
         config(['attendchain.integration.demo_fixtures' => true]);
         $class = TeachingClass::firstOrFail();
@@ -60,7 +62,7 @@ class Module45IntegrationSafetyTest extends TestCase
         $tutor = User::where('email', 'tutor.ong@tarc.edu.my')->firstOrFail();
         $response = $this->actingAs($tutor)->getJson('/api/analytics/turn-up-rates')->assertOk();
         $this->assertNotContains($class->id, array_column($response->json('data.data.rows'), 'class_id'));
-        $this->actingAs($tutor)->getJson('/api/analytics/leave-replacement-trends')->assertOk()->assertJsonPath('data.data.data_status', 'unavailable');
+        $this->actingAs($tutor)->getJson('/api/analytics/leave-replacement-trends')->assertOk()->assertJsonPath('data.data.data_status', 'empty');
     }
 
     public function test_late_only_and_low_attendance_messages_are_accurate_and_cooldown_is_enforced(): void

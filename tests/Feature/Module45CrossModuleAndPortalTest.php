@@ -800,6 +800,9 @@ class Module45CrossModuleAndPortalTest extends TestCase
             'services.api_jwt_secret' => $jwtSecret,
             'audit_user.security.hmac_secret' => $hmacSecret,
             'services.ses.secret' => $sesSecret,
+            'attendchain.integration.mode' => 'auto',
+            'attendchain.integration.demo_fixtures' => false,
+            'attendchain.integration.modules.attendance.enabled' => false,
         ]);
 
         $analyticsResponse = $this->get('/analytics-portal');
@@ -807,21 +810,27 @@ class Module45CrossModuleAndPortalTest extends TestCase
             ->assertSee('id="tab-panel-analytics"', false)
             ->assertSee('id="tab-panel-parent"', false)
             ->assertSee('id="tab-panel-notifications"', false)
+            ->assertSee('id="child-recent-sessions-tbody"', false)
             ->assertSee('id="envelope-inspector"', false)
             ->assertSee('id="mvc-banner"', false)
             ->assertSee('data-initial-tab="analytics"', false)
+            ->assertSee('data-module2-mode="verified_local"', false)
             ->assertDontSee($jwtSecret, false)
             ->assertDontSee($hmacSecret, false)
             ->assertDontSee($sesSecret, false);
+
+        config(['attendchain.integration.demo_fixtures' => true]);
 
         $parentResponse = $this->get('/parent-portal');
         $parentResponse->assertStatus(200)
             ->assertSee('id="tab-panel-analytics"', false)
             ->assertSee('id="tab-panel-parent"', false)
             ->assertSee('id="tab-panel-notifications"', false)
+            ->assertSee('id="child-recent-sessions-tbody"', false)
             ->assertSee('id="envelope-inspector"', false)
             ->assertSee('id="mvc-banner"', false)
             ->assertSee('data-initial-tab="parent"', false)
+            ->assertSee('data-module2-mode="demo_fixture"', false)
             ->assertDontSee($jwtSecret, false)
             ->assertDontSee($hmacSecret, false)
             ->assertDontSee($sesSecret, false);

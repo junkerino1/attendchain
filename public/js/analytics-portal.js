@@ -37,6 +37,7 @@
         integrationMode: root.dataset.integrationMode || 'auto',
         demoFixtures: root.dataset.demoFixtures === 'true',
         module2HttpEnabled: root.dataset.module2HttpEnabled === 'true',
+        module2Mode: root.dataset.module2Mode || 'unavailable',
         mailDriver: root.dataset.mailDriver || 'log',
         rateLimits: safeJsonParse(root.dataset.rateLimits || '{}', {}),
     };
@@ -775,19 +776,19 @@
         if (attStatus === 'available') {
             overallVariant = 'banner-available';
             heading = 'Live Attendance & Leave Feeds Active (available)';
-            detail = 'Verified Module 2 attendance records and Module 3 leave/replacement records are active.';
+            detail = 'Verified official Module 2 attendance records and Module 3 leave/replacement records are active.';
         } else if (attStatus === 'demo') {
             overallVariant = 'banner-demo';
             heading = 'Demo Attendance Fixtures Active (demo / stub_fixture)';
-            detail = 'Rendering deterministic Module 2 attendance fixtures for demonstration. Low-attendance email triggers remain safely blocked (409 Conflict) until verified module2_api is enabled.';
+            detail = 'Rendering deterministic Module 2 attendance fixtures for demonstration. Low-attendance email triggers remain safely blocked (409 Conflict) until verified official Module 2 attendance is active.';
         } else if (attStatus === 'empty') {
             overallVariant = 'banner-empty';
-            heading = 'No Matching Attendance Records (empty)';
-            detail = 'Connected attendance source returned zero records for the selected filters.';
+            heading = 'No Verified Attendance Records (empty)';
+            detail = 'Connected Module 2 attendance source has zero verified official sessions for the selected filters (unverified and demonstration records are excluded).';
         } else {
             overallVariant = 'banner-unavailable';
-            heading = 'Attendance Feed Unavailable — Waiting for Live Module 2 (unavailable)';
-            detail = `Attendance source is "${attSource}". Module 3 leave trends status: "${leaveStatus}" (${leaveSource}). Enable ATTENDCHAIN_MODULE2_HTTP_ENABLED=true when Module 2 is deployed.`;
+            heading = 'Attendance Feed Unavailable (unavailable)';
+            detail = `Attendance source is "${attSource}". Module 3 leave trends status: "${leaveStatus}" (${leaveSource}). Use ATTENDCHAIN_INTEGRATION_MODE=auto (shared backend) or ATTENDCHAIN_MODULE2_HTTP_ENABLED=true.`;
         }
 
         banner.className = `banner ${overallVariant}`;
@@ -1506,6 +1507,53 @@
                 ]));
             });
             barsBox.appendChild(barList);
+        }
+
+        // Recent Verified Attendance Sessions (Module 2)
+        const sessionsTbody = document.getElementById('child-recent-sessions-tbody');
+        if (sessionsTbody) {
+            clearNode(sessionsTbody);
+            const recentSessions = Array.isArray(data.recent_sessions) ? data.recent_sessions : [];
+            if (recentSessions.length === 0) {
+                sessionsTbody.appendChild(el('tr', null, el('td', {
+                    colSpan: 6,
+                    className: 'text-muted',
+                    text: 'No verified session-level attendance records available yet.',
+                })));
+            } else {
+                recentSessions.forEach((sess) => {
+                    const outcome = String(sess.attendance_status || sess.outcome || 'pending');
+                    const outcomeVariant = outcome === 'present'
+                        ? 'green'
+                        : outcome === 'late'
+                            ? 'amber'
+                            : outcome === 'absent'
+                                ? 'red'
+                                : outcome === 'excused'
+                                    ? 'indigo'
+                                    : 'pending';
+                    const verification = String(sess.verification_status || (sess.official_reportable ? 'verified' : '—'));
+                    const verificationVariant = verification === 'verified' ? 'green' : verification === 'pending' ? 'amber' : '';
+                    const dateLabel = sess.session_date
+                        ? String(sess.session_date).slice(0, 10)
+                        : (sess.starts_at ? formatDateTime(sess.starts_at) : '—');
+
+                    sessionsTbody.appendChild(el('tr', null, [
+                        el('td', { className: 'mono', text: dateLabel }),
+                        el('td', null, [
+                            el('strong', { text: sess.course_code || '—' }),
+                            el('div', {
+                                className: 'text-xs text-muted',
+                                text: [sess.class_code, sess.class_type].filter(Boolean).join(' · '),
+                            }),
+                        ]),
+                        el('td', { className: 'mono', text: sess.venue_code || 'TBA' }),
+                        el('td', null, badge(outcome, outcomeVariant)),
+                        el('td', null, badge(verification, verificationVariant)),
+                        el('td', { className: 'text-xs text-muted', text: sess.checked_in_at ? formatDateTime(sess.checked_in_at) : '—' }),
+                    ]));
+                });
+            }
         }
 
         // Weekly Timetable

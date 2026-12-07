@@ -24,6 +24,7 @@ use App\Patterns\State\RequestStateContext;
 use App\DTOs\AnalyticsFilter;
 use App\Services\Integration\AttendChainApiProxy;
 use App\Services\Notifications\NotificationDispatchService;
+use App\Services\Storage\S3MediaStorageService;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,7 @@ class LeaveManagementService
         private readonly NotificationDispatchService $notificationService,
         private readonly UserAccessGatewayInterface $userAccessGateway,
         private readonly AttendChainApiProxy $apiProxy,
+        private readonly ?S3MediaStorageService $mediaStorage = null,
     ) {
     }
 
@@ -66,30 +68,30 @@ class LeaveManagementService
         $cleanAttachmentRef = $this->sanitizer->sanitizeAttachmentReference($payload['attachment_reference'] ?? null);
         $attachmentMeta = [];
         $storedPath = null;
+        $storedDisk = null;
 
-        if ($attachmentFile !== null && $attachmentFile->isValid()) {
+        if ($attachmentFile !== null) {
+            $disk = (string) config('attendchain.storage.attachments_disk', config('filesystems.default', 'local'));
+            $storageService = $this->mediaStorage ?? app(S3MediaStorageService::class);
+            $stored = $storageService->storeUploadedFile(
+                file: $attachmentFile,
+                directory: 'leave-attachments',
+                mode: S3MediaStorageService::MODE_LEAVE_ATTACHMENT,
+                fieldName: 'attachment',
+                diskOverride: $disk,
+            );
+
+            $storedPath = $stored['path'];
+            $storedDisk = $stored['disk'];
             $originalSanitized = $this->sanitizer->sanitizeAttachmentName($attachmentFile->getClientOriginalName());
-            $safeExt = strtolower((string) ($attachmentFile->guessExtension() ?: pathinfo((string) $originalSanitized, PATHINFO_EXTENSION)));
-            if (! in_array($safeExt, ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'], true)) {
-                $safeExt = 'pdf';
-            }
-
-            $storedFilename = Str::uuid()->toString() . '.' . $safeExt;
-            $storedPath = Storage::disk('local')->putFileAs('leave-attachments', $attachmentFile, $storedFilename);
-
-            if (! is_string($storedPath) || $storedPath === '') {
-                throw ValidationException::withMessages([
-                    'attachment' => ['Unable to persist the supporting attachment file.'],
-                ]);
-            }
-
-            $cleanAttachmentName = $originalSanitized ?? $storedFilename;
+            $cleanAttachmentName = $originalSanitized ?? basename($storedPath);
             $cleanAttachmentRef = $storedPath;
             $attachmentMeta = [
                 'attachment' => [
-                    'disk' => 'local',
-                    'mime_type' => $attachmentFile->getMimeType(),
-                    'size_bytes' => $attachmentFile->getSize(),
+                    'disk' => $stored['disk'],
+                    'mime_type' => $stored['mime_type'],
+                    'size_bytes' => $stored['size_bytes'],
+                    'category' => $stored['category'],
                 ],
             ];
         }
@@ -134,8 +136,8 @@ class LeaveManagementService
                 return $leaveRequest->load(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
             });
         } catch (\Throwable $exception) {
-            if (is_string($storedPath) && $storedPath !== '' && Storage::disk('local')->exists($storedPath)) {
-                Storage::disk('local')->delete($storedPath);
+            if (is_string($storedPath) && $storedPath !== '' && is_string($storedDisk)) {
+                ($this->mediaStorage ?? app(S3MediaStorageService::class))->deleteQuietly($storedDisk, $storedPath);
             }
 
             throw $exception;

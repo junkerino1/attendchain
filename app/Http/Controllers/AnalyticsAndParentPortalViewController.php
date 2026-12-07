@@ -13,6 +13,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class AnalyticsAndParentPortalViewController extends Controller
 {
@@ -58,11 +60,30 @@ class AnalyticsAndParentPortalViewController extends Controller
                 'notification_write' => 20,
             ];
 
+        $integrationMode = (string) config('attendchain.integration.mode', 'auto');
+        $demoFixturesEnabled = (bool) config('attendchain.integration.demo_fixtures', false);
+        $module2HttpEnabled = (bool) config('attendchain.integration.modules.attendance.enabled', false);
+
+        $module2LocalAvailable = false;
+        try {
+            $module2LocalAvailable = Schema::hasTable('attendance_records');
+        } catch (Throwable) {
+            $module2LocalAvailable = false;
+        }
+
+        $module2Mode = $module2HttpEnabled
+            ? 'live_http'
+            : ($demoFixturesEnabled
+                ? 'demo_fixture'
+                : ($integrationMode === 'auto' && $module2LocalAvailable ? 'verified_local' : 'unavailable'));
+
         return [
             'initialTab' => $initialTab,
-            'integrationMode' => (string) config('attendchain.integration.mode', 'auto'),
-            'demoFixturesEnabled' => (bool) config('attendchain.integration.demo_fixtures', false),
-            'module2HttpEnabled' => (bool) config('attendchain.integration.modules.attendance.enabled', false),
+            'integrationMode' => $integrationMode,
+            'demoFixturesEnabled' => $demoFixturesEnabled,
+            'module2HttpEnabled' => $module2HttpEnabled,
+            'module2LocalAvailable' => $module2LocalAvailable,
+            'module2Mode' => $module2Mode,
             'mailDriver' => (string) config('attendchain.mail.mailer', 'log'),
             'rateLimits' => $safeRateLimits,
             'swaggerUrl' => url('/swagger'),
