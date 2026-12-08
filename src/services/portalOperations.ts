@@ -110,6 +110,7 @@ const GROUP_LABELS: Record<string, string> = {
 
 // User-friendly titles for operations whose technical summaries mention internal terms.
 const FRIENDLY_TITLES: Record<string, string> = {
+  'PUT /venue': 'Edit venue',
   'GET /users/me': 'My account',
   'GET /audit-logs': 'Browse activity records',
   'GET /audit-logs/export': 'Export activity records',

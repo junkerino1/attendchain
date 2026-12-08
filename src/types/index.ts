@@ -65,6 +65,9 @@ export interface TimetableSlot {
   session_id?: number;
   date?: string;
   week?: number;
+  starts_at?: string;
+  ends_at?: string;
+  cancellation_reason?: string;
   replacement_for_session_id?: number | null;
   id: string;
   day: string;

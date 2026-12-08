@@ -87,7 +87,7 @@ function classTypeCode(type: string): string {
 function statusVariant(status: string): 'danger' | 'warning' | 'success' | 'neutral' {
   if (status.toLowerCase() === 'cancelled') return 'danger';
   if (status.toLowerCase() === 'replacement') return 'warning';
-  return status === 'Active Today' ? 'success' : 'neutral';
+  return status === 'Active Today' || status.toLowerCase() === 'completed' ? 'success' : 'neutral';
 }
 
 const SlotDetails: React.FC<{ slot: TimetableSlot; lockControl?: React.ReactNode }> = ({ slot, lockControl }) => (
@@ -103,9 +103,10 @@ const SlotDetails: React.FC<{ slot: TimetableSlot; lockControl?: React.ReactNode
       {' - '}
       <span className="inline-block whitespace-nowrap">{formatTime(slot.end_time)}</span>
     </div>
-    {['cancelled', 'replacement'].includes(slot.status.toLowerCase()) && (
+    {['cancelled', 'replacement', 'completed'].includes(slot.status.toLowerCase()) && (
       <div><Badge variant={statusVariant(slot.status)} size="sm">{slot.status}</Badge></div>
     )}
+    {slot.cancellation_reason && <div className="text-[12px] text-ink-2">{slot.cancellation_reason}</div>}
   </div>
 );
 
@@ -124,6 +125,7 @@ function slotTone(slot: TimetableSlot): string {
 interface TimetableMatrixProps {
   slots: TimetableSlot[];
   days?: string[];
+  dayLabels?: Record<string, string>;
   showTutor?: boolean;
   showStatus?: boolean;
   onToggleSlotLock?: (slot: TimetableSlot) => void;
@@ -133,6 +135,7 @@ interface TimetableMatrixProps {
 export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
   slots,
   days = ALL_DAYS,
+  dayLabels = {},
   showTutor = true,
   showStatus = false,
   onToggleSlotLock,
@@ -236,7 +239,7 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
             return (
               <section key={day} className="p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="t-callout font-semibold text-ink">{day}</h3>
+                  <h3 className="t-callout font-semibold text-ink">{day}{dayLabels[day] && <span className="block text-[12px] font-normal text-ink-2">{dayLabels[day]}</span>}</h3>
                   <span className="t-caption text-ink-3 tabular-nums">
                     {daySlots.length} {daySlots.length === 1 ? 'class' : 'classes'}
                   </span>
@@ -330,6 +333,7 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
                           className="sticky left-0 z-10 bg-surface-2 px-2 py-3 border-b border-r border-line-strong align-middle text-left"
                         >
                           <div className="font-semibold text-[13px] text-ink [overflow-wrap:anywhere]">{dayName}</div>
+                          {dayLabels[dayName] && <div className="text-[12px] font-normal text-ink-2">{dayLabels[dayName]}</div>}
 
                         </th>
                       )}
@@ -392,6 +396,7 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
                         className="px-2 py-3 border-b border-r border-line bg-surface-2/50 font-semibold text-ink text-left"
                       >
                         {dayName}
+                        {dayLabels[dayName] && <span className="block text-[12px] font-normal text-ink-2">{dayLabels[dayName]}</span>}
                       </th>
                       <td colSpan={emptyColSpan} className="px-2 py-3 border-b border-line text-[13px] text-ink-3 italic">
                         No classes
@@ -409,6 +414,7 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
                         className="px-2 py-3 border-b border-r border-line bg-surface-2/50 font-semibold text-ink text-left align-middle"
                       >
                         {dayName}
+                        {dayLabels[dayName] && <span className="block text-[12px] font-normal text-ink-2">{dayLabels[dayName]}</span>}
                       </th>
                     )}
                     <td className="px-2 py-3 border-b border-r border-line text-[13px] tabular-nums text-ink">

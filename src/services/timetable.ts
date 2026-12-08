@@ -16,6 +16,13 @@ export interface TimetableFilters {
 export interface TimetableResult extends TimetableVersion {
   slots: TimetableSlot[];
   filters: TimetableFilters;
+  view: 'weekly' | 'calendar';
+  is_preview: boolean;
+  week?: number;
+  total_weeks?: number;
+  week_start?: string;
+  week_end?: string;
+  holidays: { id: number; date: string; reason: string }[];
 }
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const invalid = (): never => { throw new Error('The timetable response is invalid. Please try again.'); };
@@ -48,24 +55,51 @@ const group = (value: unknown): TimetableFilters['academic_groups'][number] => {
   return { id: integer(item.id), code: text(item.code), academic_level: text(item.academic_level), programme: text(item.programme), faculty: text(item.faculty) };
 };
 const unique = <T,>(values: T[], key: (value: T) => string | number): T[] => [...new Map(values.map((item) => [key(item), item])).values()];
-const detail = (value: unknown): TimetableResult => {
+const dateOnly = (value: unknown): string => {
+  const result = text(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(result) && Number.isFinite(Date.parse(result)) ? result : invalid();
+};
+const detail = (value: unknown, personal = false): TimetableResult => {
   const item = object(value);
   const version = metadata(item);
   const groups: TimetableFilters['academic_groups'] = [];
-  const slots = array(item.slots).map((value): TimetableSlot => {
+  const view = item.view ?? (personal ? 'calendar' : 'weekly');
+  if (view !== 'weekly' && view !== 'calendar' || personal && view !== 'calendar') return invalid();
+  const sessions = view === 'calendar';
+  const calendar = sessions ? {
+    week: integer(item.week), total_weeks: integer(item.total_weeks),
+    week_start: dateOnly(item.week_start), week_end: dateOnly(item.week_end),
+    is_preview: typeof item.is_preview === 'boolean' ? item.is_preview : invalid(),
+    holidays: array(item.holidays).map((value) => { const holiday = object(value); return {
+      id: integer(holiday.id), date: dateOnly(holiday.date), reason: text(holiday.reason),
+    }; }),
+  } : { is_preview: false, holidays: [] };
+  if (calendar.week != null && (calendar.week > calendar.total_weeks! || calendar.week_start! > calendar.week_end!)) return invalid();
+  if (calendar.week_start && Date.parse(calendar.week_end!) - Date.parse(calendar.week_start) > 6 * 86_400_000) return invalid();
+  if (calendar.is_preview && version.state !== 'draft' || personal && calendar.is_preview) return invalid();
+  const slots = array(sessions ? item.sessions : item.slots).map((value, index): TimetableSlot => {
     const slot = object(value);
     const day = integer(slot.day_of_week);
     if (day > 7) return invalid();
     const start = time(slot.start_time), end = time(slot.end_time);
     if (end <= start) return invalid();
-    const academicGroups = array(slot.academic_groups).map(group);
+    const academicGroups = array(slot.academic_groups ?? (sessions ? [] : undefined)).map(group);
     groups.push(...academicGroups);
     const classType = text(slot.class_type);
     const tutorNumber = slot.tutor_number == null ? null : text(slot.tutor_number);
+    if (sessions && (slot.week !== calendar.week || dateOnly(slot.date) < calendar.week_start! || dateOnly(slot.date) > calendar.week_end!)) return invalid();
     return {
-      id: `${version.id}-${integer(slot.slot_id)}`, slot_id: integer(slot.slot_id),
-      is_locked: slot.is_locked == null ? false : typeof slot.is_locked === 'boolean' ? slot.is_locked : invalid(),
-      class_id: integer(slot.class_id), class_code: text(slot.class_code),
+      id: `${version.id}-${sessions ? (slot.session_id == null && calendar.is_preview ? `preview-${calendar.week}-${index}` : 'session-' + integer(slot.session_id)) : integer(slot.slot_id)}`,
+      slot_id: sessions ? undefined : integer(slot.slot_id),
+      session_id: slot.session_id == null ? undefined : integer(slot.session_id),
+      week: sessions ? integer(slot.week) : undefined,
+      date: sessions ? dateOnly(slot.date) : undefined,
+      starts_at: sessions ? text(slot.starts_at) : undefined,
+      ends_at: sessions ? text(slot.ends_at) : undefined,
+      cancellation_reason: slot.cancellation_reason == null ? undefined : text(slot.cancellation_reason),
+      replacement_for_session_id: slot.replacement_for_session_id == null ? null : integer(slot.replacement_for_session_id),
+      is_locked: sessions ? undefined : slot.is_locked == null ? false : typeof slot.is_locked === 'boolean' ? slot.is_locked : invalid(),
+      class_id: slot.class_id == null && sessions ? undefined : integer(slot.class_id), class_code: text(slot.class_code),
       tutor_number: tutorNumber, academic_groups: academicGroups.map((item) => item.code),
       day: DAYS[day - 1], day_idx: day, start_time: start, end_time: end,
       time_block: Number(start.slice(0, 2)) < 12 ? 'Morning' : Number(start.slice(0, 2)) < 18 ? 'Afternoon' : 'Evening',
@@ -73,7 +107,7 @@ const detail = (value: unknown): TimetableResult => {
       type: classType.charAt(0).toUpperCase() + classType.slice(1),
       venue: slot.venue_code == null ? 'Not assigned' : text(slot.venue_code),
       tutor: slot.tutor_name == null ? 'Not assigned' : text(slot.tutor_name),
-      group: text(slot.class_code), color: 'blue', status: 'Scheduled',
+      group: text(slot.class_code), color: 'blue', status: slot.status == null ? 'Scheduled' : text(slot.status),
     };
   }).sort((a, b) => a.day_idx - b.day_idx || a.start_time.localeCompare(b.start_time));
   const raw = item.filters == null ? null : object(item.filters);
@@ -84,11 +118,11 @@ const detail = (value: unknown): TimetableResult => {
     tutors: array(raw.tutors).map((value) => { const item = object(value); return { tutor_number: text(item.tutor_number), name: text(item.name) }; }),
     academic_groups: array(raw.academic_groups).map(group),
   } : {
-    classes: unique(slots.map((slot) => ({ id: slot.class_id!, code: slot.class_code!, type: slot.type, course_code: slot.course_code })), (item) => item.id),
+    classes: unique(slots.flatMap((slot) => slot.class_id == null ? [] : [{ id: slot.class_id, code: slot.class_code!, type: slot.type, course_code: slot.course_code }]), (item) => item.id),
     tutors: unique(slots.flatMap((slot) => slot.tutor_number ? [{ tutor_number: slot.tutor_number, name: slot.tutor }] : []), (item) => item.tutor_number),
     academic_groups: unique(groups, (item) => item.id),
   };
-  return { ...version, slots, filters };
+  return { ...version, slots, filters, view, ...calendar };
 };
 export function parseTimetableDetail(value: unknown): TimetableResult {
   return detail(envelope(value).timetable);
@@ -96,8 +130,8 @@ export function parseTimetableDetail(value: unknown): TimetableResult {
 /** The personal endpoints may return one active timetable or an array of scoped timetables. */
 export function parsePersonalTimetables(value: unknown): TimetableResult[] {
   const data = envelope(value);
-  if ('timetable' in data) return data.timetable == null ? [] : [detail(data.timetable)];
-  return array(data.timetables).map(detail);
+  if ('timetable' in data) return data.timetable == null ? [] : [detail(data.timetable, true)];
+  return array(data.timetables).map((item) => detail(item, true));
 }
 export interface TimetableSelection { classId?: string; tutor?: string; academicGroup?: string }
 export function filterTimetableSlots(slots: TimetableSlot[], selection: TimetableSelection): TimetableSlot[] {

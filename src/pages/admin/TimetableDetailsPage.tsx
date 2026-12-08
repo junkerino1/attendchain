@@ -9,6 +9,7 @@ import { Page } from '../../components/layout/Page';
 import { AcademicSurface } from '../../components/common/AcademicSurface';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { TimetableMatrix } from '../../components/common/TimetableMatrix';
+import { TimetableCalendarSummary, calendarDayLabels } from '../../components/common/TimetableCalendarSummary';
 import { TimetableStatusModal, TimetableStateTag } from '../../components/common/TimetableStatusModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -30,20 +31,29 @@ export const TimetableDetailsPage: React.FC = () => {
   const [lockingSlotIds, setLockingSlotIds] = useState<ReadonlySet<number>>(new Set());
   const [viewMode, setViewMode] = useState<'academicGroup' | 'tutor'>('academicGroup');
   const [selectedValue, setSelectedValue] = useState<string | undefined>();
+  const [scheduleView, setScheduleView] = useState<'weekly' | 'calendar'>('weekly');
+  const [week, setWeek] = useState(1);
+  const [totalWeeks, setTotalWeeks] = useState<number>();
+  useEffect(() => {
+    setSelectedValue(undefined); setScheduleView('weekly'); setWeek(1); setTotalWeeks(undefined);
+  }, [timetableId, user?.email]);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setError(''); setData(null); setSelectedValue(undefined); setEditing(false); setLockingSlotIds(new Set());
-    api.getTimetableVersion(/^\d+$/.test(timetableId) ? Number(timetableId) : NaN, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setData(result); })
+    setLoading(true); setError(''); setData(null); setEditing(false); setLockingSlotIds(new Set());
+    api.getTimetableVersion(/^\d+$/.test(timetableId) ? Number(timetableId) : NaN,
+      scheduleView === 'calendar' ? { view: 'calendar', week } : { view: 'weekly' }, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) {
+        setData(result); if (result.total_weeks != null) setTotalWeeks(result.total_weeks);
+      } })
       .catch((err) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load this timetable.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => { controller.abort(); lockRequests.current.forEach((pending) => pending.abort()); lockRequests.current.clear(); };
-  }, [timetableId, user?.email, refresh]);
+  }, [timetableId, user?.email, refresh, scheduleView, week]);
   const selected = Boolean(selectedValue);
   const slots = filterTimetableSlots(data?.slots ?? [], viewMode === 'academicGroup' ? { academicGroup: selectedValue } : { tutor: selectedValue });
   const toggleSlotLock = async (slot: TimetableSlot) => {
     const id = slot.slot_id;
-    if (user?.role !== 'admin' || data?.state !== 'draft' || id == null || lockRequests.current.has(id)) return;
+    if (user?.role !== 'admin' || data?.state !== 'draft' || data.view !== 'weekly' || id == null || lockRequests.current.has(id)) return;
     const versionId = data.id;
     const locked = !slot.is_locked;
     const controller = new AbortController();
@@ -63,7 +73,7 @@ export const TimetableDetailsPage: React.FC = () => {
     if (!data || printing) return;
     setPrinting(true);
     const label = viewMode === 'academicGroup' ? selectedValue : data.filters.tutors.find((item) => item.tutor_number === selectedValue)?.name;
-    try { await printTimetable('Term ' + data.term + ' · Version ' + data.version + (label ? ' · ' + label : '')); }
+    try { await printTimetable('Term ' + data.term + ' · Version ' + data.version + (data.view === 'calendar' ? ' · Week ' + data.week : ' · Weekly template') + (data.is_preview ? ' · Draft preview' : '') + (label ? ' · ' + label : '')); }
     catch (error) { showToast(error instanceof Error ? error.message : 'Could not print the timetable.', 'error'); }
     finally { setPrinting(false); }
   };
@@ -78,6 +88,16 @@ export const TimetableDetailsPage: React.FC = () => {
       <div aria-live="polite" aria-busy={loading}>
         {loading ? <LoadingIndicator label="Loading timetable version" /> : error ? <Alert type="error" showIcon title="Could not load timetable" description={error} /> : data && <div className="space-y-5">
           <div className="course-directory-toolbar relative z-20 flex flex-wrap items-end gap-5 p-5">
+            <div className="w-full sm:w-auto"><span className="block text-[13px] font-medium mb-2">Schedule</span>
+              <Segmented aria-label="Schedule view" size="large" value={scheduleView} disabled={lockingSlotIds.size > 0}
+                options={[{ value: 'weekly', label: 'Weekly template' }, { value: 'calendar', label: 'Calendar' }]}
+                onChange={(value) => setScheduleView(value as 'weekly' | 'calendar')} />
+            </div>
+            {scheduleView === 'calendar' && <div className="w-full sm:w-36">
+              <label htmlFor="version-week" className="block text-[13px] font-medium mb-2">Week</label>
+              <Select id="version-week" aria-label="Week" size="large" className="w-full" value={week} onChange={setWeek}
+                options={Array.from({ length: totalWeeks ?? 1 }, (_, index) => ({ value: index + 1, label: `Week ${index + 1}` }))} />
+            </div>}
             <div className="w-full sm:w-auto"><span className="block text-[13px] font-medium mb-2">View by</span>
               <Segmented aria-label="Timetable view type" size="large" value={viewMode}
                 options={[{ value: 'academicGroup', label: 'Academic group' }, { value: 'tutor', label: 'Tutor' }]}
@@ -93,11 +113,12 @@ export const TimetableDetailsPage: React.FC = () => {
                   : data.filters.tutors.map((item) => ({ value: item.tutor_number, label: item.name + ' · ' + item.tutor_number }))} />
             </div>
           </div>
+          <TimetableCalendarSummary timetables={[data]} />
           {!selected ? <div className="course-directory-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Choose an academic group or tutor to view its timetable." /></div>
             : !slots.length ? <div className="course-directory-empty"><Empty description="No classes found for this selection."><Button onClick={() => setSelectedValue(undefined)}>Clear selection</Button></Empty></div>
-            : <div className="academic-timetable"><TimetableMatrix slots={slots} showTutor
-                onToggleSlotLock={user?.role === 'admin' && data.state === 'draft' ? (slot) => void toggleSlotLock(slot) : undefined}
-                lockingSlotIds={lockingSlotIds} days={slots.some((slot) => slot.day_idx === 7) ? WEEK : WEEK.slice(0, 6)} /></div>}
+            : <div className="academic-timetable"><TimetableMatrix slots={slots} showTutor showStatus={data.view === 'calendar'} dayLabels={calendarDayLabels(data)}
+                onToggleSlotLock={user?.role === 'admin' && data.state === 'draft' && data.view === 'weekly' ? (slot) => void toggleSlotLock(slot) : undefined}
+                lockingSlotIds={lockingSlotIds} days={data.view === 'calendar' ? WEEK.filter((day) => Boolean(calendarDayLabels(data)[day])) : slots.some((slot) => slot.day_idx === 7) ? WEEK : WEEK.slice(0, 6)} /></div>}
         </div>}
       </div>
     </Page>

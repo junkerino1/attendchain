@@ -4,82 +4,39 @@ import { useAuth } from '../../context/AuthContext';
 import { createNavBadgeLoader, type NavBadges } from '../../services/navBadges';
 
 export type { NavBadges } from '../../services/navBadges';
-const loader = createNavBadgeLoader(api);
-
-const BADGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const badgeCacheByRole: Record<string, { badges: NavBadges; fetchedAt: number }> = {};
-const inFlightByRole: Record<string, Promise<NavBadges> | undefined> = {};
-
-const loadBadgesForRole = (role: string, forceRefresh = false): Promise<NavBadges> => {
-  const cached = badgeCacheByRole[role];
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < BADGE_CACHE_TTL_MS) {
-    return Promise.resolve(cached.badges);
-  }
-
-  const existing = inFlightByRole[role];
-  if (existing) {
-    return existing;
-  }
-
-  const analyticsPromise = role === 'admin' ? api.getAnalytics() : Promise.resolve(null);
-  const request = Promise.allSettled([
-    role === 'admin' ? api.getLeaves() : Promise.resolve([]),
-    role === 'admin' ? api.getReplacements() : Promise.resolve([]),
-    analyticsPromise,
-    api.getNotifications(),
-  ])
-    .then(([leavesRes, repsRes, analyticsRes, notesRes]): NavBadges => {
-      const leaves = leavesRes.status === 'fulfilled' ? leavesRes.value : [];
-      const reps = repsRes.status === 'fulfilled' ? repsRes.value : [];
-      const analytics = analyticsRes.status === 'fulfilled' ? analyticsRes.value : null;
-      const notes = notesRes.status === 'fulfilled' ? notesRes.value : [];
-      const next: NavBadges = {
-        approvals:
-          leaves.filter((l) => l.status === 'Pending').length +
-          reps.filter((r) => r.status === 'Pending Approval').length,
-        risk: analytics ? analytics.critical_low_attendance_students.length : 0,
-        unread: notes.filter((n) => !n.is_read).length,
-      };
-      badgeCacheByRole[role] = { badges: next, fetchedAt: Date.now() };
-      return next;
-    })
-    .finally(() => {
-      delete inFlightByRole[role];
-    });
-
-  inFlightByRole[role] = request;
-  return request;
-};
+const loader = createNavBadgeLoader(api, 24 * 60 * 60 * 1000);
+const approvalUpdates = new WeakMap<Event, Map<string, Promise<NavBadges>>>();
 
 export const useNavBadges = (role: string): NavBadges => {
-  const [badges, setBadges] = useState<NavBadges>(() => badgeCacheByRole[role]?.badges ?? {});
+  const { user } = useAuth();
+  const account = user?.email;
+  const [badges, setBadges] = useState<NavBadges>({});
 
   useEffect(() => {
     let alive = true;
+    setBadges({});
+    if (!account) return;
 
-    const sync = (forceRefresh = false) => {
-      loadBadgesForRole(role, forceRefresh)
-        .then((next) => {
-          if (alive) setBadges(next);
-        })
-        .catch(() => undefined);
+    const load = (refresh = false) => loader.all(role, account, refresh)
+      .then((value) => { if (alive) setBadges(value); }).catch(() => undefined);
+    const notificationsUpdated = () => loader.unread(role, account)
+      .then((unread) => { if (alive) setBadges((previous) => ({ ...previous, unread })); }).catch(() => undefined);
+    const approvalsUpdated = (event: Event) => {
+      let updates = approvalUpdates.get(event);
+      if (!updates) { updates = new Map(); approvalUpdates.set(event, updates); }
+      const key = JSON.stringify([role, account]);
+      let pending = updates.get(key);
+      if (!pending) { pending = loader.all(role, account, true); updates.set(key, pending); }
+      void pending.then((value) => { if (alive) setBadges(value); }).catch(() => undefined);
     };
 
-    const handleNotificationsUpdated = () => sync(true);
-    const handleAuthChanged = () => {
-      for (const key of Object.keys(badgeCacheByRole)) {
-        delete badgeCacheByRole[key];
-      }
-      sync(true);
-    };
-
-    sync(false);
-    window.addEventListener('notifications-updated', handleNotificationsUpdated);
-    window.addEventListener('tarumt_auth_changed', handleAuthChanged);
+    void load();
+    window.addEventListener('notifications-updated', notificationsUpdated);
+    window.addEventListener('approvals-updated', approvalsUpdated);
     return () => {
       alive = false;
-      window.removeEventListener('notifications-updated', handleNotificationsUpdated);
-      window.removeEventListener('tarumt_auth_changed', handleAuthChanged);
+      window.removeEventListener('notifications-updated', notificationsUpdated);
+      window.removeEventListener('approvals-updated', approvalsUpdated);
     };
   }, [role, account]);
 

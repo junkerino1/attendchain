@@ -1,6 +1,7 @@
 import { parsePersonalTimetables, parseTimetableDetail, parseTimetableVersions, type TimetableState } from './timetable';
 
 type Transport = (path: string, options?: RequestInit) => Promise<Response>;
+export type TimetableViewRequest = { view?: 'weekly'; week?: never } | { view: 'calendar'; week: number };
 export function createTimetableApi(request: Transport) {
   return {
     async setTimetableSlotLock(slotId: number, locked: boolean, signal?: AbortSignal) {
@@ -17,13 +18,20 @@ export function createTimetableApi(request: Transport) {
       if (filters.state) query.set('state', filters.state);
       return parseTimetableVersions(await (await request(`/timetables${query.size ? `?${query}` : ''}`, { signal })).json());
     },
-    async getTimetableVersion(id: number, signal?: AbortSignal) {
+    async getTimetableVersion(id: number, options: TimetableViewRequest = {}, signal?: AbortSignal) {
       if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select a valid timetable version.');
-      return parseTimetableDetail(await (await request(`/timetables/${id}`, { signal })).json());
+      const query = new URLSearchParams();
+      if (options.view) query.set('view', options.view);
+      if (options.view === 'calendar') {
+        if (!Number.isSafeInteger(options.week) || options.week < 1) throw new Error('Select a valid teaching week.');
+        query.set('week', String(options.week));
+      } else if (options.week != null) throw new Error('Weeks apply only to calendar views.');
+      return parseTimetableDetail(await (await request(`/timetables/${id}${query.size ? '?' + query : ''}`, { signal })).json());
     },
-    async getPersonalTimetables(role: 'student' | 'tutor', term: string, signal?: AbortSignal) {
+    async getPersonalTimetables(role: 'student' | 'tutor', term: string, week: number, signal?: AbortSignal) {
       if (!term.trim() || term.length > 30) throw new Error('Select a valid term.');
-      return parsePersonalTimetables(await (await request(`/${role}/timetable?${new URLSearchParams({ term: term.trim() })}`, { signal })).json());
+      if (!Number.isSafeInteger(week) || week < 1) throw new Error('Select a valid teaching week.');
+      return parsePersonalTimetables(await (await request(`/${role}/timetable?${new URLSearchParams({ term: term.trim(), week: String(week) })}`, { signal })).json());
     },
     async updateTimetableState(id: number, state: TimetableState) {
       if (!Number.isSafeInteger(id) || id < 1 || !['draft', 'active', 'archived'].includes(state)) throw new Error('Select a valid timetable and status.');

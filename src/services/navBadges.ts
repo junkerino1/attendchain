@@ -5,7 +5,7 @@ export type NavBadges = Partial<Record<NonNullable<NavItem['badgeKey']>, number>
 type Source = Pick<typeof api, 'getLeaves' | 'getReplacements' | 'getAnalytics' | 'getNotifications'>;
 
 /** Share navigation data across desktop/mobile and route remounts, without polling. */
-export function createNavBadgeLoader(source: Source) {
+export function createNavBadgeLoader(source: Source, cacheTtlMs = 60_000) {
   const cache = new Map<string, { value?: NavBadges; expires: number; pending?: Promise<NavBadges>; refreshQueued?: Promise<NavBadges> }>();
   const unreadRequests = new Map<string, Promise<number>>();
   const keyFor = (role: string, account: string) => JSON.stringify([account, role]);
@@ -31,7 +31,7 @@ export function createNavBadgeLoader(source: Source) {
         risk: analytics.status === 'fulfilled' ? analytics.value?.critical_low_attendance_students.length ?? 0 : 0,
         unread: notes.status === 'fulfilled' ? notes.value.filter((item) => !item.is_read).length : 0,
       })).then((value) => {
-        entry.value = value; entry.expires = Date.now() + 60_000; return value;
+        entry.value = value; entry.expires = Date.now() + cacheTtlMs; return value;
       }).finally(() => { entry.pending = undefined; });
       entry.pending = pending; cache.set(key, entry);
       return pending;

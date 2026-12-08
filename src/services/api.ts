@@ -1026,14 +1026,14 @@ export const api = {
 
   ...createTimetableApi(apiRequest),
 
-  async getStudentTimetables(term: string, signal?: AbortSignal): Promise<TimetableResult[]> {
+  async getStudentTimetables(term: string, week: number, signal?: AbortSignal): Promise<TimetableResult[]> {
     if (readSession()?.role !== 'student') throw new Error('Please sign in as a student to view your timetable.');
-    return createTimetableApi(apiRequest).getPersonalTimetables('student', term, signal);
+    return createTimetableApi(apiRequest).getPersonalTimetables('student', term, week, signal);
   },
 
-  async getTutorTimetables(term: string, signal?: AbortSignal): Promise<TimetableResult[]> {
+  async getTutorTimetables(term: string, week: number, signal?: AbortSignal): Promise<TimetableResult[]> {
     if (readSession()?.role !== 'tutor') throw new Error('Please sign in as a tutor to view your timetable.');
-    return createTimetableApi(apiRequest).getPersonalTimetables('tutor', term, signal);
+    return createTimetableApi(apiRequest).getPersonalTimetables('tutor', term, week, signal);
   },
 
   async getTermCodes(signal?: AbortSignal): Promise<string[]> {
