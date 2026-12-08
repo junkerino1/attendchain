@@ -286,6 +286,7 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         Route::get('/timetables/{timetable}', [TimetableApiController::class, 'show'])->whereNumber('timetable');
         Route::get('/academic-groups', [CatalogController::class, 'academicGroups']);
         Route::get('/venue', [VenueController::class, 'index']);
+        Route::get('/venue/{venue}', [VenueController::class, 'show'])->whereNumber('venue');
         Route::post('/holidays', [ClassReplacementController::class, 'holidays']);
         Route::post('/class/replacement/decision', [ClassReplacementController::class, 'decision']);
         Route::post('/tutor', [CatalogController::class, 'storeTutor']);
