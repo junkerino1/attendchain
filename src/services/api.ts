@@ -1130,6 +1130,7 @@ export const api = {
           method: 'POST',
           body: formData,
         });
+        window.dispatchEvent(new Event('notifications-updated'));
         return mapBackendLeave(created);
       }
 
@@ -1149,6 +1150,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendLeave(created);
     }
 
@@ -1202,6 +1204,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendLeave(updated);
     }
 
@@ -1231,6 +1234,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(reviewRemarks ? { review_remarks: reviewRemarks } : {}),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendLeave(updated);
     }
 
@@ -1378,6 +1382,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendReplacement(created);
     }
 
@@ -1429,6 +1434,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendReplacement(updated);
     }
 
@@ -1458,6 +1464,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(reviewRemarks ? { review_remarks: reviewRemarks } : {}),
       });
+      window.dispatchEvent(new Event('notifications-updated'));
       return mapBackendReplacement(updated);
     }
 
