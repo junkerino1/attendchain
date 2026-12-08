@@ -20,6 +20,27 @@ const suggestSaturdayAfter = (sessionDate?: string): string => {
   return utc.toISOString().slice(0, 10);
 };
 
+const parseMinutes = (hhmm?: string): number | null => {
+  if (!hhmm) return null;
+  const match = /^(\d{2}):(\d{2})/.exec(hhmm.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+};
+
+const formatMinutes = (totalMinutes: number): string => {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMinutes));
+  const h = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const m = String(clamped % 60).padStart(2, '0');
+  return `${h}:${m}`;
+};
+
+const getDurationMinutes = (start?: string, end?: string): number | null => {
+  const s = parseMinutes(start);
+  const e = parseMinutes(end);
+  if (s === null || e === null || e <= s) return null;
+  return e - s;
+};
+
 export const TutorNewReplacementPage: React.FC = () => {
   const [options, setOptions] = useState<ReplacementFormOptions>({ sessions: [], venues: [] });
   const [loadingOptions, setLoadingOptions] = useState(true);
@@ -42,19 +63,28 @@ export const TutorNewReplacementPage: React.FC = () => {
       .then((opts) => {
         setOptions(opts);
         const firstSession = opts.sessions[0];
-        setForm((prev) => ({
-          ...prev,
-          class_session_id: firstSession ? String(firstSession.id) : '',
-          proposed_date: firstSession?.session_date
-            ? suggestSaturdayAfter(firstSession.session_date)
-            : prev.proposed_date,
-          proposed_venue_id:
-            firstSession?.venue_id
-              ? String(firstSession.venue_id)
-              : opts.venues[0]
-              ? String(opts.venues[0].id)
-              : '',
-        }));
+        const firstDuration = getDurationMinutes(firstSession?.start_time, firstSession?.end_time);
+        setForm((prev) => {
+          const startMins = parseMinutes(prev.proposed_start_time);
+          const nextEndTime =
+            firstDuration && startMins !== null && startMins + firstDuration <= 20 * 60
+              ? formatMinutes(startMins + firstDuration)
+              : prev.proposed_end_time;
+          return {
+            ...prev,
+            class_session_id: firstSession ? String(firstSession.id) : '',
+            proposed_date: firstSession?.session_date
+              ? suggestSaturdayAfter(firstSession.session_date)
+              : prev.proposed_date,
+            proposed_end_time: nextEndTime,
+            proposed_venue_id:
+              firstSession?.venue_id
+                ? String(firstSession.venue_id)
+                : opts.venues[0]
+                ? String(opts.venues[0].id)
+                : '',
+          };
+        });
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Failed to load sessions and venues.', 'error');
@@ -64,6 +94,7 @@ export const TutorNewReplacementPage: React.FC = () => {
 
   const selectedSession = options.sessions.find((s) => String(s.id) === form.class_session_id);
   const selectedVenue = options.venues.find((v) => String(v.id) === form.proposed_venue_id);
+  const originalDurationMinutes = getDurationMinutes(selectedSession?.start_time, selectedSession?.end_time);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +102,19 @@ export const TutorNewReplacementPage: React.FC = () => {
 
     if (api.isExternalBackendEnabled() && !form.class_session_id) {
       showToast('No class session available to replace.', 'error');
+      return;
+    }
+
+    const proposedDurationMinutes = getDurationMinutes(form.proposed_start_time, form.proposed_end_time);
+    if (
+      originalDurationMinutes !== null &&
+      proposedDurationMinutes !== null &&
+      proposedDurationMinutes !== originalDurationMinutes
+    ) {
+      showToast(
+        `Replacement duration (${proposedDurationMinutes} min) must match original class duration (${originalDurationMinutes} min).`,
+        'error'
+      );
       return;
     }
 
@@ -114,12 +158,19 @@ export const TutorNewReplacementPage: React.FC = () => {
               value={form.class_session_id}
               onChange={(e) => {
                 const nextSession = options.sessions.find((s) => String(s.id) === e.target.value);
+                const nextDuration = getDurationMinutes(nextSession?.start_time, nextSession?.end_time);
+                const startMins = parseMinutes(form.proposed_start_time);
+                const nextEndTime =
+                  nextDuration && startMins !== null && startMins + nextDuration <= 20 * 60
+                    ? formatMinutes(startMins + nextDuration)
+                    : form.proposed_end_time;
                 setForm({
                   ...form,
                   class_session_id: e.target.value,
                   proposed_date: nextSession?.session_date
                     ? suggestSaturdayAfter(nextSession.session_date)
                     : form.proposed_date,
+                  proposed_end_time: nextEndTime,
                   proposed_venue_id: nextSession?.venue_id
                     ? String(nextSession.venue_id)
                     : form.proposed_venue_id,
@@ -171,7 +222,19 @@ export const TutorNewReplacementPage: React.FC = () => {
                 min="08:00"
                 max="20:00"
                 value={form.proposed_start_time}
-                onChange={(e) => setForm({ ...form, proposed_start_time: e.target.value })}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  const startMins = parseMinutes(nextStart);
+                  const autoEnd =
+                    originalDurationMinutes && startMins !== null && startMins + originalDurationMinutes <= 20 * 60
+                      ? formatMinutes(startMins + originalDurationMinutes)
+                      : form.proposed_end_time;
+                  setForm({
+                    ...form,
+                    proposed_start_time: nextStart,
+                    proposed_end_time: autoEnd,
+                  });
+                }}
                 hint="TAR UMT operating hours: 08:00 – 20:00"
                 required
               />
@@ -182,6 +245,11 @@ export const TutorNewReplacementPage: React.FC = () => {
                 max="20:00"
                 value={form.proposed_end_time}
                 onChange={(e) => setForm({ ...form, proposed_end_time: e.target.value })}
+                hint={
+                  originalDurationMinutes !== null
+                    ? `Must match original class duration (${originalDurationMinutes} min)`
+                    : undefined
+                }
                 required
               />
             </div>
