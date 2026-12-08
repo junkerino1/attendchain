@@ -79,6 +79,13 @@ return [
                     'student_leaves' => '/api/leaves/student',
                 ],
             ],
+            'analytics' => [
+                'enabled' => (bool) env('ATTENDCHAIN_MODULE4_HTTP_ENABLED', false),
+                'base_url' => env('ATTENDCHAIN_MODULE4_URL', 'http://127.0.0.1:8004'),
+                'endpoints' => [
+                    'effective_policy' => '/api/analytics/policies/effective',
+                ],
+            ],
             'user' => [
                 'enabled' => (bool) env('ATTENDCHAIN_MODULE7_HTTP_ENABLED', false),
                 'base_url' => env('ATTENDCHAIN_MODULE7_URL', 'http://127.0.0.1:8007'),

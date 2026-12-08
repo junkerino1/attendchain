@@ -103,6 +103,9 @@ Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin'])
     });
 
 // Module 4: Academic Analytics (Faculty Admin + scoped Tutor read access)
+Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,tutor,student,parent,internal_service', 'throttle:module4-analytics-read'])
+    ->get('/analytics/policies/effective', [AlertPolicyApiController::class, 'effective']);
+
 Route::middleware(['attendchain.api', 'attendchain.role:faculty_admin,tutor', 'throttle:module4-analytics-read'])
     ->prefix('analytics')
     ->group(function (): void {

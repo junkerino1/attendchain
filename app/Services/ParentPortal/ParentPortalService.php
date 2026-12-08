@@ -10,10 +10,10 @@
 namespace App\Services\ParentPortal;
 
 use App\Contracts\Integration\AcademicStructureGatewayInterface;
+use App\Contracts\Integration\AnalyticsPolicyGatewayInterface;
 use App\Contracts\Integration\AttendanceDataGatewayInterface;
 use App\Contracts\Integration\LeaveDataGatewayInterface;
 use App\Contracts\Integration\UserAccessGatewayInterface;
-use App\Models\AnalyticsAlertPolicy;
 use App\Models\NotificationRecord;
 use App\Models\ParentLinkInvitation;
 use App\Models\Student;
@@ -29,7 +29,8 @@ class ParentPortalService
         private readonly UserAccessGatewayInterface $userAccessGateway,
         private readonly AcademicStructureGatewayInterface $structureGateway,
         private readonly AttendanceDataGatewayInterface $attendanceGateway,
-        private readonly LeaveDataGatewayInterface $leaveGateway
+        private readonly LeaveDataGatewayInterface $leaveGateway,
+        private readonly ?AnalyticsPolicyGatewayInterface $policyGateway = null
     ) {
     }
 
@@ -76,7 +77,8 @@ class ParentPortalService
         $schedule = $this->structureGateway->getStudentScheduleOverview($student->id, $academicTermId);
         $attendance = $this->attendanceGateway->getStudentAttendanceDetail($student->id, $academicTermId);
         $leaves = $this->leaveGateway->getStudentLeaveOverview($student->id, $academicTermId);
-        $policy = AnalyticsAlertPolicy::resolveEffectivePolicy($academicTermId);
+        $policyGateway = $this->policyGateway ?? app(AnalyticsPolicyGatewayInterface::class);
+        $policy = $policyGateway->getEffectivePolicy($academicTermId);
 
         $courses = collect($attendance['courses']);
         $totalSessions = (int) $courses->sum('total_sessions');
@@ -138,6 +140,7 @@ class ParentPortalService
                 'structure' => $this->structureGateway->sourceName(),
                 'attendance' => $attendance['source'],
                 'leave' => $leaves['source'],
+                'policy' => $policyGateway->sourceName(),
                 'access' => $linkSource,
             ],
         ];
