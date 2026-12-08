@@ -19,7 +19,6 @@ use App\Services\Timetable\Constraints\TutorValidation;
 use App\Services\Timetable\Constraints\VenueValidation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 class TimetableGenerator
 {
@@ -44,15 +43,18 @@ class TimetableGenerator
 
     public function generate(string $termCode, ?string $academicLevel = null): Timetable
     {
+        // Extend PHP's timer only for generation, including candidate preparation.
+        // This is separate from search_limit, which counts backtracking attempts.
+        $previousLimit = (int) ini_get('max_execution_time');
+        set_time_limit(max(0, (int) config('timetable.max_execution_seconds', 900)));
+
         try {
             // Save the version and its slots together. Any failure rolls back the draft.
-            $draft = DB::transaction(fn () => $this->buildDraft($termCode, $academicLevel));
-        } catch (TimetableGenerationException $exception) {
-            throw $exception;
-        } catch (Throwable $exception) {
-            throw $exception;
+            return DB::transaction(fn () => $this->buildDraft($termCode, $academicLevel));
+        } finally {
+            // Restore the setting after success or a normal exception, including in workers.
+            set_time_limit($previousLimit);
         }
-        return $draft;
     }
 
     private function buildDraft(string $termCode, ?string $academicLevel): Timetable

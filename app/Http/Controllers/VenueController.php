@@ -12,6 +12,39 @@ use Illuminate\Validation\ValidationException;
 
 class VenueController extends Controller
 {
+    /** List venues with closure-based availability at a single consistent instant. */
+    public function index(): JsonResponse
+    {
+        $now = now();
+        // Load closures in one query, rather than querying separately for every venue.
+        $venues = Venue::with(['venueUnavailabilities' => fn ($query) => $query->orderBy('starts_at')->orderBy('id')])
+            ->orderBy('code')->get()->map(function (Venue $venue) use ($now): array {
+                $closures = $venue->venueUnavailabilities;
+                // A closure includes its start, but the venue reopens exactly at its end.
+                $unavailable = $closures->contains(fn ($closure) => $closure->starts_at->lte($now) && $closure->ends_at->gt($now));
+
+                return [
+                    'id' => $venue->id,
+                    'code' => $venue->code,
+                    'venue_type' => $venue->venue_type,
+                    'capacity' => $venue->capacity,
+                    'access_type' => $venue->access_type,
+                    'availability_status' => $unavailable ? 'unavailable' : 'available',
+                    'unavailabilities' => $closures->map(fn ($closure) => [
+                        'id' => $closure->id,
+                        'start_at' => $closure->starts_at->toISOString(),
+                        'end_at' => $closure->ends_at->toISOString(),
+                        'reason' => $closure->reason,
+                        'status' => $closure->ends_at->lte($now) ? 'expired'
+                            : ($closure->starts_at->gt($now) ? 'upcoming' : 'active'),
+                    ])->values(),
+                ];
+            });
+
+        return response()->json(['message' => 'Venues retrieved successfully.',
+            'as_of' => $now->toISOString(), 'venues' => $venues]);
+    }
+
     /** Validate the venue details and create a venue with a unique code. */
     public function store(Request $request): JsonResponse
     {
