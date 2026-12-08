@@ -1,117 +1,32 @@
 import React from 'react';
-import { Avatar, Tag } from 'antd';
-import { SlidersOutlined, UserOutlined } from '@ant-design/icons';
-import { Card } from './Card';
-import { Button } from './Button';
-import { Badge } from './Badge';
+import { Avatar, Button, Card, Tag, Tooltip, Typography } from 'antd';
+import { SlidersOutlined } from '@ant-design/icons';
 import type { TutorEligibility } from '../../services/tutorEligibility';
 
-interface TutorCardProps {
-  tutor: TutorEligibility;
-  onEdit: () => void;
-}
-
-export const TutorCard: React.FC<TutorCardProps> = ({ tutor, onEdit }) => {
-  const initials = tutor.name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join('');
+export const TutorCard: React.FC<{ tutor: TutorEligibility; onEdit: () => void }> = ({ tutor, onEdit }) => {
+  const initials = tutor.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('');
   const courses = tutor.eligible_courses;
-
   return (
-    <Card
-      className="h-full flex flex-col transition-[border-color,box-shadow] duration-150 hover:border-[var(--brand,#1677ff)]/45 hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)]"
-      padding="flex-1 p-5"
-      footer={
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full"
-          onClick={onEdit}
-          aria-label={`Edit eligibility for ${tutor.name}`}
-        >
-          <SlidersOutlined className="text-[13px]" aria-hidden />
-          Edit eligibility
-        </Button>
-      }
-    >
-      <div className="flex items-start gap-3 min-h-20">
-        <Avatar
-          size={44}
-          shape="square"
-          icon={
-            !initials ? (
-              <UserOutlined />
-            ) : typeof ResizeObserver === 'undefined' ? (
-              <span>{initials}</span>
-            ) : undefined
-          }
-          style={{
-            borderRadius: 10,
-            backgroundColor: 'var(--brand-tint, #e6f4ff)',
-            color: 'var(--brand, #1677ff)',
-            border: '1px solid rgba(22, 119, 255, 0.2)',
-            fontSize: 15,
-            fontWeight: 600,
-            flexShrink: 0,
-          }}
-        >
-          {typeof ResizeObserver !== 'undefined' && initials ? initials : undefined}
-        </Avatar>
-        <div className="min-w-0 pt-0.5">
-          <h2 className="text-[16px] font-semibold leading-snug text-ink mb-0 break-words">
-            {tutor.name}
-          </h2>
-          <p className="font-mono text-[12px] text-ink-3 mt-1.5 mb-0 break-words">
-            {tutor.tutor_number}
-          </p>
-        </div>
-      </div>
-
-      <div className="border-t border-line pt-4 mt-3">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h3 className="t-caption font-medium text-ink-2 m-0">Eligible courses</h3>
-          <Tag
-            variant="filled"
-            color="blue"
-            className="font-mono tabular-nums font-medium"
-            style={{ marginInlineEnd: 0, fontSize: 12 }}
-          >
-            {courses.length}
-          </Tag>
-        </div>
-        {courses.length ? (
-          <div className="flex flex-wrap gap-1.5 min-h-6">
-            {courses.slice(0, 3).map((course) => (
-              <Badge
-                key={course.code}
-                size="md"
-                variant="brand"
-                className="font-mono"
-                title={course.name}
-              >
-                {course.code}
-              </Badge>
-            ))}
-            {courses.length > 3 && (
-              <Badge
-                size="md"
-                variant="neutral"
-                title={courses
-                  .slice(3)
-                  .map((course) => `${course.code}: ${course.name}`)
-                  .join('; ')}
-              >
-                +{courses.length - 3} more
-              </Badge>
-            )}
+    <Card hoverable className="course-directory-card h-full" styles={{ body: { padding: 0, height: '100%' } }}>
+      <article className="flex flex-col h-full">
+        <div className="p-5 sm:p-6 flex-1">
+          <div className="flex items-start gap-3 mb-5">
+            <Avatar size={44} style={{ background: 'var(--brand-tint)', color: 'var(--brand)', flexShrink: 0, fontWeight: 600 }}>{initials}</Avatar>
+            <div className="min-w-0"><Typography.Title level={5} className="!mt-0 !mb-1 !text-[16px] !leading-snug break-words">{tutor.name}</Typography.Title>
+              <Typography.Text type="secondary" className="!text-[13px] break-words">{tutor.tutor_number}</Typography.Text></div>
           </div>
-        ) : (
-          <p className="t-callout text-ink-3 min-h-6 m-0">No courses assigned yet</p>
-        )}
-      </div>
+          <Typography.Text type="secondary" className="block !text-[13px] mb-3">Eligible courses</Typography.Text>
+          <div className="flex flex-wrap gap-2 min-h-7">
+            {courses.slice(0, 3).map((course) => <Tooltip key={course.code} title={course.name}><Tag color="blue" style={{ margin: 0 }}>{course.code}</Tag></Tooltip>)}
+            {courses.length > 3 && <Tooltip title={courses.slice(3).map((course) => course.code).join(', ')}><Tag style={{ margin: 0 }}>+{courses.length - 3} more</Tag></Tooltip>}
+            {!courses.length && <Typography.Text type="secondary">No courses assigned yet</Typography.Text>}
+          </div>
+        </div>
+        <div className="course-directory-card-footer flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
+          <Typography.Text type="secondary" className="!text-[13px]">{courses.length} {courses.length === 1 ? 'course' : 'courses'}</Typography.Text>
+          <Button type="primary" icon={<SlidersOutlined />} onClick={onEdit} aria-label={`Edit eligibility for ${tutor.name}`}>Edit eligibility</Button>
+        </div>
+      </article>
     </Card>
   );
 };

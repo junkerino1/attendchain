@@ -50,11 +50,11 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
                 <button key={item.id} type="button" aria-pressed={active} aria-controls="academic-level-panel"
                   onClick={() => setSelectedLevel(String(item.id))}
                   className={`flex items-center justify-between gap-2 text-left rounded-xl border px-4 py-3.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 ${
-                    active ? 'bg-surface border-line-strong text-ink shadow-sm' : 'bg-transparent border-transparent text-ink-2 hover:bg-fill hover:text-ink'}`}>
+                    active ? 'bg-brand-tint border-brand text-brand shadow-sm' : 'bg-transparent border-transparent text-ink-2 hover:bg-fill hover:text-ink'}`}>
                   <span>
                     <span className="block text-[15px] font-semibold">Year {item.year}</span>
                     <span className="block t-callout mt-0.5">Semester {item.semester}</span>
-                    <span className="block font-mono text-[12px] text-ink-3 mt-2">{item.academic_level}</span>
+                    <span className="block text-[12px] text-ink-3 mt-2">{item.academic_level}</span>
                   </span>
                   {active && <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />}
                 </button>
@@ -64,11 +64,11 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
         </nav>
       )}
 
-      <Card id="academic-level-panel" className="relative min-w-0" style={{ overflow: 'visible' }} padding="p-0">
+      <Card id="academic-level-panel" className="course-directory-card relative min-w-0" style={{ overflow: 'visible' }} padding="p-0">
         <div className="relative z-20 rounded-t-[var(--radius-card)] bg-surface-2/60 border-b border-line p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="font-mono text-[12px] text-ink-3 mb-2">{level.academic_level}</p>
+              <p className="text-[12px] text-ink-3 mb-2">{level.academic_level}</p>
               <h2 className="text-[24px] font-semibold tracking-tight leading-tight text-ink">Year {level.year} <span className="font-normal text-ink-3">/</span> Semester {level.semester}</h2>
             </div>
             {terms.length > 1 ? (
@@ -77,11 +77,11 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
                 <PopUpSelect id="academic-level-term" value={term} onChange={setRequestedTerm}
                   options={terms.map((value) => ({ value, label: value }))} size="sm" />
               </div>
-            ) : term && <div className="rounded-lg border border-line bg-surface px-3 py-2"><span className="t-caption text-ink-3 mr-2">Term</span><span className="font-mono text-[13px] text-ink">{term}</span></div>}
+            ) : term && <div className="rounded-lg border border-line bg-surface px-3 py-2"><span className="t-caption text-ink-3 mr-2">Term</span><span className="text-[13px] text-ink">{term}</span></div>}
           </div>
           {(intakes.length > 0 || commonPeriod) && (
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 t-caption text-ink-3">
-              {intakes.length > 0 && <span>Intake <span className="font-mono text-ink-2">{intakes.join(', ')}</span></span>}
+              {intakes.length > 0 && <span>Intake <span className="text-ink-2">{intakes.join(', ')}</span></span>}
               {commonPeriod && <span>{commonPeriod}</span>}
             </div>
           )}
@@ -96,7 +96,7 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
             <ul className="divide-y divide-line">
               {level.courses.map((course) => (
                 <li key={course.code} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 py-3.5 first:pt-0 last:pb-0">
-                  <span className="font-mono text-[12px] font-medium text-ink-3 sm:w-24 shrink-0">{course.code}</span>
+                  <span className="text-[12px] font-medium text-ink-3 sm:w-24 shrink-0">{course.code}</span>
                   <div className="min-w-0 flex-1">
                     <p className="text-[14px] font-medium text-ink leading-snug" title={course.name}>{courseTitle(course.name)}</p>
                     {level.course_offerings.length > 0 && term && !offeredCourses.has(course.code) && <p className="t-caption text-ink-3 mt-1">Not offered in this term</p>}
@@ -117,8 +117,8 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
             <ul className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
               {groups.map((group) => (
                 <li key={group.id} className="rounded-lg border border-line bg-surface-2 px-3 py-3 min-w-0">
-                  <h4 className="font-mono text-[12px] font-medium text-ink break-words">{group.academic_group}</h4>
-                  <p className="t-caption text-ink-3 mt-2"><span className="font-mono text-[16px] tabular-nums text-ink mr-1">{group.total_students}</span>students</p>
+                  <h4 className="text-[12px] font-medium text-ink break-words">{group.academic_group}</h4>
+                  <p className="t-caption text-ink-3 mt-2"><span className="text-[16px] tabular-nums text-ink mr-1">{group.total_students}</span>students</p>
                   {intakes.length > 1 && <p className="t-caption text-ink-3 mt-1">Intake {group.intake_code}</p>}
                   {periods.size > 1 && group.start_date && group.end_date && <p className="t-caption text-ink-3 mt-1">{formatDate(group.start_date)} – {formatDate(group.end_date)}</p>}
                 </li>

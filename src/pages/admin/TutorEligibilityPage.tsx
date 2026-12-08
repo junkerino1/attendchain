@@ -1,3 +1,4 @@
+import { AcademicSurface } from '../../components/common/AcademicSurface';
 import React, { useEffect, useState } from 'react';
 import { Alert } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
@@ -5,10 +6,10 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Card } from '../../components/common/Card';
-import { Button } from '../../components/common/Button';
+import { Button } from 'antd';
 import { EmptyState } from '../../components/common/Primitives';
 import { TutorCard } from '../../components/common/TutorCard';
-import { TextField } from '../../components/common/Field';
+import { Input } from 'antd';
 import { TutorEligibilityModal } from '../../components/common/TutorEligibilityModal';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
@@ -47,10 +48,11 @@ export const TutorEligibilityPage: React.FC = () => {
     .some((value) => value.toLowerCase().includes(search)));
 
   return (
-    <AppLayout heading="Tutor eligibility">
-      <Page title="Tutor" width="wide" description="Browse teaching staff and manage their course eligibility."
+    <AppLayout heading="Tutor">
+      <AcademicSurface>
+      <Page title="Tutor" width="wide"
         actions={
-          <Button variant="outline" size="sm" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
+          <Button disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
             <ReloadOutlined spin={loading} aria-hidden />
             <span>Refresh</span>
           </Button>
@@ -66,7 +68,7 @@ export const TutorEligibilityPage: React.FC = () => {
               title="Could not load tutor eligibility"
               description={error}
               action={
-                <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>
+                <Button onClick={() => setRefresh((value) => value + 1)}>
                   Retry
                 </Button>
               }
@@ -81,20 +83,20 @@ export const TutorEligibilityPage: React.FC = () => {
             </Card>
           ) : (
             <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div className="w-full sm:flex-1">
-                  <TextField label="Search tutors" placeholder="Tutor name, number or eligible course" type="search"
+              <div className="course-directory-toolbar flex flex-wrap items-center gap-3 p-4">
+                <div className="w-full">
+                  <Input size="large" allowClear aria-label="Search tutors" placeholder="Tutor name, number or eligible course" type="search"
                     value={query} onChange={(event) => setQuery(event.target.value)}
-                    leadingIcon={<SearchOutlined />} />
+                    prefix={<SearchOutlined className="text-ink-3" />} />
                 </div>
-                <p className="t-caption text-ink-3 pb-2 shrink-0" role="status">{matches.length} of {tutors.length} tutors</p>
+
               </div>
               {matches.length === 0 ? (
                 <Card padding="p-0">
                   <EmptyState
                     title="No matching tutors"
                     message="Try another tutor name, number or course."
-                    action={<Button variant="ghost" size="sm" onClick={() => setQuery('')}>Clear search</Button>}
+                    action={<Button type="text" onClick={() => setQuery('')}>Clear search</Button>}
                   />
                 </Card>
               ) : (
@@ -117,6 +119,7 @@ export const TutorEligibilityPage: React.FC = () => {
           setEditingTutor(null);
           showToast(`Eligibility updated for ${updated.name}.`, 'success');
         }} />}
+      </AcademicSurface>
     </AppLayout>
   );
 };

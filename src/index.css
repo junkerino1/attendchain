@@ -118,6 +118,44 @@
   --radius-control: 6px;
 }
 
+/* Ant Design course directory: system typography and gently elevated surfaces. */
+.course-directory {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.course-directory-toolbar {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.035);
+}
+.course-directory-card.ant-card {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.055);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
+}
+.course-directory-card.ant-card:hover {
+  border-color: var(--brand);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10);
+}
+.course-directory-card-footer {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+}
+.academic-timetable .ant-card {
+  border-radius: 12px;
+  border-color: var(--line-strong);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.055);
+}
+.course-directory-empty {
+  padding: 48px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
 /* ---------- Base ---------- */
 @layer base {
   html {
@@ -281,17 +319,17 @@
   .timetable-slot-other { --slot-accent: var(--ink-3); }
 
   .timetable-slot {
-    background-color: color-mix(in srgb, var(--slot-accent) 12%, var(--surface));
-    border-color: color-mix(in srgb, var(--slot-accent) 38%, var(--line));
+    background-color: color-mix(in srgb, var(--slot-accent) 10%, var(--surface));
+    border-color: var(--line);
   }
   .timetable-slot:hover {
-    background-color: color-mix(in srgb, var(--slot-accent) 18%, var(--surface));
+    background-color: color-mix(in srgb, var(--slot-accent) 14%, var(--surface));
   }
   .dark .timetable-slot {
-    background-color: color-mix(in srgb, var(--slot-accent) 16%, var(--surface));
+    background-color: color-mix(in srgb, var(--slot-accent) 14%, var(--surface));
   }
   .dark .timetable-slot:hover {
-    background-color: color-mix(in srgb, var(--slot-accent) 22%, var(--surface));
+    background-color: color-mix(in srgb, var(--slot-accent) 20%, var(--surface));
   }
 
   /* Timetable uses a compact system face for easier reading in narrow hour cells. */

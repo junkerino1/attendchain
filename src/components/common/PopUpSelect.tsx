@@ -9,6 +9,17 @@ export interface PopUpOption {
   disabled?: boolean;
 }
 
+/** Multiple-selection counterpart for staff rosters and other compact pickers. */
+export const MultiPopUpSelect: React.FC<{
+  id?: string; value: string[]; options: PopUpOption[]; onChange: (value: string[]) => void;
+  ariaLabel: string; disabled?: boolean;
+}> = ({ id, value, options, onChange, ariaLabel, disabled }) => (
+  <Select<string[]> id={id} mode="multiple" value={value} options={options} onChange={onChange}
+    aria-label={ariaLabel} disabled={disabled} placeholder="Select tutors…" size="large"
+    optionFilterProp="label" className="w-full min-w-0" popupMatchSelectWidth
+    styles={{ popup: { root: { maxWidth: 'calc(100vw - 24px)' } } }} />
+);
+
 interface PopUpSelectProps {
   id?: string;
   value: string;

@@ -6,6 +6,7 @@ import { findActiveItem } from '../../config/navigation';
 
 interface PageProps {
   title: string;
+  titleExtra?: React.ReactNode;
   /** One sentence that says what this page is for. */
   description?: React.ReactNode;
   /** Page-level actions, right of the title. Keep to one primary action. */
@@ -21,7 +22,7 @@ interface PageProps {
  * Ant Design Pro PageContainer pattern: crisp white page header bar with optional back link,
  * Typography.Title, optional description, responsive actions, and integrated Ant Design Tabs.
  */
-export const Page: React.FC<PageProps> = ({ title, description, actions, back, children }) => {
+export const Page: React.FC<PageProps> = ({ title, titleExtra, description, actions, back, children }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const item = findActiveItem(pathname);
@@ -50,6 +51,7 @@ export const Page: React.FC<PageProps> = ({ title, description, actions, back, c
 
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
             <Typography.Title
               level={3}
               style={{ margin: 0 }}
@@ -57,6 +59,8 @@ export const Page: React.FC<PageProps> = ({ title, description, actions, back, c
             >
               {title}
             </Typography.Title>
+            {titleExtra}
+            </div>
             {description && (
               <Typography.Text type="secondary" className="block mt-1 !text-[13px]">
                 {description}

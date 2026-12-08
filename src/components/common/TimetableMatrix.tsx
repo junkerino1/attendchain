@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Badge } from './Badge';
 import { Card } from './Card';
 import { TimetableSlot } from '../../types';
+import { Button } from 'antd';
+import { LockFilled, UnlockOutlined } from '@ant-design/icons';
 
 const FIRST_HOUR = 8;
 const LAST_HOUR = 20;
@@ -88,9 +90,10 @@ function statusVariant(status: string): 'danger' | 'warning' | 'success' | 'neut
   return status === 'Active Today' ? 'success' : 'neutral';
 }
 
-const SlotDetails: React.FC<{ slot: TimetableSlot }> = ({ slot }) => (
-  <div className="space-y-1.5 text-[13px] leading-[1.45] text-ink [overflow-wrap:anywhere]">
-    <div className={`text-[14px] font-semibold ${slot.status.toLowerCase() === 'cancelled' ? 'line-through' : ''}`} title={slot.course_name}>
+const SlotDetails: React.FC<{ slot: TimetableSlot; lockControl?: React.ReactNode }> = ({ slot, lockControl }) => (
+  <div className="relative space-y-1.5 text-[13px] leading-[1.45] text-ink [overflow-wrap:anywhere]">
+    {lockControl && <span className="absolute -right-2 -top-2" data-timetable-control>{lockControl}</span>}
+    <div data-slot-title className={`text-[14px] font-semibold ${lockControl ? 'pr-10 md:pr-5' : ''} ${slot.status.toLowerCase() === 'cancelled' ? 'line-through' : ''}`} title={slot.course_name}>
       {slot.course_code} ({classTypeCode(slot.type)})
     </div>
     <div className="font-medium">{slot.venue}</div>
@@ -123,6 +126,8 @@ interface TimetableMatrixProps {
   days?: string[];
   showTutor?: boolean;
   showStatus?: boolean;
+  onToggleSlotLock?: (slot: TimetableSlot) => void;
+  lockingSlotIds?: ReadonlySet<number>;
 }
 
 export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
@@ -130,7 +135,18 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
   days = ALL_DAYS,
   showTutor = true,
   showStatus = false,
+  onToggleSlotLock,
+  lockingSlotIds,
 }) => {
+  const slotLock = (slot: TimetableSlot) => onToggleSlotLock && slot.slot_id != null ? (
+    <Button type="text" size="small" className="!h-10 !w-10 md:!h-6 md:!w-6 !p-0 !text-[12px]"
+      style={{ color: slot.is_locked ? 'var(--brand)' : 'var(--ink-3)' }}
+      icon={slot.is_locked ? <LockFilled /> : <UnlockOutlined />}
+      aria-label={`${slot.is_locked ? 'Unlock' : 'Lock'} ${slot.class_code ?? slot.group}`}
+      title={slot.is_locked ? 'Unlock slot' : 'Lock slot'} aria-pressed={Boolean(slot.is_locked)}
+      loading={lockingSlotIds?.has(slot.slot_id)} disabled={lockingSlotIds?.has(slot.slot_id)}
+      onClick={() => onToggleSlotLock(slot)} />
+  ) : undefined;
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileDay, setMobileDay] = useState<string>(() => {
     const todayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date().getDay()];
@@ -228,9 +244,9 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
                 {daySlots.map((slot) => (
                   <div
                     key={slot.id}
-                    className={`timetable-slot ${slotTone(slot)} rounded-xl border p-3.5 space-y-1 text-[13px] [overflow-wrap:anywhere]`}
+                    className={`timetable-slot ${slotTone(slot)} rounded-lg border p-3.5 space-y-1 text-[13px] [overflow-wrap:anywhere]`}
                   >
-                    <SlotDetails slot={slot} />
+                    <SlotDetails slot={slot} lockControl={slotLock(slot)} />
                   </div>
                 ))}
                 {daySlots.length === 0 && <p className="text-[13px] text-ink-3">No classes scheduled.</p>}
@@ -240,8 +256,8 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
         </div>
       </div>
 
-      {viewMode === 'grid' ? (
-        <div className="min-w-0" role="region" aria-label="Weekly timetable">
+      {/* Keep the complete grid available for printing from list and mobile views. */}
+        <div data-timetable-print-grid className={viewMode === 'grid' ? 'min-w-0' : 'hidden'} aria-hidden={viewMode !== 'grid'} role="region" aria-label="Weekly timetable">
           <table className="hidden md:table w-full border-collapse table-fixed text-left [overflow-wrap:anywhere]">
             <colgroup>
               <col style={{ width: '8%' }} />
@@ -284,12 +300,12 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
                         <td
                           key={`${dayName}-${trackIdx}-${col}`}
                           colSpan={span}
-                          className="border-b border-r last:border-r-0 border-line p-1 align-top bg-surface"
+                          className={`timetable-slot ${slotTone(slot)} border-b border-r last:border-r-0 border-line p-0 align-top transition-colors duration-150`}
                         >
                           <div
-                            className={`h-full min-w-0 min-h-[120px] rounded-lg border px-2 py-3 timetable-slot ${slotTone(slot)} transition-colors duration-150`}
+                            className="min-w-0 min-h-[120px] px-2.5 py-3"
                           >
-                            <SlotDetails slot={slot} />
+                            <SlotDetails slot={slot} lockControl={slotLock(slot)} />
                           </div>
                         </td>
                       );
@@ -326,7 +342,7 @@ export const TimetableMatrix: React.FC<TimetableMatrixProps> = ({
           </table>
 
         </div>
-      ) : (
+      {viewMode === 'list' && (
         <div className="hidden md:block min-w-0" role="region" aria-label="Timetable list">
           <table className="w-full table-fixed border-collapse text-[13px] [overflow-wrap:anywhere]">
             <thead>

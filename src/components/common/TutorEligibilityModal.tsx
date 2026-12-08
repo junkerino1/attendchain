@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
-import { Button } from './Button';
-import { TextField } from './Field';
+import { Button, Checkbox, Input } from 'antd';
 import { LoadingIndicator } from './LoadingIndicator';
 import { api } from '../../services/api';
 import { eligibilityCourseOptions, type TutorEligibility } from '../../services/tutorEligibility';
@@ -66,12 +65,12 @@ export const TutorEligibilityModal: React.FC<TutorEligibilityModalProps> = ({ tu
         {loading || saving ? <LoadingIndicator label={saving ? 'Saving tutor eligibility' : 'Loading eligible course choices'} /> : loadError ? (
           <div className="py-8 space-y-4">
             <p className="t-body text-ink-2" role="alert">{loadError}</p>
-            <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>Try again</Button>
+            <Button onClick={() => setRetry((value) => value + 1)}>Try again</Button>
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="t-callout text-ink-2">Select all courses this tutor is eligible to teach. Existing assignments are already selected.</p>
-            <TextField label="Search courses" type="search" placeholder="Course code or name" value={query}
+            <p className="t-callout text-ink-2">Select all courses this tutor is eligible to teach.</p>
+            <Input size="large" allowClear aria-label="Search courses" type="search" placeholder="Course code or name" value={query}
               onChange={(event) => setQuery(event.target.value)} />
             <div className="t-caption text-ink-2" role="status">{selected.length} {selected.length === 1 ? 'course' : 'courses'} selected</div>
             <fieldset>
@@ -80,11 +79,11 @@ export const TutorEligibilityModal: React.FC<TutorEligibilityModalProps> = ({ tu
                 {visible.map((course) => (
                   <label key={course.code} className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
                     selected.includes(course.code) ? 'border-line-strong bg-fill' : 'border-line hover:bg-surface-2'}`}>
-                    <input type="checkbox" name="eligible_courses" value={course.code} checked={selected.includes(course.code)}
+                    <Checkbox name="eligible_courses" value={course.code} checked={selected.includes(course.code)}
                       onChange={() => toggle(course.code)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2" />
+                      className="mt-0.5 shrink-0" />
                     <span className="min-w-0">
-                      <span className="block font-mono text-[13px] font-medium text-ink">{course.code}</span>
+                      <span className="block text-[13px] font-medium text-ink">{course.code}</span>
                       <span className="block t-callout text-ink-2 mt-1">{course.name}</span>
                     </span>
                   </label>
@@ -96,8 +95,8 @@ export const TutorEligibilityModal: React.FC<TutorEligibilityModalProps> = ({ tu
           </div>
         )}
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 border-t border-line pt-4 mt-5 [&>*]:w-full sm:[&>*]:w-auto">
-          <Button variant="ghost" disabled={saving} onClick={close}>Cancel</Button>
-          <Button type="submit" disabled={loading || Boolean(loadError) || saving || !changed}>Save eligibility</Button>
+          <Button disabled={saving} onClick={close}>Cancel</Button>
+          <Button type="primary" htmlType="submit" disabled={loading || Boolean(loadError) || saving || !changed}>Save eligibility</Button>
         </div>
       </form>
     </Modal>

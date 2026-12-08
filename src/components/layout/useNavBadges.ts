@@ -1,46 +1,34 @@
 import { useEffect, useState } from 'react';
-import { NavItem } from '../../config/navigation';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { createNavBadgeLoader, type NavBadges } from '../../services/navBadges';
 
-export type NavBadges = Partial<Record<NonNullable<NavItem['badgeKey']>, number>>;
+export type { NavBadges } from '../../services/navBadges';
+const loader = createNavBadgeLoader(api);
 
 export const useNavBadges = (role: string): NavBadges => {
+  const { user } = useAuth();
+  const account = user?.email;
   const [badges, setBadges] = useState<NavBadges>({});
 
   useEffect(() => {
     let alive = true;
-    const load = () => {
-      const analyticsPromise = role === 'admin' ? api.getAnalytics() : Promise.resolve(null);
-      Promise.allSettled([
-        role === 'admin' ? api.getLeaves() : Promise.resolve([]),
-        role === 'admin' ? api.getReplacements() : Promise.resolve([]),
-        analyticsPromise,
-        api.getNotifications(),
-      ])
-        .then(([leavesRes, repsRes, analyticsRes, notesRes]) => {
-          if (!alive) return;
-          const leaves = leavesRes.status === 'fulfilled' ? leavesRes.value : [];
-          const reps = repsRes.status === 'fulfilled' ? repsRes.value : [];
-          const analytics = analyticsRes.status === 'fulfilled' ? analyticsRes.value : null;
-          const notes = notesRes.status === 'fulfilled' ? notesRes.value : [];
-          setBadges({
-            approvals:
-              leaves.filter((l) => l.status === 'Pending').length +
-              reps.filter((r) => r.status === 'Pending Approval').length,
-            risk: analytics ? analytics.critical_low_attendance_students.length : 0,
-            unread: notes.filter((n) => !n.is_read).length,
-          });
-        })
-        .catch(() => undefined);
-    };
-
-    load();
-    window.addEventListener('notifications-updated', load);
+    setBadges({});
+    if (!account) return;
+    const load = (refresh = false) => loader.all(role, account, refresh)
+      .then((value) => { if (alive) setBadges(value); }).catch(() => undefined);
+    const notificationsUpdated = () => loader.unread(role, account)
+      .then((unread) => { if (alive) setBadges((previous) => ({ ...previous, unread })); }).catch(() => undefined);
+    const approvalsUpdated = () => { void load(true); };
+    void load();
+    window.addEventListener('notifications-updated', notificationsUpdated);
+    window.addEventListener('approvals-updated', approvalsUpdated);
     return () => {
       alive = false;
-      window.removeEventListener('notifications-updated', load);
+      window.removeEventListener('notifications-updated', notificationsUpdated);
+      window.removeEventListener('approvals-updated', approvalsUpdated);
     };
-  }, [role]);
+  }, [role, account]);
 
   return badges;
 };

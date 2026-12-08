@@ -1,9 +1,11 @@
+import { useNavigate } from 'react-router-dom';
+import { AcademicSurface } from '../../components/common/AcademicSurface';
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Plus, RefreshCw } from 'lucide-react';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
-import { Button } from '../../components/common/Button';
+import { Button } from 'antd';
 import { Card } from '../../components/common/Card';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { ProgrammeDetails } from '../../components/common/ProgrammeDetails';
@@ -16,6 +18,7 @@ export const ProgrammeDetailsPage: React.FC = () => {
   const [params] = useSearchParams();
   const initialLevel = params.has('year') && params.has('semester')
     ? { year: Number(params.get('year')), semester: Number(params.get('semester')), term: params.get('term') ?? '' } : undefined;
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [programme, setProgramme] = useState<Programme | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,14 +47,14 @@ export const ProgrammeDetailsPage: React.FC = () => {
 
   return (
     <AppLayout heading="Programme details">
+      <AcademicSurface>
       <Page title={programme?.name ?? programmeCode}
-        description={`${programme?.code ?? programmeCode} · Curriculum and academic groups`}
         back={{ to: '/admin/programmes', label: 'Programme' }} width="wide"
-        actions={<><Button variant="outline" size="sm" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />Refresh
+        actions={<><Button disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
+          <ReloadOutlined spin={loading} />Refresh
         </Button>
-          {programme && <Button size="sm" href={`/admin/programmes/${encodeURIComponent(programme.code)}/academic-level/new`}>
-            <Plus className="h-4 w-4" aria-hidden />Add academic level
+          {programme && <Button type="primary" onClick={() => navigate(`/admin/programmes/${encodeURIComponent(programme.code)}/academic-level/new`)}>
+            <PlusOutlined />Add academic level
           </Button>}
         </>}>
         <div aria-live="polite" aria-busy={loading}>
@@ -60,6 +63,7 @@ export const ProgrammeDetailsPage: React.FC = () => {
           ) : programme && <ProgrammeDetails key={`${programme.id}-${initialLevel?.year}-${initialLevel?.semester}-${initialLevel?.term}`} programme={programme} initialLevel={initialLevel} />}
         </div>
       </Page>
+      </AcademicSurface>
     </AppLayout>
   );
 };

@@ -1,136 +1,117 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { RefreshCw } from 'lucide-react';
+import { Alert, Avatar, Button, Card, Empty, Progress, Table, Tag, Typography } from 'antd';
+import type { TableColumnsType } from 'antd';
+import { ReloadOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
-import { Card } from '../../components/common/Card';
-import { Button } from '../../components/common/Button';
-import { Badge } from '../../components/common/Badge';
+import { AcademicSurface } from '../../components/common/AcademicSurface';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
+import { CourseStaffModal } from '../../components/common/CourseStaffModal';
 import { useAuth } from '../../context/AuthContext';
-import { CURRENT_TERM } from '../../config/academic';
+import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
-import type { CourseStaff, CourseTutorAssignments } from '../../services/courseAssignments';
+import type { CourseStaff, CourseTutorAssignments, CourseOfferingAssignments, CourseClass } from '../../services/courseAssignments';
 import { demoClassAttendanceRate } from '../../data/demoCourseAttendance';
-import { rateTone } from '../../lib/register';
 
-const uniqueStaff = (people: CourseStaff[]) => [...new Map(people.map((person) => [person.tutor_number, person])).values()];
-
+const courseTitle = (name: string) => name === name.toUpperCase()
+  ? name.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()) : name;
 const StaffList: React.FC<{ people: CourseStaff[]; empty: string }> = ({ people, empty }) => people.length ? (
-  <ul className="space-y-3">
+  <ul className="space-y-4">
     {people.map((person) => (
-      <li key={person.tutor_number}>
-        <div className="t-body font-medium text-ink">{person.name}</div>
-        <div className="font-mono text-[12px] text-ink-3 mt-1">{person.tutor_number}</div>
+      <li key={person.tutor_number} className="flex items-center gap-3 min-w-0">
+        <Avatar size={40} icon={<UserOutlined />} style={{ background: 'var(--brand-tint)', color: 'var(--brand)', flexShrink: 0 }} />
+        <div className="min-w-0">
+          <Typography.Text className="block !text-[14px] !font-medium break-words">{person.name}</Typography.Text>
+          <Typography.Text type="secondary" className="block !text-[12px] mt-0.5">{person.tutor_number}</Typography.Text>
+        </div>
       </li>
     ))}
   </ul>
-) : <p className="t-callout text-ink-3">{empty}</p>;
+) : <Typography.Text type="secondary">{empty}</Typography.Text>;
+
+type ClassRow = CourseClass & { key: string; offering_code: string; rate: number };
+const groupTags = (groups: string[]) => groups.length ? <div className="flex flex-wrap gap-1.5">
+  {groups.map((group) => <Tag key={group} style={{ margin: 0 }}>{group}</Tag>)}
+</div> : <Typography.Text type="secondary">No groups assigned</Typography.Text>;
+const attendance = (rate: number) => <div className="min-w-28 max-w-40">
+  <Typography.Text className="!font-semibold !text-[14px]">{rate.toFixed(1)}%</Typography.Text>
+  <Progress percent={rate} showInfo={false} size="small" strokeColor={rate < 80 ? 'var(--attention)' : 'var(--present)'} />
+</div>;
+const columns: TableColumnsType<ClassRow> = [
+  { title: 'Class', dataIndex: 'class_code', width: '28%', render: (code, row) => <div>
+    <Typography.Text className="block !font-medium break-words">{code}</Typography.Text>
+    <Tag className="!mt-1.5 capitalize" color="blue">{row.class_type}</Tag>
+  </div> },
+  { title: 'Academic groups', dataIndex: 'academic_groups', width: '25%', render: groupTags },
+  { title: 'Tutor', dataIndex: 'tutor_name', width: '27%', render: (name) => name ?? <Typography.Text type="secondary">Not assigned</Typography.Text> },
+  { title: 'Attendance', dataIndex: 'rate', width: '20%', render: attendance },
+];
 
 export const CourseDetailsPage: React.FC = () => {
   const { courseCode = '' } = useParams<{ courseCode: string }>();
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [data, setData] = useState<CourseTutorAssignments | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-
+  const [editing, setEditing] = useState<CourseOfferingAssignments | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    setData(null);
+    setLoading(true); setError(null); setData(null); setEditing(null);
     api.getCourseTutorAssignments(courseCode, controller.signal)
       .then((result) => { if (!controller.signal.aborted) setData(result); })
-      .catch((err) => {
-        if (!controller.signal.aborted) setError(err instanceof TypeError ? 'Could not connect to the course service. Please try again.' :
-          err instanceof Error ? err.message : 'Could not load course assignments. Please try again.');
-      })
+      .catch((err) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load course assignments.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => { controller.abort(); };
+    return () => controller.abort();
   }, [courseCode, user?.email, refresh]);
-
-  const lecturers = uniqueStaff(data?.offerings.flatMap((offering) => offering.lecturers) ?? []);
-  const tutors = uniqueStaff(data?.offerings.flatMap((offering) => offering.tutors) ?? []);
-  const classes = data?.offerings.flatMap((offering) => offering.classes.map((item) => ({
-    ...item, offering_code: offering.offering_code,
+  const classes: ClassRow[] = data?.offerings.flatMap((offering) => offering.classes.map((item) => ({
+    ...item, key: `${offering.offering_code}-${item.class_id}`, offering_code: offering.offering_code,
     rate: demoClassAttendanceRate(data.term, item.class_code),
   }))) ?? [];
-
   return (
-    <AppLayout heading="Course attendance">
-      <Page title={data?.course.code ?? courseCode} description={`${data?.course.name ?? 'Course attendance'} · Term ${data?.term ?? CURRENT_TERM}`}
-        back={{ to: '/admin/courses', label: 'Courses' }} width="wide"
-        actions={<Button variant="outline" size="sm" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />Refresh
-        </Button>}>
+    <AppLayout heading="Course details"><AcademicSurface>
+      <Page title={data ? `${data.course.code} ${courseTitle(data.course.name)} (Term ${data.term})` : courseCode} back={{ to: '/admin/courses', label: 'Courses' }} width="wide"
+        actions={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>}>
         <div aria-live="polite" aria-busy={loading}>
           {loading ? <LoadingIndicator label="Loading course assignments" /> : error ? (
-            <Card><p role="alert" className="t-body text-ink-2">{error}</p></Card>
-          ) : data && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Card title="Lecturer"><StaffList people={lecturers} empty="No lecturer assigned." /></Card>
-                <Card title="Tutor"><StaffList people={tutors} empty="No tutor assigned." /></Card>
-              </div>
-
-              <Card title="Class attendance" subtitle={`Classes offered in term ${data.term}. Attendance figures are demo data.`}
-                actions={<Badge>Demo attendance</Badge>} padding="p-0">
-                {classes.length === 0 ? (
-                  <p className="p-5 t-body text-ink-2">No classes found for this course in this term.</p>
-                ) : (
-                  <>
-                    <div className="md:hidden divide-y divide-line">
-                      {classes.map((item) => (
-                        <div key={`${item.offering_code}-${item.class_id}`} className="p-4 space-y-2.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="font-mono text-[13px] font-medium text-ink">{item.class_code}</div>
-                              <div className="t-caption text-ink-3 capitalize">{item.class_type}</div>
-                            </div>
-                            <Badge variant={rateTone(item.rate)}>{item.rate.toFixed(1)}%</Badge>
-                          </div>
-
-                          <div className="t-caption text-ink-2">Tutor: {item.tutor_name ?? 'Not assigned'}</div>
-                          {item.academic_groups.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {item.academic_groups.map((group) => <Badge key={group} size="sm" className="font-mono">{group}</Badge>)}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="hidden md:block overflow-x-auto">
-                    <table className="data-table min-w-[800px]">
-                      <thead><tr><th>Class</th><th>Academic groups</th><th>Tutor</th><th>Attendance rate</th></tr></thead>
-                      <tbody>
-                        {classes.map((item) => (
-                          <tr key={`${item.offering_code}-${item.class_id}`}>
-                            <td>
-                              <div className="font-mono text-[13px] font-medium text-ink">{item.class_code}</div>
-                              <div className="t-caption text-ink-3 mt-1 capitalize">{item.class_type}</div>
-                            </td>
-                            <td><div className="flex flex-wrap gap-1.5 max-w-56">
-                              {item.academic_groups.length ? item.academic_groups.map((group) => <Badge key={group} size="sm" className="font-mono">{group}</Badge>) : <span className="text-ink-3">No groups assigned</span>}
-                            </div></td>
-                            <td className="text-ink-2">{item.tutor_name ?? 'Not assigned'}</td>
-                            <td>
-                              <Badge variant={rateTone(item.rate)}>{item.rate.toFixed(1)}%</Badge>
-
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  </>
-                )}
+            <Alert type="error" showIcon title="Could not load course" description={error}
+              action={<Button onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />
+          ) : data && <div className="space-y-5">
+            {data.offerings.map((offering) => (
+              <Card key={offering.offering_code} className="course-directory-card academic-staff-card"
+                title={<div className="flex items-center gap-2"><TeamOutlined className="text-brand" /><span>Teaching staff</span></div>}
+                extra={<Button type="primary" onClick={() => setEditing(offering)} disabled={!offering.classes.length}>Assign staff</Button>}>
+                {data.offerings.length > 1 && <Typography.Text type="secondary" className="block mb-5">{offering.offering_code}</Typography.Text>}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <section><Typography.Text type="secondary" className="block !text-[13px] mb-3">Lecturer</Typography.Text>
+                    <StaffList people={offering.lecturers} empty="No lecturer assigned." /></section>
+                  <section className="border-t md:border-t-0 md:border-l border-line pt-5 md:pt-0 md:pl-6">
+                    <Typography.Text type="secondary" className="block !text-[13px] mb-3">Tutors</Typography.Text>
+                    <StaffList people={offering.tutors} empty="No tutors assigned." /></section>
+                </div>
               </Card>
-            </div>
-          )}
+            ))}
+            <Card className="course-directory-card" title="Class attendance" extra={<Tag color="gold" style={{ margin: 0 }}>Demo data</Tag>}
+              styles={{ body: { padding: 0 } }}>
+              {!classes.length ? <div className="py-8"><Empty description="No classes found for this term." /></div> : <>
+                <div className="hidden md:block"><Table<ClassRow> columns={columns} dataSource={classes} tableLayout="fixed"
+                  pagination={classes.length > 10 ? { pageSize: 10, showSizeChanger: false, hideOnSinglePage: true } : false} /></div>
+                <div className="md:hidden divide-y divide-line">{classes.map((item) => <div key={item.key} className="p-5 space-y-3">
+                  <div className="flex justify-between gap-3"><div className="min-w-0"><Typography.Text className="block !font-medium break-words">{item.class_code}</Typography.Text>
+                    <Tag color="blue" className="capitalize !mt-1">{item.class_type}</Tag></div>{attendance(item.rate)}</div>
+                  {groupTags(item.academic_groups)}<Typography.Text type="secondary" className="block">Tutor: {item.tutor_name ?? 'Not assigned'}</Typography.Text>
+                </div>)}</div>
+              </>}
+            </Card>
+          </div>}
         </div>
       </Page>
-    </AppLayout>
+      {editing && <CourseStaffModal key={`${courseCode}-${editing.offering_code}`} code={courseCode} offering={editing}
+        onClose={() => setEditing(null)} onSaved={() => {
+          setEditing(null); showToast('Staff assignments saved.', 'success'); setRefresh((value) => value + 1);
+        }} />}
+    </AcademicSurface></AppLayout>
   );
 };

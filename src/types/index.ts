@@ -56,6 +56,12 @@ export interface Student {
 }
 
 export interface TimetableSlot {
+  slot_id?: number;
+  is_locked?: boolean;
+  class_id?: number;
+  class_code?: string;
+  tutor_number?: string | null;
+  academic_groups?: string[];
   session_id?: number;
   date?: string;
   week?: number;

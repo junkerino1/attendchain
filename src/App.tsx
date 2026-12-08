@@ -5,7 +5,6 @@ import { ROLE_HOME } from './config/navigation';
 import { RequireAuth } from './components/auth/RequireAuth';
 
 import { api } from './services/api';
-import { actionUrl } from './services/portalOperations';
 import { ServicesPage } from './pages/ServicesPage';
 import { LiveAuditPage } from './pages/admin/LiveAuditPage';
 import { AuditAiForensicsPage } from './pages/admin/AuditAiForensicsPage';
@@ -35,8 +34,11 @@ import { ProgrammePage } from './pages/admin/ProgrammePage';
 import { CoursesPage } from './pages/admin/CoursesPage';
 import { CreateCoursePage } from './pages/admin/CreateCoursePage';
 import { VenuesPage } from './pages/admin/VenuesPage';
+import { VenueActionPage } from './pages/admin/VenueActionPage';
 import { TimetablePage } from './pages/admin/TimetablePage';
+import { TimetableDetailsPage } from './pages/admin/TimetableDetailsPage';
 import { CreateTimetableSlotPage } from './pages/admin/CreateTimetableSlotPage';
+import { GenerateTimetablePage } from './pages/admin/GenerateTimetablePage';
 import { AttendanceReportPage } from './pages/admin/AttendanceReportPage';
 import { AdminClassAttendancePage } from './pages/admin/AdminClassAttendancePage';
 import { AdminTutorAttendancePage } from './pages/admin/AdminTutorAttendancePage';
@@ -111,12 +113,14 @@ export const App: React.FC = () => {
       <Route path="/admin/courses/tutors" element={<Navigate to="/admin/tutors" replace />} />
       <Route path="/admin/courses/:courseCode" element={guard(<CourseDetailsPage />)} />
       <Route path="/admin/courses/new" element={guard(live ? <ServicesPage operation="POST /course" title="Create course" back={{ to: '/admin/courses', label: 'Courses' }} /> : <CreateCoursePage />)} />
-      <Route path="/admin/venues" element={guard(live ? <ServicesPage operation="POST /venue" title="Create venue" back={null} related={[
-        ['Update venue', actionUrl('PUT /venue')], ['Schedule closure', actionUrl('POST /venue/unavailabilities')],
-      ]} /> : <VenuesPage />)} />
+      <Route path="/admin/venues" element={guard(<VenuesPage />)} />
+      <Route path="/admin/venues/new" element={guard(<ServicesPage operation="POST /venue" title="Create venue" back={{ to: '/admin/venues', label: 'Venues' }} />)} />
+      <Route path="/admin/venues/:venueId/edit" element={guard(<VenueActionPage />)} />
+      <Route path="/admin/venues/:venueId/closure" element={guard(<VenueActionPage closure />)} />
       <Route path="/admin/courses/venues" element={<Navigate to="/admin/venues" replace />} />
-      <Route path="/admin/timetable" element={guard(live ? <TutorTimetablePage /> : <TimetablePage />)} />
-      <Route path="/admin/timetable/new" element={guard(live ? <ServicesPage operation="POST /timetables/generate" title="Generate timetable draft" back={{ to: '/admin/timetable', label: 'Timetable' }} related={[['Manage timetables', actionUrl('POST /timetables/status')]]} /> : <CreateTimetableSlotPage />)} />
+      <Route path="/admin/timetable" element={guard(<TimetablePage />)} />
+      <Route path="/admin/timetable/:timetableId" element={guard(<TimetableDetailsPage />)} />
+      <Route path="/admin/timetable/new" element={guard(live ? <GenerateTimetablePage /> : <CreateTimetableSlotPage />)} />
       <Route path="/admin/attendance" element={guard(<AttendanceReportPage />)} />
       <Route path="/admin/attendance/classes" element={guard(<AdminClassAttendancePage />)} />
       <Route path="/admin/attendance/tutors" element={guard(<AdminTutorAttendancePage />)} />

@@ -1,4 +1,5 @@
 import { createAttendanceApi } from './attendance';
+import { parseVenueList, type VenueRecord } from './venues';
 /** AttendChain browser API. Requests use the signed-in user's bearer token across modules. */
 
 import {
@@ -39,10 +40,13 @@ import {
 
 import { parseTutorEligibility, type TutorEligibility } from './tutorEligibility';
 import { parseCourseTutorAssignments, type CourseTutorAssignments } from './courseAssignments';
+import { parseCourseEligibleStaff, type EligibleCourseStaff, type AssignCourseStaffInput } from './courseAssignments';
 import { parseProgrammes, prepareProgrammeInput, prepareAcademicLevelInput, type Programme, type CreateProgrammeInput, type CreateAcademicLevelInput } from './programmes';
 import { CURRENT_TERM } from '../config/academic';
 import { parseFacultyCourses, type FacultyCourse } from './courses';
-import { parseTimetables, type TimetableResult } from './timetable';
+import { createTimetableApi } from './timetableApi';
+import type { TimetableResult } from './timetable';
+import { parseTimetableOptions, type TimetableDraftResult } from './timetableOptions';
 import { clearSession, isUserRole, readSession, TOKEN_KEY } from './session';
 
 const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000/api' : '/api')).trim().replace(/\/+$/, '');
@@ -136,7 +140,11 @@ async function module3Request<T>(path: string, init: RequestInit = {}, unwrap = 
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   const res = await apiRequest(path, { ...init, headers });
   const json = await res.json();
-  return unwrap ? unwrapEnvelope<T>(json) : (json as T);
+  const result = unwrap ? unwrapEnvelope<T>(json) : (json as T);
+  if (json?.success !== false && !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase()) && /^\/(leaves|replacements)(\/|$)/.test(path)) {
+    window.dispatchEvent(new Event('approvals-updated'));
+  }
+  return result;
 }
 
 interface BackendLeaveRecord {
@@ -908,6 +916,24 @@ export const api = {
     return parseCourseTutorAssignments(await response.json());
   },
 
+  async getCourseEligibleStaff(code: string, signal?: AbortSignal): Promise<EligibleCourseStaff[]> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to assign staff.');
+    const response = await apiRequest(`/course/eligibility?${new URLSearchParams({ course: code })}`, { signal });
+    const eligibility: unknown = await response.json();
+    // Current eligibility responses expose staff numbers but omit tutors.id.
+    const staffing = await apiRequest(`/timetables/staffing?${new URLSearchParams({ term: CURRENT_TERM })}`, { signal });
+    return parseCourseEligibleStaff(eligibility, code, await staffing.json());
+  },
+
+  async assignCourseStaff(input: AssignCourseStaffInput): Promise<void> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to assign staff.');
+    const response = await apiRequest('/course/assign', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    const result = await response.json();
+    if (result?.success !== true) throw new Error(typeof result?.message === 'string' ? result.message : 'Could not save staff assignments.');
+  },
+
   async getProgrammes(signal?: AbortSignal): Promise<Programme[]> {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view programmes.');
@@ -998,34 +1024,40 @@ export const api = {
     return group.trim();
   },
 
-  async getStudentTimetables(term: string, signal?: AbortSignal): Promise<{
-    academicGroup: string; timetables: TimetableResult[];
-  }> {
-    if (!term.trim() || term.length > 30) throw new Error('Select a valid term.');
-    const user = readSession();
-    const academicGroup = await api.getStudentAcademicGroup(signal, term);
-    const current = readSession();
-    if (!current || current.email !== user?.email || current.id_number !== user?.id_number) {
-      throw new Error('Your account changed. Please load your timetable again.');
-    }
-    const query = new URLSearchParams({ term, academic_group: academicGroup });
-    const response = await apiRequest(`/timetables?${query}`, { signal });
-    return { academicGroup, timetables: parseTimetables(await response.json()) };
+  ...createTimetableApi(apiRequest),
+
+  async getStudentTimetables(term: string, signal?: AbortSignal): Promise<TimetableResult[]> {
+    if (readSession()?.role !== 'student') throw new Error('Please sign in as a student to view your timetable.');
+    return createTimetableApi(apiRequest).getPersonalTimetables('student', term, signal);
   },
 
   async getTutorTimetables(term: string, signal?: AbortSignal): Promise<TimetableResult[]> {
-    const user = readSession();
-    if (!user || user.role !== 'tutor') throw new Error('Please sign in as a tutor to view your timetable.');
-    if (!user.id_number) throw new Error('Your tutor ID is missing. Please sign out and sign in again.');
-    if (!term.trim() || term.length > 30) throw new Error('Select a valid term.');
-    const query = new URLSearchParams({ tutor: user.id_number, term });
-    const response = await apiRequest(`/timetables?${query}`, { signal });
-    return parseTimetables(await response.json());
+    if (readSession()?.role !== 'tutor') throw new Error('Please sign in as a tutor to view your timetable.');
+    return createTimetableApi(apiRequest).getPersonalTimetables('tutor', term, signal);
   },
 
-  async getAdminTimetables(term: string, signal?: AbortSignal): Promise<TimetableResult[]> {
-    const response = await apiRequest('/timetables?' + new URLSearchParams({ term }), { signal });
-    return parseTimetables(await response.json());
+  async getTermCodes(signal?: AbortSignal): Promise<string[]> {
+    const response = await apiRequest('/term-code', { signal });
+    return parseTimetableOptions(await response.json(), 'term_codes');
+  },
+
+  async getAcademicLevels(signal?: AbortSignal): Promise<string[]> {
+    const faculty = readSession()?.faculty;
+    if (!faculty) throw new Error('Your faculty is missing. Please sign out and sign in again.');
+    const response = await apiRequest(`/academic-level?${new URLSearchParams({ faculty })}`, { signal });
+    return parseTimetableOptions(await response.json(), 'academic_levels');
+  },
+
+  async generateTimetableDraft(input: { term_code: string; academic_level?: string }, signal?: AbortSignal): Promise<TimetableDraftResult> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to generate a timetable.');
+    const response = await apiRequest('/timetables/generate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal,
+    });
+    const result = await response.json();
+    if (result?.success !== true || !Number.isSafeInteger(result.data?.draft_id) || !Number.isSafeInteger(result.data?.version)) {
+      throw new Error(result?.message || 'Could not generate the timetable draft.');
+    }
+    return result.data;
   },
 
   async getTimetable(): Promise<TimetableSlot[]> {
@@ -1064,6 +1096,12 @@ export const api = {
 
   async getVenues(): Promise<Venue[]> {
     return store.venues.get();
+  },
+
+  async getVenueList(signal?: AbortSignal): Promise<VenueRecord[]> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to view venues.');
+    const response = await apiRequest('/venue', { signal });
+    return parseVenueList(await response.json());
   },
 
   async getLeaves(params?: {

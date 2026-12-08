@@ -1,26 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { Alert } from 'antd';
+import { Alert, Button, ConfigProvider, Empty, Input, Tag } from 'antd';
+import { useNavigate } from 'react-router-dom';
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
-import { Button } from '../../components/common/Button';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
-import { Card } from '../../components/common/Card';
-import { EmptyState } from '../../components/common/Primitives';
 import { CourseCard } from '../../components/common/CourseCard';
-import { TextField } from '../../components/common/Field';
+import { PopUpSelect } from '../../components/common/PopUpSelect';
 import { useAuth } from '../../context/AuthContext';
 import { CURRENT_TERM } from '../../config/academic';
 import { api } from '../../services/api';
 import type { FacultyCourse } from '../../services/courses';
 
 export const CoursesPage: React.FC = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [query, setQuery] = useState('');
   const [courses, setCourses] = useState<FacultyCourse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [sort, setSort] = useState('code');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,25 +38,20 @@ export const CoursesPage: React.FC = () => {
   }, [user?.email, user?.faculty, refresh]);
 
   const matchingCourses = courses.filter((course) =>
-    [course.code, course.name, course.lecturer ?? ''].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
-  const enrolments = courses.reduce((total, course) => total + course.total_students, 0);
-  const assignedCourses = courses.filter((course) => course.lecturer !== null).length;
+    [course.code, course.name, course.lecturer ?? ''].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())))
+    .sort((a, b) => sort === 'students' ? b.total_students - a.total_students || a.code.localeCompare(b.code)
+      : sort === 'name' ? a.name.localeCompare(b.name) : a.code.localeCompare(b.code));
 
 
   return (
     <AppLayout heading="Courses">
+      <ConfigProvider theme={{ token: { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' } }}>
+      <div className="course-directory">
       <Page title="Courses" width="wide"
-        description={`Your course directory for term ${CURRENT_TERM}.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
-              <ReloadOutlined spin={loading} aria-hidden />
-              <span>Refresh</span>
-            </Button>
-            <Button href="/admin/courses/new" size="sm">
-              <PlusOutlined aria-hidden />
-              <span>Add course</span>
-            </Button>
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/admin/courses/new')}>Add course</Button>
           </div>
         }>
         <div aria-live="polite" aria-busy={loading}>
@@ -70,58 +65,33 @@ export const CoursesPage: React.FC = () => {
               title="Could not load courses"
               description={error}
               action={
-                <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>
+                <Button onClick={() => setRefresh((value) => value + 1)}>
                   Retry
                 </Button>
               }
               className="!rounded-xl"
             />
           ) : courses.length === 0 ? (
-            <Card padding="p-0">
-              <EmptyState
-                title="No courses found"
-                message={`No courses found for your faculty in term ${CURRENT_TERM}.`}
-                action={<Button href="/admin/courses/new" size="sm">Add course</Button>}
-              />
-            </Card>
+            <div className="course-directory-empty"><Empty description={`No courses found for term ${CURRENT_TERM}.`}>
+              <Button type="primary" onClick={() => navigate('/admin/courses/new')}>Add course</Button>
+            </Empty></div>
           ) : (
             <div className="space-y-6">
-              <Card padding="p-0">
-                <dl className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-line">
-                  {[
-                    { label: 'Courses this term', value: courses.length },
-                    { label: 'Course enrolments', value: enrolments },
-                    { label: 'Courses with lecturer', value: `${assignedCourses} / ${courses.length}` },
-                  ].map((item) => (
-                    <div key={item.label} className="px-5 py-4 sm:px-6 sm:py-5">
-                      <dt className="t-caption text-ink-3">{item.label}</dt>
-                      <dd className="font-mono text-[26px] leading-tight tabular-nums tracking-tight text-ink mt-1.5">{item.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </Card>
-
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div className="w-full sm:flex-1">
-                  <TextField label="Search courses" placeholder="Code, course name or lecturer" value={query}
-                    onChange={(event) => setQuery(event.target.value)} type="search"
-                    leadingIcon={<SearchOutlined />} />
-                </div>
-                <p className="t-caption text-ink-3 pb-2 shrink-0" role="status">
-                  {query.trim() ? `${matchingCourses.length} of ${courses.length} courses` : `${courses.length} courses`}
-                </p>
+              <div className="course-directory-toolbar flex flex-wrap items-center gap-3 p-4">
+                <Input size="large" allowClear aria-label="Search courses" placeholder="Search by course, code or lecturer"
+                  value={query} onChange={(event) => setQuery(event.target.value)} prefix={<SearchOutlined className="text-ink-3" />}
+                  className="!w-full sm:!w-auto sm:flex-1 sm:min-w-[220px]" />
+                <PopUpSelect ariaLabel="Sort courses" value={sort} onChange={setSort} className="w-full sm:w-48"
+                  options={[{ value: 'code', label: 'Sort by course code' }, { value: 'name', label: 'Sort by name' }, { value: 'students', label: 'Most students' }]} />
+                <Tag variant="filled" style={{ margin: 0, padding: '5px 10px', borderRadius: 6, fontSize: 13 }}>Term {CURRENT_TERM}</Tag>
               </div>
 
               {matchingCourses.length === 0 ? (
-                <Card padding="p-0">
-                  <EmptyState
-                    title="No matching courses"
-                    message="Try another course code, name or lecturer."
-                    action={<Button variant="ghost" size="sm" onClick={() => setQuery('')}>Clear search</Button>}
-                  />
-                </Card>
+                <div className="course-directory-empty"><Empty description="No matching courses. Try another name, code or lecturer.">
+                  <Button onClick={() => setQuery('')}>Clear search</Button>
+                </Empty></div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 items-stretch">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-stretch">
                   {matchingCourses.map((course) => <CourseCard key={course.id} course={course} />)}
                 </div>
               )}
@@ -129,6 +99,8 @@ export const CoursesPage: React.FC = () => {
           )}
         </div>
       </Page>
+      </div>
+      </ConfigProvider>
     </AppLayout>
   );
 };
