@@ -423,6 +423,24 @@ class AttendChainOpenApiBuilder
                     ],
                 ],
             ],
+            '/api/analytics/policies/effective' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Resolve effective alert policy thresholds for an academic term',
+                    'description' => 'Cross-module integration and role-accessible endpoint returning the effective `min_attendance_percentage`, `late_warning_threshold`, and `alert_cooldown_days` for `academic_term_id` (falling back to global/config defaults). Consumed by Module 2 and Module 5.',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->queryParam('academic_term_id', 'integer', 'Optional academic term ID for term-specific threshold resolution', false),
+                    ],
+                    'responses' => [
+                        '200' => $this->jsonResponse('Effective alert policy thresholds', 'EffectiveAlertPolicyResponse'),
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '422' => $this->errorRef('ValidationError'),
+                        '429' => $this->errorRef('TooManyRequests'),
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -2472,6 +2490,13 @@ class AttendChainOpenApiBuilder
                     'data' => ['$ref' => '#/components/schemas/AlertPolicyItem'],
                 ],
             ],
+            'EffectiveAlertPolicyResponse' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'example' => 'ok'],
+                    'data' => ['$ref' => '#/components/schemas/AnalyticsPolicySummary'],
+                ],
+            ],
         ];
     }
 
@@ -2553,6 +2578,7 @@ class AttendChainOpenApiBuilder
                                     'structure' => ['type' => 'string'],
                                     'attendance' => ['type' => 'string'],
                                     'leave' => ['type' => 'string'],
+                                    'policy' => ['type' => 'string'],
                                     'access' => ['type' => 'string'],
                                 ],
                             ],

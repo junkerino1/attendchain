@@ -18,6 +18,7 @@ use App\Models\NotificationRecord;
 use App\Models\Student;
 use App\Models\User;
 use App\DTOs\AnalyticsFilter;
+use App\Services\Attendance\AttendanceReportingService;
 use Database\Seeders\AttendChainModule4And5Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -443,5 +444,46 @@ class Module5ParentPortalAndNotificationsApiTest extends TestCase
             NotificationRecord::query()->where('event_type', NotificationRecord::EVENT_ENROLLMENT)->count()
         );
         Mail::assertSent(AttendChainAlertMail::class, 2);
+    }
+
+    public function test_module5_parent_portal_and_module2_student_overview_consume_module4_effective_policy_over_http(): void
+    {
+        config([
+            'attendchain.integration.mode' => 'auto',
+            'attendchain.integration.modules.analytics.enabled' => true,
+            'attendchain.integration.modules.analytics.base_url' => 'http://127.0.0.1:8004',
+            'attendchain.integration.modules.analytics.endpoints.effective_policy' => '/api/analytics/policies/effective',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:8004/api/analytics/policies/effective*' => Http::response([
+                'status' => 'ok',
+                'data' => [
+                    'policy_id' => 77,
+                    'academic_term_id' => null,
+                    'min_attendance_percentage' => 87.5,
+                    'late_warning_threshold' => 2,
+                    'alert_cooldown_days' => 4,
+                ],
+            ], 200),
+        ]);
+
+        $linkedStudent = Student::query()->where('student_number', '25WMR09801')->firstOrFail();
+
+        $portalResponse = $this->withToken(hash('sha256', 'test-parent-lim'))
+            ->getJson("/api/parent/students/{$linkedStudent->id}/overview");
+
+        $portalResponse->assertStatus(200)
+            ->assertJsonPath('data.data.policy.min_attendance_percentage', 87.5)
+            ->assertJsonPath('data.data.policy.late_warning_threshold', 2)
+            ->assertJsonPath('data.data.data_sources.policy', 'module4_api');
+
+        $studentWei = User::query()->where('email', 'student.wei@tarc.edu.my')->firstOrFail();
+        $attendanceOverview = $this->app->make(AttendanceReportingService::class)
+            ->studentOverview($studentWei, []);
+
+        $this->assertSame(87.5, (float) ($attendanceOverview['overall']['threshold'] ?? 0));
+
+        Http::assertSentCount(2);
     }
 }

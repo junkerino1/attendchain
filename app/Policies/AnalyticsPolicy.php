@@ -25,6 +25,15 @@ class AnalyticsPolicy
         return in_array($this->userAccessGateway->resolveRole($user), ['faculty_admin', 'tutor'], true);
     }
 
+    public function viewEffectivePolicy(User $user): bool
+    {
+        return in_array(
+            $this->userAccessGateway->resolveRole($user),
+            ['faculty_admin', 'tutor', 'student', 'parent'],
+            true
+        );
+    }
+
     public function managePolicies(User $user, ?AnalyticsAlertPolicy $policy = null): bool
     {
         return $this->userAccessGateway->resolveRole($user) === 'faculty_admin';

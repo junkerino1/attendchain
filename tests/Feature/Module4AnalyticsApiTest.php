@@ -9,11 +9,14 @@
 
 namespace Tests\Feature;
 
+use App\Contracts\Integration\AnalyticsPolicyGatewayInterface;
 use App\Mail\AttendChainAlertMail;
 use App\Models\AcademicTerm;
+use App\Models\AnalyticsAlertPolicy;
 use App\Models\LowAttendanceAlertLog;
 use Database\Seeders\AttendChainModule4And5Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -227,5 +230,86 @@ class Module4AnalyticsApiTest extends TestCase
 
         $this->assertGreaterThan(0, LowAttendanceAlertLog::query()->count());
         Mail::assertSent(AttendChainAlertMail::class);
+    }
+
+    public function test_effective_alert_policy_endpoint_supports_internal_service_and_all_roles_with_http_gateway_fallback(): void
+    {
+        $this->getJson('/api/analytics/policies/effective')->assertStatus(401);
+
+        $term = AcademicTerm::query()->firstOrFail();
+        AnalyticsAlertPolicy::query()->updateOrCreate(
+            ['academic_term_id' => $term->id],
+            [
+                'min_attendance_percentage' => 88.5,
+                'late_warning_threshold' => 4,
+                'alert_cooldown_days' => 5,
+                'is_active' => true,
+            ]
+        );
+
+        $this->withToken('test-internal-token')
+            ->getJson('/api/analytics/policies/effective?academic_term_id=invalid')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['academic_term_id'], 'data.errors');
+
+        foreach ([
+            'test-internal-token',
+            hash('sha256', 'test-admin'),
+            hash('sha256', 'test-tutor-ong'),
+            hash('sha256', 'test-student-wei'),
+            hash('sha256', 'test-parent-lim'),
+        ] as $token) {
+            $this->withToken($token)
+                ->getJson("/api/analytics/policies/effective?academic_term_id={$term->id}")
+                ->assertStatus(200)
+                ->assertJsonPath('data.status', 'ok')
+                ->assertJsonPath('data.data.academic_term_id', $term->id)
+                ->assertJsonPath('data.data.min_attendance_percentage', 88.5)
+                ->assertJsonPath('data.data.late_warning_threshold', 4)
+                ->assertJsonPath('data.data.alert_cooldown_days', 5);
+        }
+
+        // Verify AnalyticsPolicyGatewayInterface consumes HTTP endpoint when enabled and falls back cleanly on HTTP errors.
+        config([
+            'attendchain.integration.mode' => 'auto',
+            'attendchain.integration.modules.analytics.enabled' => true,
+            'attendchain.integration.modules.analytics.base_url' => 'http://127.0.0.1:8004',
+            'attendchain.integration.modules.analytics.endpoints.effective_policy' => '/api/analytics/policies/effective',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:8004/api/analytics/policies/effective*' => Http::response([
+                'status' => 200,
+                'success' => true,
+                'message' => 'OK',
+                'data' => [
+                    'status' => 'ok',
+                    'data' => [
+                        'policy_id' => 99,
+                        'academic_term_id' => $term->id,
+                        'min_attendance_percentage' => 91.0,
+                        'late_warning_threshold' => 2,
+                        'alert_cooldown_days' => 3,
+                    ],
+                ],
+                'meta' => ['timestamp' => '2026-12-08T00:00:00Z'],
+            ], 200),
+        ]);
+
+        /** @var AnalyticsPolicyGatewayInterface $policyGateway */
+        $policyGateway = $this->app->make(AnalyticsPolicyGatewayInterface::class);
+        $remotePolicy = $policyGateway->getEffectivePolicy($term->id);
+        $this->assertSame('module4_api', $policyGateway->sourceName());
+        $this->assertSame(91.0, $remotePolicy['min_attendance_percentage']);
+        $this->assertSame(2, $remotePolicy['late_warning_threshold']);
+
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake([
+            '127.0.0.1:8004/api/analytics/policies/effective*' => Http::response(['message' => 'Unavailable'], 503),
+        ]);
+
+        $fallbackPolicy = $policyGateway->getEffectivePolicy($term->id);
+        $this->assertSame('eloquent_orm', $policyGateway->sourceName());
+        $this->assertSame(88.5, $fallbackPolicy['min_attendance_percentage']);
     }
 }

@@ -37,6 +37,27 @@ class AlertPolicyApiController extends Controller
         ]);
     }
 
+    public function effective(Request $request): JsonResponse
+    {
+        $isInternalService = $request->attributes->get('attendchain_internal_service') === true;
+        if (! $isInternalService) {
+            Gate::authorize('viewEffectivePolicy', AnalyticsAlertPolicy::class);
+        }
+
+        $validated = $request->validate([
+            'academic_term_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $termId = isset($validated['academic_term_id']) ? (int) $validated['academic_term_id'] : null;
+
+        return response()->json([
+            'status' => 'ok',
+            'data' => AnalyticsAlertPolicy::resolveEffectivePolicy($termId),
+        ], 200, [
+            'X-Request-Id' => StandardApiResponse::resolveRequestId($request),
+        ]);
+    }
+
     public function upsert(UpdateAlertPolicyRequest $request): JsonResponse
     {
         Gate::authorize('managePolicies', AnalyticsAlertPolicy::class);
