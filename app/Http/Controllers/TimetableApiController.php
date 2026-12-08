@@ -9,8 +9,6 @@ use App\Support\AcademicCode;
 use App\Enums\UserRole;
 use App\Models\AcademicGroup;
 use App\Models\AcademicTerm;
-use App\Models\ClassSession;
-use Carbon\CarbonImmutable;
 use App\Models\Timetable;
 use App\Models\TimetableSlot;
 use App\Models\Tutor;
@@ -21,8 +19,46 @@ use Illuminate\Support\Facades\DB;
 
 class TimetableApiController extends Controller
 {
-    /** Filter versions and slots using the authenticated account's own profile. */
+    /** List lightweight version summaries for the admin timetable selector. */
     public function index(Request $request): JsonResponse
+    {
+        return $this->retrieve($request);
+    }
+
+    /** Load one admin-selected version with its complete weekly grid and filter data. */
+    public function show(Request $request, Timetable $timetable): JsonResponse
+    {
+        return $this->retrieve($request, true, $timetable);
+    }
+
+    /** Resolve a tutor's identity from the bearer token, never from query input. */
+    public function tutorTimetable(Request $request): JsonResponse
+    {
+        $this->validatePersonalRequest($request);
+
+        return $this->retrieve($request, true);
+    }
+
+    /** Resolve the student's term memberships from the bearer token. */
+    public function studentTimetable(Request $request): JsonResponse
+    {
+        $this->validatePersonalRequest($request);
+
+        return $this->retrieve($request, true);
+    }
+
+    /** Personal views require a term and reject attempts to select another identity. */
+    private function validatePersonalRequest(Request $request): void
+    {
+        $request->validate([
+            'term' => ['required', 'string', 'exists:academic_terms,code'],
+            'tutor' => ['prohibited'], 'academic_group' => ['prohibited'],
+            'student_number' => ['prohibited'], 'tutor_number' => ['prohibited'],
+        ]);
+    }
+
+    /** Share filtering and serialization while loading slot relationships only for detail views. */
+    private function retrieve(Request $request, bool $includeSlots = false, ?Timetable $selected = null): JsonResponse
     {
         $input = $request->validate([
             'term' => ['required_with:tutor,week', 'filled', 'string', 'max:30', 'exists:academic_terms,code'],
@@ -36,6 +72,9 @@ class TimetableApiController extends Controller
         abort_unless($admin || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403, 'You do not have permission to view this content.');
         abort_if(! $admin && isset($input['state']) && $input['state'] !== 'active', 403, 'You do not have permission to view this content.');
         $query = Timetable::query()->with('academicTerm');
+        if ($selected !== null) {
+            $query->whereKey($selected->id);
+        }
         $term = $input['term'] ?? null;
         if ($term !== null) {
             $query->whereHas('academicTerm', fn ($termQuery) => $termQuery->where('code', $term));
@@ -92,73 +131,107 @@ class TimetableApiController extends Controller
             $query->whereHas('timetableSlots', $scope);
         }
         $timetables = $query->orderByDesc('academic_term_id')->orderByDesc('version')->get();
-        // Query actual lessons. Weekly slots supply their class and room metadata.
-        $sessions = ClassSession::whereHas('timetableSlot', function ($slots) use ($scope, $timetables): void {
-            $slots->whereIn('timetable_id', $timetables->modelKeys());
-            $scope($slots);
-        })->with(['timetableSlot.class.courseOffering.course', 'timetableSlot.class.tutor.user:id,name', 'timetableSlot.venue', 'venue'])
-            ->orderBy('starts_at')->orderBy('id')->get()
-            ->groupBy(fn (ClassSession $session) => $session->timetableSlot->timetable_id);
+        abort_if($selected !== null && $timetables->isEmpty(), 404, 'Timetable is unavailable for these filters.');
+        if (! $includeSlots) {
+            return response()->json(['message' => 'Timetables retrieved successfully.',
+                'timetables' => $timetables->map(fn (Timetable $timetable) => $this->summaryData($timetable))]);
+        }
+        // Drafts already have weekly slots before activation creates dated sessions.
+        // Apply the same group/tutor scope to the nested rows to avoid exposing other classes.
+        $slots = TimetableSlot::whereIn('timetable_id', $timetables->modelKeys());
+        $scope($slots);
+        $slots = $slots->with(['class.courseOffering.course', 'class.tutor.user:id,name',
+            'class.academicGroups.academicLevel.programme.faculty', 'venue'])
+            ->orderBy('day_of_week')->orderBy('start_time')->orderBy('id')->get()->groupBy('timetable_id');
 
-        $items = $timetables->map(function (Timetable $timetable) use ($sessions, $input, $admin): array {
-            $termStart = CarbonImmutable::parse($timetable->academicTerm->start_date->toDateString())->startOfDay();
-            $termEnd = CarbonImmutable::parse($timetable->academicTerm->end_date->toDateString())->endOfDay();
-            $from = isset($input['week']) ? $termStart->addWeeks((int) $input['week'] - 1) : $termStart;
-            $until = isset($input['week']) ? $from->addWeek() : $termEnd->addSecond();
-            abort_if(isset($input['week']) && $from->gt($termEnd), 422, 'The requested week is outside this academic term.');
-
-            $lessons = $sessions->get($timetable->id, collect())->filter(fn (ClassSession $session) =>
-                $session->starts_at->gte($from) && $session->starts_at->lt($until) && $session->starts_at->lte($termEnd));
-
+        // Weekly slots repeat throughout the term; legacy week inputs do not change this grid.
+        $items = $timetables->map(function (Timetable $timetable) use ($slots): array {
+            $rows = $slots->get($timetable->id, collect())->map(fn (TimetableSlot $slot) => $this->slotData($slot))->values();
             return [
-                ...($admin ? ['id' => $timetable->id] : []),
-                'term' => $timetable->academicTerm->code,
-                'version' => $timetable->version,
-                'state' => $timetable->status === 'published' ? 'active' : $timetable->status,
-                'sessions' => $lessons->map(fn (ClassSession $session) => $this->sessionData($session, $termStart))->values(),
+                ...$this->summaryData($timetable),
+                'slots' => $rows,
+                'filters' => [
+                    'courses' => $rows->map(fn ($row) => ['id' => $row['course_id'], 'code' => $row['course_code'], 'name' => $row['course_name']])->unique('id')->values(),
+                    'classes' => $rows->map(fn ($row) => ['id' => $row['class_id'], 'code' => $row['class_code'], 'type' => $row['class_type'], 'course_code' => $row['course_code']])->unique('id')->values(),
+                    'academic_groups' => $rows->flatMap(fn ($row) => $row['academic_groups'])->unique('id')->values(),
+                    'tutors' => $rows->map(fn ($row) => ['tutor_number' => $row['tutor_number'], 'name' => $row['tutor_name']])->unique('tutor_number')->values(),
+                    'venues' => $rows->map(fn ($row) => ['id' => $row['venue_id'], 'code' => $row['venue_code']])->unique('id')->values(),
+                ],
             ];
         });
 
-        return response()->json(['message' => 'Timetables retrieved successfully.', 'timetables' => $items]);
+        return response()->json(['message' => 'Timetables retrieved successfully.',
+            ...($selected !== null ? ['timetable' => $items->first()] : ['timetables' => $items])]);
     }
 
-    /** Use actual lesson dates and times so rescheduled sessions appear in their new week. */
-    private function sessionData(ClassSession $session, CarbonImmutable $termStart): array
+    /** Keep version metadata identical between the list and grid responses. */
+    private function summaryData(Timetable $timetable): array
     {
-        $slot = $session->timetableSlot;
+        return ['id' => $timetable->id, 'term' => $timetable->academicTerm->code,
+            'version' => $timetable->version,
+            'state' => $timetable->status === 'published' ? 'active' : $timetable->status,
+            'created_at' => $timetable->created_at?->toISOString()];
+    }
+
+    /** Return only weekly grid fields, including the slot ID needed for locking drafts. */
+    private function slotData(TimetableSlot $slot): array
+    {
         $class = $slot->class;
         $course = $class->courseOffering->course;
 
         return [
-            'session_id' => $session->id,
-            'date' => $session->starts_at->toDateString(),
-            'week' => intdiv((int) $termStart->diffInDays($session->starts_at->copy()->startOfDay()), 7) + 1,
-            'status' => $session->status,
-            'day_of_week' => $session->starts_at->dayOfWeekIso,
-            'start_time' => $session->starts_at->format('H:i'),
-            'end_time' => $session->ends_at->format('H:i'),
+            'slot_id' => $slot->id,
+            'day_of_week' => $slot->day_of_week,
+            'start_time' => substr($slot->start_time, 0, 5),
+            'end_time' => substr($slot->end_time, 0, 5),
+            'is_locked' => $slot->is_locked,
+            'class_id' => $class->id,
             'class_code' => $class->class_code,
             'class_type' => $class->class_type,
             'course_code' => $course->code,
+            'course_id' => $course->id,
+            'offering_code' => $class->courseOffering->offering_code,
             'course_name' => $course->name,
             'tutor_name' => $class->tutor?->name,
-            'venue_code' => ($session->venue ?? $slot->venue)->code,
-            'replacement_for_session_id' => $session->replacement_for_session_id,
+            'tutor_number' => $class->tutor?->staff_number,
+            'venue_id' => $slot->venue_id,
+            'venue_code' => $slot->venue->code,
+            'academic_groups' => $class->academicGroups->map(function (AcademicGroup $group): array {
+                $level = $group->academicLevel;
+                return ['id' => $group->id, 'code' => AcademicCode::forGroup($group),
+                    'academic_level' => AcademicCode::forLevel($level),
+                    'programme' => $level->programme->code, 'faculty' => $level->programme->faculty?->code];
+            })->values()->all(),
         ];
     }
 
+    /** Preserve this draft placement when generating the next version. */
     public function lock(Request $request): JsonResponse
+    {
+        return $this->updateSlotLock($request, true);
+    }
+
+    /** Release a draft placement so subsequent generation may move it. */
+    public function unlock(Request $request): JsonResponse
+    {
+        return $this->updateSlotLock($request, false);
+    }
+
+    /** Serialize lock changes with generation and activation using the same term lock. */
+    private function updateSlotLock(Request $request, bool $locked): JsonResponse
     {
         $input = $request->validate(['slot_id' => ['required', 'integer', 'min:1']]);
         $slot = TimetableSlot::with('timetable')->findOrFail($input['slot_id']);
-        DB::transaction(function () use ($slot): void {
+        DB::transaction(function () use ($slot, $locked): void {
             AcademicTerm::whereKey($slot->timetable->academic_term_id)->lockForUpdate()->firstOrFail();
-            $current = TimetableSlot::with('timetable')->findOrFail($slot->id);
-            abort_unless($current->timetable->status === 'draft', 409, 'Only draft slots can be locked.');
-            $current->update(['is_locked' => true]);
+            $current = TimetableSlot::with('timetable')->lockForUpdate()->findOrFail($slot->id);
+            abort_unless($current->timetable->status === 'draft', 409,
+                $locked ? 'Only draft slots can be locked.' : 'Only draft slots can be unlocked.');
+            $current->update(['is_locked' => $locked]);
         });
 
-        return response()->json(['message' => 'Timetable slot locked.', 'slot_id' => $slot->id, 'is_locked' => true]);
+        return response()->json(['message' => $locked ? 'Timetable slot locked.' : 'Timetable slot unlocked.',
+            'slot_id' => $slot->id, 'is_locked' => $locked]);
     }
 
     /** Activate a complete timetable and create its dated lessons atomically. */

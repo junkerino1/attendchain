@@ -15,6 +15,7 @@ use App\Http\Requests\Media\UploadMediaRequest;
 use App\Services\Storage\S3MediaStorageService;
 use App\Support\StandardApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -54,7 +55,7 @@ class MediaStorageApiController extends Controller
         ], 201)->header('X-Request-Id', StandardApiResponse::resolveRequestId($request));
     }
 
-    public function show(Request $request): StreamedResponse|JsonResponse
+    public function show(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
         $requestId = StandardApiResponse::resolveRequestId($request);
         $path = trim((string) $request->query('path', ''));
@@ -73,6 +74,46 @@ class MediaStorageApiController extends Controller
                 'status' => 'error',
                 'message' => 'The requested media file does not exist.',
             ], 404)->header('X-Request-Id', $requestId);
+        }
+
+        $format = strtolower(trim((string) $request->query('format', '')));
+        $wantsUrl = $format === 'url' || $request->boolean('signed');
+        $wantsRedirect = $request->boolean('redirect');
+
+        if ($wantsUrl || $wantsRedirect) {
+            $options = $this->mediaStorage->inlineResponseOptions(null, $path);
+            $signed = $this->mediaStorage->temporarySignedUrlDetails(
+                $disk,
+                $path,
+                $options,
+                null,
+                S3MediaStorageService::PUBLIC_MEDIA_DIRECTORIES
+            );
+
+            if ($wantsUrl) {
+                $streamUrl = url('/api/media/file').'?path='.rawurlencode($path);
+
+                return response()->json([
+                    'status' => 'ok',
+                    'data' => [
+                        'disk' => $disk,
+                        'path' => $path,
+                        'url' => $signed['signed'] && is_string($signed['url']) ? $signed['url'] : $streamUrl,
+                        'stream_url' => $streamUrl,
+                        'signed' => $signed['signed'],
+                        'expires_at' => $signed['expires_at'],
+                        'ttl_seconds' => $signed['ttl_seconds'],
+                    ],
+                ])
+                    ->header('X-Request-Id', $requestId)
+                    ->header('Cache-Control', 'no-store');
+            }
+
+            if ($signed['signed'] && is_string($signed['url'])) {
+                return redirect()->away($signed['url'], 302)
+                    ->header('X-Request-Id', $requestId)
+                    ->header('Cache-Control', 'no-store');
+            }
         }
 
         $response = $this->mediaStorage->streamFile($disk, $path);

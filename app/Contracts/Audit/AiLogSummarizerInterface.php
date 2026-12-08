@@ -17,8 +17,14 @@ interface AiLogSummarizerInterface
      * Generate a concise human-readable narrative from a redacted audit payload.
      *
      * @param  array<string, mixed>  $redactedLogPayload
+     * @param  string|array<string, mixed>  $blockchainHash  Blockchain/payload hash string, or options array when hash is embedded in payload.
+     * @param  array<string, mixed>  $options  Optional execution settings (e.g. ['tier' => 'fast'|'deep']).
      */
-    public function summarize(array $redactedLogPayload, string $blockchainHash): AiSummaryResult;
+    public function summarize(
+        array $redactedLogPayload,
+        string|array $blockchainHash = '',
+        array $options = [],
+    ): AiSummaryResult;
 
     /**
      * Return the canonical identifier for this AI summarizer provider.

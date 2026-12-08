@@ -206,6 +206,7 @@ async function runTests() {
       });
       assert.equal(foundRes.status, 200);
       assert.equal(foundRes.body.found, true);
+      assert.equal(foundRes.body.hash_intact, true, 'Intact block lookup must report hash_intact: true');
       assert.equal(foundRes.body.block.block_hash, block1.block_hash);
       assert.equal(foundRes.body.block.block_index, 1);
 
@@ -254,6 +255,18 @@ async function runTests() {
       );
       assert.ok(Array.isArray(directTamperRes.body.errors) && directTamperRes.body.errors.length > 0);
 
+      // Single-block lookup must also detect tampering via hash_intact: false
+      const tamperedBlockLookup = await requestJson(`${baseUrl}/api/v1/chain/blocks/${block1.block_hash}`, {
+        headers: { 'X-Blockchain-Api-Key': TEST_API_KEY },
+      });
+      assert.equal(tamperedBlockLookup.status, 200);
+      assert.equal(tamperedBlockLookup.body.found, true);
+      assert.equal(
+        tamperedBlockLookup.body.hash_intact,
+        false,
+        'Mutating block metadata without recomputing block_hash must set hash_intact: false',
+      );
+
       // Restart a fresh server instance against the tampered ledger to verify cold-reload detection
       await closeServer(activeServer);
       activeServer = null;
@@ -268,7 +281,14 @@ async function runTests() {
       assert.equal(reloadedTamperRes.body.chain_valid, false);
       assert.equal(reloadedTamperRes.body.valid, false);
       assert.deepEqual(reloadedTamperRes.body.broken_indices, [1]);
-      console.log('  [PASS] On-disk tampering detected immediately and across server reload (broken_indices: [1])');
+
+      const reloadedBlockLookup = await requestJson(`${restarted.baseUrl}/api/v1/chain/blocks/${block1.block_hash}`, {
+        headers: { 'X-Blockchain-Api-Key': TEST_API_KEY },
+      });
+      assert.equal(reloadedBlockLookup.status, 200);
+      assert.equal(reloadedBlockLookup.body.found, true);
+      assert.equal(reloadedBlockLookup.body.hash_intact, false);
+      console.log('  [PASS] On-disk tampering detected via validate & single-block hash_intact immediately and across reload (broken_indices: [1])');
     }
 
     console.log('\nAll AttendChain local blockchain verification tests passed.');

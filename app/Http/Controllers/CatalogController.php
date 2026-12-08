@@ -8,6 +8,8 @@ use App\Support\AcademicCode;
 
 use App\Models\Course;
 use App\Models\AcademicGroup;
+use App\Models\AcademicLevel;
+use App\Models\AcademicTerm;
 use App\Models\Faculty;
 use App\Models\Tutor;
 use App\Models\User;
@@ -18,6 +20,33 @@ use Illuminate\Support\Facades\DB;
 
 class CatalogController extends Controller
 {
+    /** List term codes newest first, using calendar dates rather than code ordering. */
+    public function getTermCode(): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Term codes retrieved successfully.',
+            'term_codes' => AcademicTerm::orderByDesc('start_date')->orderBy('code')->pluck('code'),
+        ]);
+    }
+
+    /** List distinct academic-level codes, optionally owned by a faculty. */
+    public function getAcademicLevel(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'faculty' => ['sometimes', 'required', 'string', 'max:20', 'exists:faculties,code'],
+        ]);
+        $query = AcademicLevel::with('programme:id,code');
+        if (isset($input['faculty'])) {
+            $query->whereHas('programme.faculty', fn ($faculty) => $faculty->where('code', $input['faculty']));
+        }
+
+        return response()->json([
+            'message' => 'Academic levels retrieved successfully.',
+            'academic_levels' => $query->get()->map(fn (AcademicLevel $level) => AcademicCode::forLevel($level))
+                ->unique()->sort(SORT_NATURAL)->values(),
+        ]);
+    }
+
     /** Return only the faculty fields needed by selection dropdowns. */
     public function faculties(): JsonResponse
     {

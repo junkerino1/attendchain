@@ -177,6 +177,18 @@ Route::withoutMiddleware([ApiEnvelope::class])
             ->get('/verify-chain', [AuditLogApiController::class, 'verifyChain']);
 
         Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/chain-health', [AuditLogApiController::class, 'chainHealth']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/digest', [AuditLogApiController::class, 'aiDigest']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/investigate', [AuditLogApiController::class, 'aiInvestigate']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-verify', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/ai/ask', [AuditLogApiController::class, 'aiAsk']);
+
+        Route::middleware(['standard.api', 'throttle:module6-audit-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
             ->get('/{log}', [AuditLogApiController::class, 'show'])
             ->whereNumber('log');
 
@@ -215,8 +227,14 @@ Route::withoutMiddleware([ApiEnvelope::class])
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
             ->get('/parent-links', [ParentLinkApiController::class, 'index']);
 
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->post('/parent-links', [ParentLinkApiController::class, 'storeDirectLink']);
+
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api:allow_internal_service'])
             ->get('/parent-links/verify', [ParentLinkApiController::class, 'verify']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:student,parent,faculty_admin'])
+            ->get('/parent-links/invitations', [ParentLinkApiController::class, 'listInvitations']);
 
         Route::middleware(['standard.api', 'throttle:module7-parent-invite', 'attendchain.api', 'attendchain.role:student,faculty_admin'])
             ->post('/parent-links/invitations', [ParentLinkApiController::class, 'createInvitation']);
@@ -231,6 +249,18 @@ Route::withoutMiddleware([ApiEnvelope::class])
         Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:student,parent,faculty_admin'])
             ->delete('/parent-links/{student}', [ParentLinkApiController::class, 'revoke'])
             ->whereNumber('student');
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/stats', [UserManagementApiController::class, 'stats']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/options', [UserManagementApiController::class, 'options']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->get('/export', [UserManagementApiController::class, 'export']);
+
+        Route::middleware(['standard.api', 'throttle:module7-user-write', 'attendchain.api', 'attendchain.role:faculty_admin'])
+            ->patch('/bulk-status', [UserManagementApiController::class, 'bulkUpdateStatus']);
 
         Route::middleware(['standard.api', 'throttle:module7-user-read', 'attendchain.api', 'attendchain.role:faculty_admin'])
             ->get('/', [UserManagementApiController::class, 'index']);
@@ -262,10 +292,15 @@ Route::post('/auth/google', GoogleLoginController::class)->middleware('throttle:
 Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);
 
 Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function () {
-    Route::get('/timetables', [TimetableApiController::class, 'index']);
+    Route::get('/tutor/timetable', [TimetableApiController::class, 'tutorTimetable'])
+        ->middleware(\App\Http\Middleware\RequireApiRole::class.':tutor');
+    Route::get('/student/timetable', [TimetableApiController::class, 'studentTimetable'])
+        ->middleware(\App\Http\Middleware\RequireApiRole::class.':student');
     Route::post('/student/academic-group', StudentGroupController::class);
     Route::get('/course', [CatalogController::class, 'courses']);
     Route::get('/faculty', [CatalogController::class, 'faculties']);
+    Route::get('/term-code', [CatalogController::class, 'getTermCode']);
+    Route::get('/academic-level', [CatalogController::class, 'getAcademicLevel']);
     Route::get('/programme', [AcademicSetupController::class, 'index']);
 
     Route::middleware(RequireApiTeachingStaff::class)->group(function () {
@@ -277,7 +312,10 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
     });
 
     Route::middleware(RequireApiAdmin::class)->group(function () {
+        Route::get('/timetables', [TimetableApiController::class, 'index']);
+        Route::get('/timetables/{timetable}', [TimetableApiController::class, 'show'])->whereNumber('timetable');
         Route::get('/academic-groups', [CatalogController::class, 'academicGroups']);
+        Route::get('/venue', [VenueController::class, 'index']);
         Route::post('/holidays', [ClassReplacementController::class, 'holidays']);
         Route::post('/class/replacement/decision', [ClassReplacementController::class, 'decision']);
         Route::post('/tutor', [CatalogController::class, 'storeTutor']);
@@ -287,6 +325,7 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         Route::post('/programme/students', [AcademicSetupController::class, 'students']);
         Route::post('/course/offering', [AcademicSetupController::class, 'offering']);
         Route::post('/timetable-slots/lock', [TimetableApiController::class, 'lock']);
+        Route::post('/timetable-slots/unlock', [TimetableApiController::class, 'unlock']);
         Route::post('/timetables/status', [TimetableApiController::class, 'status']);
         Route::get('/timetables/staffing', [CourseStaffViewController::class, 'view']);
         Route::post('/timetables/generate', [GenerateTimetableController::class, 'generate'])

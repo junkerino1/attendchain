@@ -11,14 +11,19 @@ namespace App\Http\Controllers\Api;
 
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Audit\AuditAiAskRequest;
+use App\Http\Requests\Audit\AuditAiDigestRequest;
+use App\Http\Requests\Audit\AuditAiInvestigateRequest;
 use App\Http\Requests\Audit\AuditLogIndexRequest;
 use App\Http\Requests\Audit\StoreAuditLogRequest;
+use App\Http\Requests\Audit\SummarizeAuditLogRequest;
 use App\Http\Requests\Audit\VerifyAuditLogRequest;
 use App\Http\Resources\AuditLogResource;
 use App\Http\Resources\AuditVerificationResource;
 use App\Models\Log;
 use App\Models\User;
 use App\Patterns\Facade\AuditManagementFacade;
+use App\Services\Audit\AuditAiForensicsService;
 use App\Services\Audit\AuditHashChainService;
 use App\Support\StandardApiResponse;
 use BackedEnum;
@@ -26,6 +31,7 @@ use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log as SystemLog;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -40,6 +46,7 @@ class AuditLogApiController extends Controller
         private readonly AuditManagementFacade $auditFacade,
         private readonly AuditHashChainService $hashChainService,
         private readonly UserAccessGatewayInterface $userAccessGateway,
+        private readonly AuditAiForensicsService $forensicsService,
     ) {
     }
 
@@ -91,6 +98,26 @@ class AuditLogApiController extends Controller
             title: 'Audit Statistics Retrieved',
             desc: 'Aggregated blockchain audit log and ledger integrity statistics retrieved successfully.',
             data: $stats,
+        );
+    }
+
+    /**
+     * Probe active blockchain ledger connectivity and summarize anchored/unanchored counts (Faculty Admin only).
+     */
+    public function chainHealth(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Log::class);
+
+        $health = $this->auditFacade->getBlockchainHealth();
+        $reachable = (bool) ($health['reachable'] ?? false);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Blockchain Health Retrieved',
+            desc: $reachable
+                ? 'Blockchain ledger health probe and audit summary retrieved successfully.'
+                : 'Blockchain ledger is currently unreachable; returning fail-soft status and audit summary.',
+            data: $health,
         );
     }
 
@@ -463,18 +490,137 @@ class AuditLogApiController extends Controller
     /**
      * Regenerate the AI-assisted compliance summary for an existing audit log (Faculty Admin only).
      */
-    public function summarize(Request $request, Log $log): JsonResponse
+    public function summarize(SummarizeAuditLogRequest $request, Log $log): JsonResponse
     {
         Gate::authorize('summarize', $log);
 
-        $updatedLog = $this->auditFacade->regenerateSummary($log);
+        $tier = $this->resolveTier($request->validated(), 'fast');
+        $updatedLog = $this->auditFacade->regenerateSummary($log, $tier);
+        $resourceData = (new AuditLogResource($updatedLog))->resolve($request);
 
         return StandardApiResponse::ok(
             request: $request,
             title: 'Audit Summary Regenerated',
             desc: sprintf('Audit log #%d narrative summary regenerated successfully.', (int) $log->id),
-            data: (new AuditLogResource($updatedLog))->resolve($request),
+            data: array_merge($resourceData, [
+                'tier' => $tier,
+                'ai_provider' => $updatedLog->ai_provider,
+                'ai_summary_status' => $updatedLog->ai_summary_status,
+            ]),
         );
+    }
+
+    /**
+     * Generate an AI-assisted executive compliance digest across filtered audit logs (Faculty Admin only).
+     */
+    public function aiDigest(AuditAiDigestRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Log::class);
+
+        $validated = $request->validated();
+        $tier = $this->resolveTier($validated, 'deep');
+        $limit = isset($validated['limit']) ? (int) $validated['limit'] : 60;
+        $filters = Arr::only($validated, [
+            'module',
+            'event_type',
+            'verification_status',
+            'actor_id',
+            'date_from',
+            'date_to',
+            'search',
+        ]);
+
+        $digest = $this->forensicsService->buildDigest($filters, $tier, $limit);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Audit AI Digest Generated',
+            desc: 'AI forensic compliance digest generated successfully.',
+            data: $digest,
+        );
+    }
+
+    /**
+     * Investigate a specific audit log or scan the filtered chain for anomalies (Faculty Admin only).
+     */
+    public function aiInvestigate(AuditAiInvestigateRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Log::class);
+
+        $validated = $request->validated();
+        $logId = isset($validated['log_id']) ? (int) $validated['log_id'] : null;
+
+        if ($logId !== null && ! Log::query()->whereKey($logId)->exists()) {
+            return StandardApiResponse::error(
+                request: $request,
+                status: 404,
+                title: 'Audit Log Not Found',
+                desc: sprintf('Audit log #%d could not be found for forensic investigation.', $logId),
+                data: ['log_id' => $logId],
+            );
+        }
+
+        $tier = $this->resolveTier($validated, 'deep');
+        $limit = isset($validated['limit']) ? (int) $validated['limit'] : 60;
+        $filters = Arr::only($validated, [
+            'module',
+            'event_type',
+            'verification_status',
+            'date_from',
+            'date_to',
+        ]);
+
+        $investigation = $this->forensicsService->investigate($logId, $filters, $tier, $limit);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Audit Forensic Investigation Completed',
+            desc: $logId !== null
+                ? sprintf('Forensic investigation completed for audit log #%d.', $logId)
+                : 'Chain-wide forensic anomaly investigation completed successfully.',
+            data: $investigation,
+        );
+    }
+
+    /**
+     * Answer a natural-language forensic audit question grounded in redacted audit logs (Faculty Admin only).
+     */
+    public function aiAsk(AuditAiAskRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Log::class);
+
+        $validated = $request->validated();
+        $question = (string) $validated['question'];
+        $tier = $this->resolveTier($validated, 'deep');
+        $limit = isset($validated['limit']) ? (int) $validated['limit'] : 50;
+        $filters = Arr::only($validated, [
+            'module',
+            'event_type',
+            'verification_status',
+            'date_from',
+            'date_to',
+        ]);
+
+        $answer = $this->forensicsService->ask($question, $filters, $tier, $limit);
+
+        return StandardApiResponse::ok(
+            request: $request,
+            title: 'Audit AI Query Answered',
+            desc: 'Grounded forensic audit Q&A response generated successfully.',
+            data: $answer,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function resolveTier(array $validated, string $default = 'deep'): string
+    {
+        $raw = $validated['tier'] ?? null;
+
+        return is_string($raw) && trim($raw) !== ''
+            ? strtolower(trim($raw))
+            : $default;
     }
 
     /**
