@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Venue;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -18,31 +19,45 @@ class VenueController extends Controller
         $now = now();
         // Load closures in one query, rather than querying separately for every venue.
         $venues = Venue::with(['venueUnavailabilities' => fn ($query) => $query->orderBy('starts_at')->orderBy('id')])
-            ->orderBy('code')->get()->map(function (Venue $venue) use ($now): array {
-                $closures = $venue->venueUnavailabilities;
-                // A closure includes its start, but the venue reopens exactly at its end.
-                $unavailable = $closures->contains(fn ($closure) => $closure->starts_at->lte($now) && $closure->ends_at->gt($now));
-
-                return [
-                    'id' => $venue->id,
-                    'code' => $venue->code,
-                    'venue_type' => $venue->venue_type,
-                    'capacity' => $venue->capacity,
-                    'access_type' => $venue->access_type,
-                    'availability_status' => $unavailable ? 'unavailable' : 'available',
-                    'unavailabilities' => $closures->map(fn ($closure) => [
-                        'id' => $closure->id,
-                        'start_at' => $closure->starts_at->toISOString(),
-                        'end_at' => $closure->ends_at->toISOString(),
-                        'reason' => $closure->reason,
-                        'status' => $closure->ends_at->lte($now) ? 'expired'
-                            : ($closure->starts_at->gt($now) ? 'upcoming' : 'active'),
-                    ])->values(),
-                ];
-            });
+            ->orderBy('code')->get()->map(fn (Venue $venue) => $this->venueDetails($venue, $now));
 
         return response()->json(['message' => 'Venues retrieved successfully.',
             'as_of' => $now->toISOString(), 'venues' => $venues]);
+    }
+
+    /** Retrieve a single venue by its numeric ID with the same closure fields as the list. */
+    public function show(Venue $venue): JsonResponse
+    {
+        $now = now();
+        $venue->load(['venueUnavailabilities' => fn ($query) => $query->orderBy('starts_at')->orderBy('id')]);
+
+        return response()->json(['message' => 'Venue retrieved successfully.',
+            'as_of' => $now->toISOString(), 'venue' => $this->venueDetails($venue, $now)]);
+    }
+
+    /** Keep availability boundaries and closure serialization consistent in both read endpoints. */
+    private function venueDetails(Venue $venue, CarbonInterface $now): array
+    {
+        $closures = $venue->venueUnavailabilities;
+        // A closure includes its start, but the venue reopens exactly at its end.
+        $unavailable = $closures->contains(fn ($closure) => $closure->starts_at->lte($now) && $closure->ends_at->gt($now));
+
+        return [
+            'id' => $venue->id,
+            'code' => $venue->code,
+            'venue_type' => $venue->venue_type,
+            'capacity' => $venue->capacity,
+            'access_type' => $venue->access_type,
+            'availability_status' => $unavailable ? 'unavailable' : 'available',
+            'unavailabilities' => $closures->map(fn ($closure) => [
+                'id' => $closure->id,
+                'start_at' => $closure->starts_at->toISOString(),
+                'end_at' => $closure->ends_at->toISOString(),
+                'reason' => $closure->reason,
+                'status' => $closure->ends_at->lte($now) ? 'expired'
+                    : ($closure->starts_at->gt($now) ? 'upcoming' : 'active'),
+            ])->values(),
+        ];
     }
 
     /** Validate the venue details and create a venue with a unique code. */

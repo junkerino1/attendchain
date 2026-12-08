@@ -13,6 +13,7 @@ use App\Models\Timetable;
 use App\Models\TimetableSlot;
 use App\Models\Tutor;
 use App\Services\ClassSessionMaterializer;
+use App\Services\Timetable\TimetableCalendarView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +53,8 @@ class TimetableApiController extends Controller
     {
         $request->validate([
             'term' => ['required', 'string', 'exists:academic_terms,code'],
+            'week' => ['required', 'integer', 'min:1'],
+            'view' => ['sometimes', 'required', 'in:calendar'],
             'tutor' => ['prohibited'], 'academic_group' => ['prohibited'],
             'student_number' => ['prohibited'], 'tutor_number' => ['prohibited'],
         ]);
@@ -61,14 +64,26 @@ class TimetableApiController extends Controller
     private function retrieve(Request $request, bool $includeSlots = false, ?Timetable $selected = null): JsonResponse
     {
         $input = $request->validate([
-            'term' => ['required_with:tutor,week', 'filled', 'string', 'max:30', 'exists:academic_terms,code'],
+            'term' => ['required_with:tutor', 'filled', 'string', 'max:30', 'exists:academic_terms,code'],
             'academic_group' => ['sometimes', 'required', 'string', 'max:60', 'prohibits:tutor'],
             'tutor' => ['sometimes', 'required', 'string', 'max:30'],
             'state' => ['sometimes', 'in:draft,active,archived'],
-            'week' => ['sometimes', 'required', 'integer', 'between:1,14'],
+            'view' => ['sometimes', 'required', 'in:weekly,calendar'],
+            'week' => ['sometimes', 'required', 'integer', 'min:1'],
         ]);
         $user = $request->user();
         $admin = $user->role === UserRole::Admin;
+        $view = $admin ? ($input['view'] ?? 'weekly') : 'calendar';
+        if ($includeSlots && $view === 'calendar') {
+            $request->validate(['week' => ['required', 'integer', 'min:1']]);
+            // Validate even when the account has no matching timetable in this term.
+            $calendarTerm = $selected?->academicTerm ?? AcademicTerm::where('code', $input['term'] ?? '')->first();
+            if ($calendarTerm) {
+                app(TimetableCalendarView::class)->week($calendarTerm, (int) $input['week']);
+            }
+        }
+        abort_if($includeSlots && $view === 'weekly' && isset($input['week']), 422,
+            'Use view=calendar to select a teaching week.');
         abort_unless($admin || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403, 'You do not have permission to view this content.');
         abort_if(! $admin && isset($input['state']) && $input['state'] !== 'active', 403, 'You do not have permission to view this content.');
         $query = Timetable::query()->with('academicTerm');
@@ -144,12 +159,15 @@ class TimetableApiController extends Controller
             'class.academicGroups.academicLevel.programme.faculty', 'venue'])
             ->orderBy('day_of_week')->orderBy('start_time')->orderBy('id')->get()->groupBy('timetable_id');
 
-        // Weekly slots repeat throughout the term; legacy week inputs do not change this grid.
-        $items = $timetables->map(function (Timetable $timetable) use ($slots): array {
-            $rows = $slots->get($timetable->id, collect())->map(fn (TimetableSlot $slot) => $this->slotData($slot))->values();
+        $items = $timetables->map(function (Timetable $timetable) use ($slots, $view, $input): array {
+            $versionSlots = $slots->get($timetable->id, collect());
+            $grid = $view === 'calendar'
+                ? app(TimetableCalendarView::class)->build($timetable, $versionSlots, (int) $input['week'], fn ($slot) => $this->slotData($slot))
+                : ['view' => 'weekly', 'slots' => $versionSlots->map(fn ($slot) => $this->slotData($slot))->values()];
+            $rows = $grid['sessions'] ?? $grid['slots'];
             return [
                 ...$this->summaryData($timetable),
-                'slots' => $rows,
+                ...$grid,
                 'filters' => [
                     'courses' => $rows->map(fn ($row) => ['id' => $row['course_id'], 'code' => $row['course_code'], 'name' => $row['course_name']])->unique('id')->values(),
                     'classes' => $rows->map(fn ($row) => ['id' => $row['class_id'], 'code' => $row['class_code'], 'type' => $row['class_type'], 'course_code' => $row['course_code']])->unique('id')->values(),
