@@ -119,7 +119,20 @@ class Module3ClassReplacementApiTest extends TestCase
             ->whereHas('timetableSlot.class', fn ($q) => $q->where('tutor_id', $tutorOng->id))
             ->firstOrFail();
 
-        // 1. Tutor Ong submits a valid Saturday morning replacement request
+        // 1. Mismatched replacement duration (3 hours for a 2-hour class) is rejected with 422
+        $this->withToken($this->tokenFor('tutor-ong'))
+            ->postJson('/api/replacements', [
+                'class_session_id' => $targetSession->id,
+                'proposed_venue_id' => $venue->id,
+                'proposed_date' => '2026-12-12',
+                'proposed_start_time' => '09:00',
+                'proposed_end_time' => '12:00',
+                'reason' => 'Testing mismatched replacement duration validation.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['data' => ['errors' => ['proposed_end_time']]]);
+
+        // 2. Tutor Ong submits a valid Saturday morning replacement request
         $storeResponse = $this->withToken($this->tokenFor('tutor-ong'))
             ->postJson('/api/replacements', [
                 'class_session_id' => $targetSession->id,
