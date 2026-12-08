@@ -76,6 +76,7 @@ const HIDDEN_DIRECTORY_OPERATIONS = new Set([
   'GET /replacements/options',
   'GET /analytics/filters',
   'GET /analytics/overview',
+  'GET /analytics/policies/effective',
   'GET /teacher/eligibility',
   'POST /teacher/eligibility',
 ]);
