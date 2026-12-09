@@ -73,6 +73,131 @@ class AcademicSetupApiTest extends TestCase
     }
 
     /** Create one programme with five groups for the tests' offering/enrolment requests. */
+    private function calendarFixture(): array
+    {
+        (require database_path('migrations/2026_11_12_000021_create_class_sessions_table.php'))->up();
+        (require database_path('migrations/2026_11_14_000031_add_class_session_replacements.php'))->up();
+        $programme = $this->programme(['group_count' => 2]);
+        $this->postJson('/api/course', ['code' => 'CAL101', 'name' => 'Calendar course', 'faculty_code' => 'FOCS',
+            'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
+        $this->postJson('/api/programme/students', ['academic_group_id' => $programme['academic_groups'][0]['id'],
+            'student_numbers' => ['270001']])->assertOk();
+        $term = AcademicTerm::where('code', '202701')->sole();
+        $timetable = DB::table('timetables')->insertGetId(['academic_term_id' => $term->id, 'version' => 1, 'status' => 'draft']);
+        foreach (['HALL', 'REPLACEMENT-HALL'] as $code) {
+            $venues[$code] = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => $code,
+                'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
+        }
+        foreach (CourseOffering::sole()->classes()->orderBy('id')->get() as $index => $class) {
+            $slots[] = DB::table('timetable_slots')->insertGetId(['timetable_id' => $timetable, 'class_id' => $class->id,
+                'venue_id' => $venues['HALL'], 'day_of_week' => $index + 1,
+                'start_time' => '08:00:00', 'end_time' => '10:00:00', 'is_locked' => false]);
+        }
+        $userId = DB::table('users')->where('email', 'admin@example.test')->value('id');
+        foreach (['2027-01-25', '2027-01-31'] as $date) {
+            DB::table('academic_holidays')->insert(['academic_term_id' => $term->id, 'date' => $date,
+                'reason' => 'Test public holiday', 'created_by' => $userId]);
+        }
+        DB::table('academic_holidays')->insert(['academic_term_id' => AcademicTerm::where('code', '202705')->sole()->id,
+            'date' => '2027-01-26', 'reason' => 'Different term', 'created_by' => $userId]);
+        return [$timetable, $slots, $venues, $userId];
+    }
+
+    public function test_draft_calendar_previews_fourteen_weeks_and_holidays_without_writes(): void
+    {
+        [$id] = $this->calendarFixture();
+        $url = '/api/timetables/'.$id;
+        $this->getJson('/api/timetables?term=202701')->assertOk()->assertJsonMissingPath('data.timetables.0.slots');
+        $this->getJson($url)->assertOk()->assertJsonPath('data.timetable.view', 'weekly')->assertJsonCount(5, 'data.timetable.slots');
+        for ($week = 1; $week <= 14; $week++) {
+            $this->getJson($url.'?view=calendar&week='.$week)->assertOk()->assertJsonPath('data.timetable.week', $week)
+                ->assertJsonPath('data.timetable.total_weeks', 14)->assertJsonCount(5, 'data.timetable.sessions');
+        }
+        $this->getJson($url.'?view=calendar&week=2')->assertOk()->assertJsonPath('data.timetable.is_preview', true)
+            ->assertJsonPath('data.timetable.week_start', '2027-01-25')->assertJsonPath('data.timetable.week_end', '2027-01-31')
+            ->assertJsonCount(2, 'data.timetable.holidays')->assertJsonPath('data.timetable.sessions.0.status', 'cancelled')
+            ->assertJsonPath('data.timetable.sessions.0.session_id', null);
+        $this->assertSame(0, DB::table('class_sessions')->count());
+        $this->getJson($url.'?view=calendar&week=14')->assertOk()->assertJsonPath('data.timetable.week_end', '2027-04-25');
+        foreach (['view=calendar', 'view=calendar&week=15', 'view=calendar&week=0', 'view=calendar&week=abc', 'view=weekly&week=2', 'view=unknown'] as $query) {
+            $this->getJson($url.'?'.$query)->assertUnprocessable();
+        }
+        DB::table('academic_terms')->where('code', '202701')->update(['end_date' => '2027-04-21']);
+        $this->getJson($url.'?view=calendar&week=14')->assertOk()->assertJsonPath('data.timetable.week_end', '2027-04-21');
+    }
+
+    public function test_actual_calendar_reads_materialized_cancellations_and_replacements_with_personal_scope(): void
+    {
+        [$id, $slots, $venues, $userId] = $this->calendarFixture();
+        $this->postJson('/api/timetables/status', ['timetable_id' => $id, 'state' => 'active'])->assertOk()
+            ->assertJsonPath('data.sessions_created', 70);
+        $original = DB::table('class_sessions')->where('timetable_slot_id', $slots[0])->where('session_date', '2027-01-25')->sole();
+        $this->assertSame('cancelled', $original->status);
+        // Same row contract as Zhi Yi's approved replacement; no duplicate replacement workflow.
+        $replacement = DB::table('class_sessions')->insertGetId(['timetable_slot_id' => $slots[0],
+            'session_date' => '2027-02-03', 'starts_at' => '2027-02-03 14:00:00', 'ends_at' => '2027-02-03 16:00:00',
+            'venue_id' => $venues['REPLACEMENT-HALL'], 'status' => 'replacement', 'replacement_for_session_id' => $original->id]);
+        $url = '/api/timetables/'.$id.'?view=calendar&week=';
+        $this->getJson($url.'2')->assertOk()->assertJsonPath('data.timetable.is_preview', false)
+            ->assertJsonPath('data.timetable.sessions.0.session_id', $original->id)
+            ->assertJsonPath('data.timetable.sessions.0.status', 'cancelled');
+        $rows = $this->getJson($url.'3')->assertOk()->assertJsonCount(6, 'data.timetable.sessions')->json('data.timetable.sessions');
+        $row = collect($rows)->firstWhere('session_id', $replacement);
+        $this->assertSame('2027-02-03', $row['date']);
+        $this->assertSame(3, $row['day_of_week']);
+        $this->assertSame('14:00', $row['start_time']);
+        $this->assertSame('REPLACEMENT-HALL', $row['venue_code']);
+        $this->assertSame($original->id, $row['replacement_for_session_id']);
+        $this->postJson('/api/timetables/status', ['timetable_id' => $id, 'state' => 'active'])->assertOk()
+            ->assertJsonPath('data.sessions_created', 0);
+        DB::table('users')->where('id', $userId)->update(['role' => 'tutor']);
+        Tutor::where('staff_number', '8787')->update(['user_id' => $userId]);
+        $this->getJson('/api/tutor/timetable?term=202701&week=3')->assertOk()
+            ->assertJsonCount(2, 'data.timetables.0.sessions')->assertJsonPath('data.timetables.0.view', 'calendar');
+        $this->getJson('/api/tutor/timetable?term=202701')->assertUnprocessable();
+        $this->getJson('/api/tutor/timetable?term=202701&week=15')->assertUnprocessable();
+        $this->getJson('/api/tutor/timetable?term=202701&week=3&view=weekly')->assertUnprocessable();
+        $this->getJson('/api/tutor/timetable?term=202701&week=3&tutor=9001')->assertUnprocessable();
+        DB::table('users')->where('id', $userId)->update(['role' => 'student']);
+        Student::where('student_number', '270001')->update(['user_id' => $userId]);
+        $this->getJson('/api/student/timetable?term=202701&week=3')->assertOk()->assertJsonCount(4, 'data.timetables.0.sessions');
+        $this->getJson('/api/student/timetable?term=202701&week=3&academic_group=RDS2S3G2')->assertUnprocessable();
+        DB::table('users')->where('id', $userId)->update(['role' => 'admin']);
+        $this->postJson('/api/timetables/status', ['timetable_id' => $id, 'state' => 'archived'])->assertOk();
+        $this->getJson($url.'3')->assertOk()->assertJsonPath('data.timetable.state', 'archived')->assertJsonCount(6, 'data.timetable.sessions');
+        DB::table('users')->where('id', $userId)->update(['role' => 'student']);
+        $this->getJson('/api/student/timetable?term=202701&week=3')->assertOk()->assertJsonCount(0, 'data.timetables');
+    }
+
+    public function test_venue_detail_matches_list_closures_and_enforces_access(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-08 10:00:00'));
+        $id = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => 'D201',
+            'venue_type' => 'lab', 'capacity' => 30, 'access_type' => 'all']);
+        foreach ([['09:00:00', '10:00:00'], ['10:00:00', '11:00:00'], ['12:00:00', '13:00:00']] as [$start, $end]) {
+            DB::table('venue_unavailabilities')->insert(['venue_id' => $id, 'starts_at' => '2026-12-08 '.$start,
+                'ends_at' => '2026-12-08 '.$end, 'reason' => 'Maintenance']);
+        }
+        $detail = $this->getJson('/api/venue/'.$id)->assertOk()->assertJsonPath('data.venue.id', $id)
+            ->assertJsonPath('data.venue.availability_status', 'unavailable')
+            ->assertJsonCount(3, 'data.venue.unavailabilities')
+            ->assertJsonPath('data.venue.unavailabilities.0.status', 'expired')
+            ->assertJsonPath('data.venue.unavailabilities.1.status', 'active')
+            ->assertJsonPath('data.venue.unavailabilities.2.status', 'upcoming')->json('data.venue');
+        $this->assertSame($detail, $this->getJson('/api/venue')->assertOk()->json('data.venues.0'));
+        DB::table('venue_unavailabilities')->where('venue_id', $id)->delete();
+        $this->getJson('/api/venue/'.$id)->assertOk()->assertJsonPath('data.venue.availability_status', 'available')
+            ->assertJsonCount(0, 'data.venue.unavailabilities');
+        $this->getJson('/api/venue/999999')->assertNotFound();
+        $this->getJson('/api/venue/not-a-number')->assertNotFound();
+        foreach (['tutor', 'student'] as $role) {
+            DB::table('users')->where('email', 'admin@example.test')->update(['role' => $role]);
+            $this->getJson('/api/venue/'.$id)->assertForbidden();
+        }
+        $this->withToken('invalid')->getJson('/api/venue/'.$id)->assertUnauthorized();
+    }
+
+    /** Create one programme with five groups for the tests' offering/enrolment requests. */
     private function programme(array $changes = []): array
     {
         $input = array_replace([

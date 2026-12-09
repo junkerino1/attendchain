@@ -12,6 +12,7 @@ namespace App\Providers;
 use App\Contracts\Audit\AiLogSummarizerInterface;
 use App\Contracts\Audit\BlockchainLedgerInterface;
 use App\Contracts\Integration\AcademicStructureGatewayInterface;
+use App\Contracts\Integration\AnalyticsPolicyGatewayInterface;
 use App\Contracts\Integration\AttendanceDataGatewayInterface;
 use App\Contracts\Integration\LeaveDataGatewayInterface;
 use App\Contracts\Integration\UserAccessGatewayInterface;
@@ -39,6 +40,7 @@ use App\Services\Analytics\AnalyticsContext;
 use App\Services\Analytics\Strategies\LeaveReplacementTrendStrategy;
 use App\Services\Analytics\Strategies\LowAttendanceRiskStrategy;
 use App\Services\Analytics\Strategies\TurnUpRateStrategy;
+use App\Services\Integration\Gateways\CompositeAnalyticsPolicyGateway;
 use App\Services\Integration\Gateways\CompositeAttendanceDataGateway;
 use App\Services\Integration\Gateways\CompositeLeaveDataGateway;
 use App\Services\Integration\Gateways\CompositeUserAccessGateway;
@@ -67,6 +69,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(
             LeaveDataGatewayInterface::class,
             CompositeLeaveDataGateway::class
+        );
+        $this->app->bind(
+            AnalyticsPolicyGatewayInterface::class,
+            CompositeAnalyticsPolicyGateway::class
         );
         $this->app->bind(
             UserAccessGatewayInterface::class,

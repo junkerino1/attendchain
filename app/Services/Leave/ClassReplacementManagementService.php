@@ -178,6 +178,20 @@ class ClassReplacementManagementService
             $errors['proposed_start_time'][] = 'Replacement sessions must fall within TAR UMT operating hours (08:00 to 20:00).';
         }
 
+        if ($endTime > $startTime && $originalSession->starts_at !== null && $originalSession->ends_at !== null) {
+            $originalMinutes = (int) $originalSession->starts_at->diffInMinutes($originalSession->ends_at);
+            $proposedMinutes = (int) Carbon::createFromFormat('H:i', $startTime)
+                ->diffInMinutes(Carbon::createFromFormat('H:i', $endTime));
+
+            if ($originalMinutes > 0 && $proposedMinutes !== $originalMinutes) {
+                $errors['proposed_end_time'][] = sprintf(
+                    'Proposed replacement duration (%d min) must match the original class session duration (%d min).',
+                    $proposedMinutes,
+                    $originalMinutes
+                );
+            }
+        }
+
         // Venue conflicts check
         if ($proposedVenue !== null) {
             $venue = $proposedVenue;

@@ -4,8 +4,8 @@
 
 namespace App\Services\Attendance;
 
+use App\Contracts\Integration\AnalyticsPolicyGatewayInterface;
 use App\Models\AcademicTerm;
-use App\Models\AnalyticsAlertPolicy;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\CourseOffering;
@@ -16,7 +16,10 @@ use Illuminate\Support\Facades\DB;
 
 class AttendanceReportingService
 {
-    public function __construct(private readonly AttendanceService $attendance) {}
+    public function __construct(
+        private readonly AttendanceService $attendance,
+        private readonly ?AnalyticsPolicyGatewayInterface $analyticsPolicyGateway = null
+    ) {}
 
     public function records(?User $actor, bool $internal, array $filters): Builder
     {
@@ -217,7 +220,8 @@ class AttendanceReportingService
         $term = isset($filters['academic_term_id']) ? $terms->firstWhere('id', (int) $filters['academic_term_id'])
             : ($terms->first(fn ($t) => $t->start_date->toDateString() <= $today && $t->end_date->toDateString() >= $today) ?? $terms->first());
         abort_if(isset($filters['academic_term_id']) && ! $term, 403, 'Academic term is outside your attendance scope.');
-        $threshold = (float) AnalyticsAlertPolicy::resolveEffectivePolicy($term?->id)['min_attendance_percentage'];
+        $policyGateway = $this->analyticsPolicyGateway ?? app(AnalyticsPolicyGatewayInterface::class);
+        $threshold = (float) $policyGateway->getEffectivePolicy($term?->id)['min_attendance_percentage'];
         $metrics = static function ($items) use ($threshold) {
             $counts = ['present' => 0, 'late' => 0, 'absent' => 0, 'excused' => 0];
             foreach ($items as $r) {

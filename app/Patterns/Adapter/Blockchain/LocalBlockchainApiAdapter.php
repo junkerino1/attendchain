@@ -107,9 +107,27 @@ class LocalBlockchainApiAdapter implements BlockchainLedgerInterface
             ? (int) $block['index']
             : (isset($block['block_index']) ? (int) $block['block_index'] : null);
 
-        $matched = $onChainDigest !== null
+        $rawHashIntact = $block['hash_intact']
+            ?? $response['hash_intact']
+            ?? ($response['data']['hash_intact'] ?? true);
+        $hashIntact = $rawHashIntact === true;
+
+        $digestMatched = $onChainDigest !== null
             && $onChainDigest !== ''
             && hash_equals($expectedPayloadHash, $onChainDigest);
+        $matched = $digestMatched && $hashIntact;
+
+        $reason = null;
+        if (! $hashIntact) {
+            $reason = 'On-chain block SHA-256 integrity check failed (hash_intact is false; block ledger tampered).';
+        } elseif (! $digestMatched) {
+            $reason = 'On-chain record digest does not match recomputed audit payload hash.';
+        }
+
+        $evidence = $block;
+        if (! array_key_exists('hash_intact', $evidence)) {
+            $evidence['hash_intact'] = $hashIntact;
+        }
 
         return new BlockchainVerificationResult(
             matched: $matched,
@@ -118,8 +136,8 @@ class LocalBlockchainApiAdapter implements BlockchainLedgerInterface
             onChainPayloadHash: $onChainDigest,
             blockIndex: $blockIndex,
             provider: $this->providerName(),
-            reason: $matched ? null : 'On-chain record digest does not match recomputed audit payload hash.',
-            rawEvidence: $block,
+            reason: $reason,
+            rawEvidence: $evidence,
         );
     }
 

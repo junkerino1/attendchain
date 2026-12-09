@@ -12,6 +12,7 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Student;
 use App\Models\User;
+use App\Services\Users\ProfilePictureUrlResolver;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -42,7 +43,9 @@ class UserProfileResource extends JsonResource
             'role' => $canonicalRole,
             'raw_role' => is_string($rawRole) && $rawRole !== '' ? $rawRole : null,
             'status' => is_string($status) && $status !== '' ? $status : null,
-            'profile_picture_url' => $this->profile_picture_url,
+            'profile_picture_url' => app(ProfilePictureUrlResolver::class)->resolveForResponse($this->profile_picture_url),
+            'google_linked' => ! empty($this->google_sub),
+            'has_api_token' => ! empty($this->api_token_hash),
             'last_login_at' => $this->last_login_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
