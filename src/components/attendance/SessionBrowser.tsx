@@ -7,7 +7,7 @@ import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { SelectField, TextField } from '../common/Field';
 import { Notice, Pager, Status, time } from './AttendanceCommon';
-export function SessionBrowser({ selected, onSelect }: { selected?: number; onSelect: (id: number) => void }) {
+export function SessionBrowser({ selected, onSelect }: { selected?: number; onSelect: (id: number, flagged?: boolean) => void }) {
   const [filters, setFilters] = useState<Filters>({ page: 1, per_page: 10, direction: 'desc' });
   const result = useAttendanceQuery(`sessions:${JSON.stringify(filters)}`, signal => api.attendance.sessions(filters, signal));
   const [options, setOptions] = useState<Pick<Sessions, 'terms' | 'classes'>>({ terms: [], classes: [] });
@@ -33,7 +33,7 @@ export function SessionBrowser({ selected, onSelect }: { selected?: number; onSe
         <div className="space-y-1 min-w-0"><strong className="font-mono">{session.course_code} · {session.class_code}</strong><p className="text-sm">{session.course_name}</p>
           <p className="text-sm text-ink-2">{time(session.starts_at)} — {time(session.ends_at)} · Malaysia time</p>
           <p className="text-sm text-ink-2">{session.academic_term_code} · Week {session.academic_week} · {session.academic_groups.map(g => g.label).join(', ')} · {session.venue_code ?? 'Venue unavailable'} · {session.tutor_name ?? 'Tutor unavailable'}</p>
-          <div className="flex flex-wrap gap-2 pt-1"><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.replacement_for_session_id && <span className="text-sm">Replacement for #{session.replacement_for_session_id}</span>}{session.window?.is_demonstration && <span className="text-sm">Demonstration data</span>}</div>
+          <div className="flex flex-wrap gap-2 pt-1">{(session.attendance_counts?.flagged ?? 0) > 0 && <Button variant="secondary" onClick={() => onSelect(session.session_id, true)}>{session.attendance_counts?.flagged} flagged</Button>}<span className="text-sm">{session.class_location?.configured ? `Geofence: ${session.class_location.radius_meters} m` : "No venue GPS configured"}</span><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.replacement_for_session_id && <span className="text-sm">Replacement for #{session.replacement_for_session_id}</span>}{session.window?.is_demonstration && <span className="text-sm">Demonstration data</span>}</div>
         </div><Button onClick={() => onSelect(session.session_id)} variant={selected === session.session_id ? 'primary' : 'secondary'}>View session #{session.session_id}</Button>
       </div>
     </article>)}</div>

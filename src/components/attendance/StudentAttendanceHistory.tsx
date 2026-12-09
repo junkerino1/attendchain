@@ -23,7 +23,7 @@ export function StudentAttendanceHistory({ term, overview }: { term: number | un
   const id = Number(params.get('record')) || 0;
   const filters = { academic_term_id: term, course_id: course, outcome, verification_status: verification, date_from: params.get('date_from') ?? '', date_to: params.get('date_to') ?? '', page, per_page: 20, direction: 'desc', sort: 'date' };
   const result = useAttendanceQuery(`student-history:${JSON.stringify(filters)}`, signal => api.attendance.mine(filters, signal));
-  function set(key: string, value: string) { setPage(1); setParams(p => { const next = new URLSearchParams(p); if (value) next.set(key, value); else next.delete(key); return next; }); }
+  function set(key: string, value: string) { setPage(1); setParams(p => { const next = new URLSearchParams(p); next.delete('flagged'); if (value) next.set(key, value); else next.delete(key); return next; }); }
   function exportPage(records: AttendanceRecord[]) {
     const cell = (v: unknown) => { const t = String(v ?? ''); return `"${(/^[=+\-@]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
     const rows = [['Date', 'Subject', 'Class', 'Outcome', 'Verification', 'Reference'], ...records.map(r => [r.session_date, r.course_code, r.class_code, r.outcome, r.verification_status, r.id])];

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '../../services/api';
 import type { Filters } from '../../services/attendance';
 import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
+import { FlagFilter, StaffFlags } from './StaffFlags';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { SelectField, TextField } from '../common/Field';
@@ -22,7 +23,7 @@ export function AttendanceRecords({ student = false, evidence = false }: { stude
   return <Card title={evidence ? 'Attendance references and evidence' : 'Attendance records'} actions={<div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={result.loading} onClick={result.reload}>Refresh records</Button><Button variant="secondary" disabled={!result.data?.records.length} onClick={exportPage}>Export this page</Button></div>}>
     {evidence && <Notice>These are actual attendance record references and verification states. Blockchain anchoring is unavailable; no transaction hashes are fabricated.</Notice>}
     <div className="grid sm:grid-cols-2 gap-3 mb-3"><SelectField label="Record academic term" value={filters.academic_term_id ?? ''} onChange={e => setFilters(f => ({ ...f, academic_term_id: e.target.value, page: 1 }))}><option value="">All authorised terms</option>{terms.data?.terms.map(t => <option key={t.id} value={t.id}>{t.code}</option>)}</SelectField>{!student && <TextField label="Student ID filter" type="number" min="1" value={filters.student_id ?? ''} onChange={e => setFilters(f => ({ ...f, student_id: e.target.value, page: 1 }))} />}</div>
-    <RecordFilters filters={filters} onChange={setFilters} />
+    <RecordFilters filters={filters} onChange={setFilters} />{!student && <FlagFilter flagged={filters.flagged === 1} onChange={value => setFilters(f => ({ ...f, flagged: value ? 1 : undefined, page: 1 }))} />}
     {result.loading && !result.data && <Notice>Loading attendance records…</Notice>}{result.error && <Notice error>{result.error}</Notice>}
     <div className="mt-4 space-y-3">{result.data?.records.map(r => <article key={r.id} className="border border-line rounded-lg p-4 space-y-2">
       <div className="flex flex-wrap justify-between gap-2"><strong className="font-mono">{r.course_code} · {r.class_code}</strong><div className="flex gap-2"><Status value={r.outcome} /><Status value={r.verification_status} /></div></div>
@@ -30,7 +31,7 @@ export function AttendanceRecords({ student = false, evidence = false }: { stude
       <p className="text-sm text-ink-2">Scheduled: {time(r.starts_at)} — {time(r.ends_at)} · Check-in: {time(r.checked_in_at)} · Method: {r.recording_method ?? 'Not recorded'}</p>
       <p className="text-sm text-ink-2">Record #{r.id} · Session #{r.class_session_id} · Version {r.version} · {r.official_reportable ? 'Official reportable evidence' : 'Not included in official totals'}</p>
       {r.demonstration?.synthetic && <Notice>Demonstration data · Week {r.demonstration.week}. {r.demonstration.notice}</Notice>}
-      <Button variant="secondary" onClick={() => setHistory(r.id)}>View record history</Button>
+      {!student && <StaffFlags record={r} peers={result.data?.records} />}<Button variant="secondary" onClick={() => setHistory(r.id)}>View record history</Button>
     </article>)}</div>
     {result.data?.records.length === 0 && <Notice>No attendance records match these filters. Missing attendance is not automatically 100% or Absent.</Notice>}
     <Pager pagination={result.data?.pagination} busy={result.loading} onPage={page => setFilters(f => ({ ...f, page }))} />

@@ -17,7 +17,9 @@
 
 Set `VITE_API_BASE_URL` to your Laravel API and run `npm run dev`. Sign in and open **Actions** for the operational tasks available to that account (API endpoints, system metadata, and Swagger UI are kept out of the user interface for system privacy). For developers, the integration guide and Swagger UI cover both projects. [Integration guide](../attendchain-v1/docs/portal-integration.md) · [Swagger UI](http://127.0.0.1:8000/swagger)
 
-The feature overview below also describes legacy demo screens. In live mode, QR check-in, roster overrides, student receipts and direct tutor messaging require backend functionality that this version does not expose.
+The feature overview below also describes legacy demo screens. Live Module 2 attendance uses phone-only camera scanning of rolling JWT QR codes, optional browser location, staff flag inspection, and tutor corrections and cancellations. See the [Module 2 integration guide](docs/MODULE2_INTEGRATION_GUIDE.md) for the exact Laravel contract and rollout checklist.
+
+For physical-phone testing, serve both frontend and API over HTTPS and allow the exact frontend origin in Laravel's `ATTENDCHAIN_CORS_ALLOWED_ORIGINS`. Configure the QR signing secret and run the additive migration in the backend; signing secrets must never be exposed through Vite variables. Run `npm run test:m2` for the local attendance regression suite and `npm run build` for type checking and the production bundle. Physical camera/GPS behavior, server-side flags, and peer flag recomputation require the live backend checks in the guide.
 
 ## 🏛️ Executive Summary
 

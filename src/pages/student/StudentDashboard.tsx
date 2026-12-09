@@ -118,7 +118,7 @@ export const StudentDashboard: React.FC = () => {
           <LinkRow
             to="/student/check-in"
             title="Check in to an active lecture or practical"
-            detail="Enter the rotating token displayed in your classroom"
+            detail="Scan the live classroom QR code with your mobile phone"
           />
           <LinkRow
             to="/student/leave/new"

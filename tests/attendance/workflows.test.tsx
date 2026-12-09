@@ -7,7 +7,6 @@ import { api } from '../../src/services/api';
 import { AttendanceActionDialog } from '../../src/components/attendance/AttendanceActionDialog';
 import { AttendanceCamera } from '../../src/components/attendance/AttendanceCamera';
 import { TutorCredentials } from '../../src/components/attendance/TutorCredentials';
-import { StudentCheckInPage } from '../../src/pages/student/StudentCheckInPage';
 import { AttendanceSummary } from '../../src/components/attendance/AttendanceSummary';
 import { credentials, pagination, record, session } from './fixtures';
 vi.mock('../../src/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
@@ -41,31 +40,14 @@ describe('Tutor evidence actions', () => {
     fireEvent.click(screen.getByText('Confirm attendance action')); await waitFor(() => expect(verify).toHaveBeenCalledWith(7));
   });
 });
-describe('Student check-in', () => {
-  it('submits a leading-zero PIN, displays Pending and never fabricates a hash', async () => {
-    const submit = vi.spyOn(api.attendance, 'centralCheckIn').mockResolvedValue({ record, session: { ...session, session_date: '2026-12-06', starts_at: session.starts_at!, ends_at: session.ends_at! } });
-    render(<MemoryRouter initialEntries={['/student/check-in?session=7']}><StudentCheckInPage /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('tab', { name: 'PIN Check-In' }));
-    fireEvent.change(screen.getByLabelText('Six-digit attendance PIN'), { target: { value: '001234' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check In', exact: true }));
-    await waitFor(() => expect(submit).toHaveBeenCalledWith('pin', '001234'));
-    await screen.findByText('Attendance recorded'); expect(screen.getAllByText('Pending').length).toBeGreaterThan(0); expect(screen.queryByText(/^0x[a-f0-9]{64}$/)).toBeNull();
-  });
-  it('shows duplicate/rate-limit errors instead of success', async () => {
-    vi.spyOn(api.attendance, 'centralCheckIn').mockRejectedValue(new Error('Attendance is already recorded.'));
-    render(<MemoryRouter initialEntries={['/student/check-in?session=7']}><StudentCheckInPage /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('tab', { name: 'PIN Check-In' })); fireEvent.change(screen.getByLabelText('Six-digit attendance PIN'), { target: { value: '001234' } }); fireEvent.click(screen.getByRole('button', { name: 'Check In', exact: true }));
-    await screen.findByRole('alert'); expect(screen.queryByText('Attendance recorded')).toBeNull();
-  });
-});
 describe('Real credential display and scanning controls', () => {
-  it('renders an encoded QR, keeps leading zero PINs and confirms regeneration', async () => {
+  it('renders a JWT QR without a PIN and confirms regeneration', async () => {
     vi.spyOn(api.attendance, 'credentials').mockResolvedValue(credentials()); const regenerate = vi.spyOn(api.attendance, 'regenerate').mockResolvedValue(credentials());
-    const result = wrap(<TutorCredentials session={session} onChanged={vi.fn()} />);
-    await screen.findByLabelText('Attendance PIN'); expect(screen.getByLabelText('Attendance PIN').textContent).toBe('001234'); expect(result.container.querySelector('svg')).not.toBeNull();
-    fireEvent.click(screen.getByText('Regenerate PIN')); fireEvent.click(screen.getByText('Confirm regeneration')); await waitFor(() => expect(regenerate).toHaveBeenCalledWith(7));
+    const result = wrap(<TutorCredentials session={{ ...session, ends_at: new Date(Date.now() + 60000).toISOString(), window: { ...session.window!, scheduled_ends_at: new Date(Date.now() + 60000).toISOString() } }} onChanged={vi.fn()} />);
+    await screen.findByTitle('Scan to record attendance'); expect(screen.queryByText('001234')).toBeNull(); expect(result.container.querySelector('svg')).not.toBeNull();
+    fireEvent.click(screen.getByText('Regenerate QR Now')); fireEvent.click(screen.getByText('Confirm regeneration')); await waitFor(() => expect(regenerate).toHaveBeenCalledWith(7));
   });
-  it('offers PIN when browser camera security is unavailable', async () => {
+  it('explains when browser camera security is unavailable', async () => {
     vi.stubGlobal('isSecureContext', false);
     wrap(<AttendanceCamera onDecoded={vi.fn()} />); fireEvent.click(screen.getByText('Start QR camera')); await screen.findByRole('alert'); expect(screen.getByRole('alert').textContent).toContain('HTTPS or localhost'); vi.unstubAllGlobals();
   });
@@ -80,7 +62,7 @@ it('never converts no official data into 100 percent', async () => {
   vi.spyOn(api.attendance, 'summary').mockResolvedValue({ records: [], recent_sessions: [], pagination: { total_groups: 0, limit: 500, truncated: false } });
   wrap(<AttendanceSummary student />); await screen.findByText('No official attendance summary matches this selection.'); expect(screen.queryByText('100%')).toBeNull();
 });
-it('ends a stalled camera permission request with a PIN fallback', async () => {
+it('ends a stalled camera permission request', async () => {
   vi.useFakeTimers(); vi.stubGlobal('isSecureContext', true);
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
   decodeFromConstraints.mockImplementation(() => new Promise(() => {}));
@@ -88,20 +70,7 @@ it('ends a stalled camera permission request with a PIN fallback', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(15001); });
   expect(screen.getByRole('alert').textContent).toContain('timed out'); expect(screen.getByText('Start QR camera')).toBeDefined(); vi.unstubAllGlobals();
 });
-it('routes a decoded QR payload to its authorised session and actual check-in method', async () => {
-  vi.stubGlobal('isSecureContext', true); Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
-  const stop = vi.fn(); const submit = vi.spyOn(api.attendance, 'centralCheckIn').mockResolvedValue({ record: { ...record, recording_method: 'qr' }, session: { ...session, session_date: '2026-12-06', starts_at: session.starts_at!, ends_at: session.ends_at! } });
-  decodeFromConstraints.mockImplementation(async (_c, _v, callback) => { callback({ getText: () => JSON.stringify({ type: 'attendchain.attendance.v1', session_id: 7, credential: 'isolated-qr-credential' }) }, null, { stop }); return { stop }; });
-  render(<MemoryRouter initialEntries={['/student/check-in?session=7']}><StudentCheckInPage /></MemoryRouter>); fireEvent.click(screen.getByText('Start QR camera'));
-  await screen.findByText('Attendance recorded'); expect(submit).toHaveBeenCalledWith('qr', 'isolated-qr-credential'); expect(stop).toHaveBeenCalled(); vi.unstubAllGlobals();
-});
-it('rejects a foreign QR before submitting any attendance', async () => {
-  vi.stubGlobal('isSecureContext', true); Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
-  const submit = vi.spyOn(api.attendance, 'centralCheckIn'); const stop = vi.fn();
-  decodeFromConstraints.mockImplementation(async (_c, _v, callback) => { callback({ getText: () => 'https://foreign.example.test' }, null, { stop }); return { stop }; });
-  render(<MemoryRouter initialEntries={['/student/check-in?session=7']}><StudentCheckInPage /></MemoryRouter>); fireEvent.click(screen.getByText('Start QR camera')); await screen.findByRole('alert'); expect(submit).not.toHaveBeenCalled(); vi.unstubAllGlobals();
-});
-it('reports camera permission denial and keeps PIN available', async () => {
+it('reports camera permission denial', async () => {
   vi.stubGlobal('isSecureContext', true); Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
   decodeFromConstraints.mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
   wrap(<AttendanceCamera onDecoded={vi.fn()} />); fireEvent.click(screen.getByText('Start QR camera')); await screen.findByRole('alert'); expect(screen.getByRole('alert').textContent).toContain('denied'); vi.unstubAllGlobals();

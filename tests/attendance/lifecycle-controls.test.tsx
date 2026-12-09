@@ -26,9 +26,9 @@ it('does not overlap requests when a poll is slow', async () => {
 it('hides expired credentials and cleans its rotation timer', async () => {
   vi.useFakeTimers(); const value = credentials(); value.qr.expires_at = new Date(Date.now() + 1000).toISOString(); value.pin_expires_at = value.qr.expires_at;
   const request = vi.spyOn(api.attendance, 'credentials').mockResolvedValue(value);
-  const result = render(<TutorCredentials session={session} onChanged={vi.fn()} />);
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); }); expect(screen.getByLabelText('Attendance PIN').textContent).toBe('001234');
-  await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); expect(screen.queryByLabelText('Attendance PIN')).toBeNull();
+  const result = render(<TutorCredentials session={{ ...session, ends_at: new Date(Date.now() + 60000).toISOString(), window: { ...session.window!, scheduled_ends_at: new Date(Date.now() + 60000).toISOString() } }} onChanged={vi.fn()} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); }); expect(screen.getByTitle('Scan to record attendance')).toBeTruthy(); expect(screen.queryByText('001234')).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); expect(screen.queryByTitle('Scan to record attendance')).toBeNull();
   result.unmount(); const calls = request.mock.calls.length; await act(async () => { await vi.advanceTimersByTimeAsync(60000); }); expect(request).toHaveBeenCalledTimes(calls);
 });
 it.each(['close', 'finalize', 'review'] as const)('submits %s only with the required reason', async action => {
@@ -41,4 +41,25 @@ it('uses the selected record for individual verification', async () => {
   const verify = vi.spyOn(api.attendance, 'verify').mockResolvedValue({ records: [record] });
   render(<MemoryRouter><AttendanceActionDialog action="verify" session={session} record={record} onDone={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
   fireEvent.click(screen.getByText('Confirm attendance action')); await waitFor(() => expect(verify).toHaveBeenCalledWith(record.id));
+});
+it('validates cancellation reason and locks absent for finalized sessions', async () => {
+  const cancel = vi.spyOn(api.attendance, 'cancel').mockResolvedValue(record);
+  const finalized = { ...session, window: { ...session.window!, finalized_at: '2026-12-06T04:00:00Z' } };
+  render(<AttendanceActionDialog action="cancel" session={finalized} record={record} onDone={vi.fn()} onClose={vi.fn()} />);
+  const absent = screen.getByLabelText('Mark as absent') as HTMLInputElement;
+  expect(absent.checked).toBe(true); expect(absent.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Reason'), { target: { value: '1234567890' } });
+  expect((screen.getByText('Confirm attendance action') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Student was not present' } });
+  fireEvent.click(screen.getByText('Confirm attendance action'));
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith(record.id, 'Student was not present', record.version, true));
+});
+it('refreshes both sources on a cancellation conflict', async () => {
+  vi.spyOn(api.attendance, 'cancel').mockRejectedValue(Object.assign(new Error('Conflict'), { status: 409 }));
+  const refresh = vi.fn();
+  render(<AttendanceActionDialog action="cancel" session={session} record={record} onDone={vi.fn()} onClose={vi.fn()} onConflict={refresh} />);
+  fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Student was not present' } });
+  fireEvent.click(screen.getByText('Confirm attendance action'));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(screen.getByText(/updated elsewhere/)).toBeTruthy();
 });

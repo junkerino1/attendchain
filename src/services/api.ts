@@ -1,5 +1,6 @@
 import { createAttendanceApi } from './attendance';
-import { parseVenueList, type VenueRecord } from './venues';
+import { parseVenueList, parseVenueRecord, type VenuePayload, type VenueRecord } from './venues';
+export type { VenuePayload };
 /** AttendChain browser API. Requests use the signed-in user's bearer token across modules. */
 
 import {
@@ -78,27 +79,33 @@ const buildQueryString = (params: Record<string, string | number | boolean | nul
   return encoded ? `?${encoded}` : '';
 };
 
-const extractErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const body = (await res.json()) as {
-      message?: string;
-      desc?: string;
-      errors?: Record<string, string[]>;
-      data?: { errors?: Record<string, string[]>; message?: string };
-    };
-    const validationErrors = body?.errors ?? body?.data?.errors;
-    if (validationErrors && typeof validationErrors === 'object') {
-      const firstKey = Object.keys(validationErrors)[0];
-      const firstMsg = firstKey ? validationErrors[firstKey]?.[0] : undefined;
-      if (firstMsg) return firstMsg;
-    }
-    if (body?.desc) return body.desc;
-    if (body?.message) return body.message;
-    if (body?.data?.message) return body.data.message;
-  } catch {
-    // Non-JSON response body
+interface ApiErrorBody {
+  message?: string;
+  desc?: string;
+  errors?: Record<string, string[]>;
+  data?: {
+    errors?: Record<string, string[]>;
+    message?: string;
+    code?: string;
+    retry_after_seconds?: number;
+  };
+}
+
+const extractErrorMessageFromBody = (
+  body: ApiErrorBody | null,
+  status: number,
+  fallback: string
+): string => {
+  const validationErrors = body?.errors ?? body?.data?.errors;
+  if (validationErrors && typeof validationErrors === 'object') {
+    const firstKey = Object.keys(validationErrors)[0];
+    const firstMsg = firstKey ? validationErrors[firstKey]?.[0] : undefined;
+    if (firstMsg) return firstMsg;
   }
-  return `${fallback} (HTTP ${res.status})`;
+  if (body?.desc) return body.desc;
+  if (body?.message) return body.message;
+  if (body?.data?.message) return body.data.message;
+  return `${fallback} (HTTP ${status})`;
 };
 
 async function apiJsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -724,8 +731,35 @@ export async function apiRequest(path: string, options: RequestInit = {}): Promi
     throw new Error('Your session has expired. Please sign in again.');
   }
   if (!response.ok) {
-    const error = new Error(await extractErrorMessage(response, 'Request failed'));
-    if (path.startsWith('/attendance/')) Object.assign(error, { status: response.status });
+    let body: ApiErrorBody | null = null;
+    try {
+      body = (await (typeof response.clone === 'function' ? response.clone().json() : response.json())) as ApiErrorBody;
+    } catch {
+      // Non-JSON response body
+    }
+    const error = new Error(extractErrorMessageFromBody(body, response.status, 'Request failed'));
+    const metadata: Record<string, unknown> = {};
+    if (path.startsWith('/attendance/') || path.startsWith('/venue')) {
+      metadata.status = response.status;
+    }
+    if (typeof body?.data?.code === 'string') {
+      metadata.code = body.data.code;
+    }
+    if (typeof body?.data?.retry_after_seconds === 'number' && Number.isFinite(body.data.retry_after_seconds)) {
+      metadata.retryAfterSeconds = body.data.retry_after_seconds;
+    }
+    const fieldErrors =
+      body?.data?.errors && typeof body.data.errors === 'object' && !Array.isArray(body.data.errors)
+        ? body.data.errors
+        : body?.errors && typeof body.errors === 'object' && !Array.isArray(body.errors)
+          ? body.errors
+          : undefined;
+    if (fieldErrors) {
+      metadata.fieldErrors = fieldErrors;
+    }
+    if (Object.keys(metadata).length > 0) {
+      Object.assign(error, metadata);
+    }
     throw error;
   }
   return response;
@@ -851,7 +885,7 @@ async function parseLogin(response: Response) {
 }
 
 export const api = {
-  attendance: createAttendanceApi(apiRequest),
+  attendance: createAttendanceApi(apiRequest, () => readSession()?.role),
   // Config
   getBaseUrl(): string {
     return API_BASE_URL;
@@ -1102,6 +1136,41 @@ export const api = {
     if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to view venues.');
     const response = await apiRequest('/venue', { signal });
     return parseVenueList(await response.json());
+  },
+
+  async getVenue(id: number, signal?: AbortSignal): Promise<VenueRecord> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to view venues.');
+    const response = await apiRequest(`/venue/${id}`, { signal });
+    const json = await response.json();
+    return parseVenueRecord(json?.data?.venue ?? json?.venue);
+  },
+
+  async createVenue(payload: VenuePayload): Promise<VenueRecord> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to create venues.');
+    const response = await apiRequest('/venue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await response.json();
+    if (json?.success === false) {
+      throw new Error(typeof json?.message === 'string' ? json.message : 'Could not create venue.');
+    }
+    return parseVenueRecord(json?.data?.venue ?? json?.venue);
+  },
+
+  async updateVenue(payload: VenuePayload): Promise<VenueRecord> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to update venues.');
+    const response = await apiRequest('/venue', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await response.json();
+    if (json?.success === false) {
+      throw new Error(typeof json?.message === 'string' ? json.message : 'Could not update venue.');
+    }
+    return parseVenueRecord(json?.data?.venue ?? json?.venue);
   },
 
   async getLeaves(params?: {
