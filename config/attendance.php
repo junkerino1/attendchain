@@ -13,8 +13,8 @@ return [
     'opening_enabled' => true,
     // Requires M6 owner approval for identity, privacy and retry semantics before enabling.
     'audit_delivery_enabled' => false,
-    'leave_http_enabled' => (bool) env('M2_LEAVE_HTTP_ENABLED', false),
-    'policy_http_enabled' => (bool) env('M2_POLICY_HTTP_ENABLED', false),
+    'leave_http_enabled' => (bool) env('M2_LEAVE_HTTP_ENABLED', true),
+    'policy_http_enabled' => (bool) env('M2_POLICY_HTTP_ENABLED', true),
     // M6 REST service URL; distinct from the blockchain node URL.
     'audit_api_url' => env('M2_AUDIT_API_URL'),
     // Dedicated HS256 signing secret for 30-second Attendance QR JWTs (must be separate from API_JWT_SECRET and APP_KEY).

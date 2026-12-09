@@ -40,6 +40,7 @@ abstract class AttendanceTestCase extends TestCase
             'app.key' => 'base64:'.base64_encode(random_bytes(32)), 'services.api_jwt_secret' => bin2hex(random_bytes(32)),
             'attendance.qr_jwt_secret' => bin2hex(random_bytes(32)),
             'attendchain.integration.mode' => 'stub', 'attendance.academic_time_semantics' => 'malaysia_wall_clock',
+            'attendance.policy_http_enabled' => false, 'attendance.leave_http_enabled' => false,
             'attendance.opening_enabled' => true]);
         Artisan::call('migrate', ['--database' => 'm2_test', '--force' => true]);
         // All fixture rows are rolled back. This also permits repeatable MySQL verification.

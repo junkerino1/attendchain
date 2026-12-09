@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class AttendanceLeaveConsumptionTest extends AttendanceTestCase
 {
@@ -33,12 +34,23 @@ class AttendanceLeaveConsumptionTest extends AttendanceTestCase
     {
         $this->open();
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 04:00:00', 'UTC'));
-        app(AttendanceLifecycleService::class)->close($this->tutor, $this->session, 'Completed class.');
+        $this->closeFixture($this->session);
         if ($verified) {
             app(AttendanceLifecycleService::class)->verify($this->tutor, $this->session);
         }
 
         return AttendanceRecord::firstOrFail();
+    }
+
+    private function closeFixture($session): void
+    {
+        $enabled = config('attendance.leave_http_enabled');
+        config(['attendance.leave_http_enabled' => false]);
+        try {
+            app(AttendanceLifecycleService::class)->close($this->tutor, $session, 'Completed isolated fixture.');
+        } finally {
+            config(['attendance.leave_http_enabled' => $enabled]);
+        }
     }
 
     private function leave(): LeaveRequest
@@ -177,7 +189,7 @@ class AttendanceLeaveConsumptionTest extends AttendanceTestCase
         CarbonImmutable::setTestNow('2026-12-07 02:00:00 UTC');
         app(AttendanceService::class)->open($this->tutor, $other);
         CarbonImmutable::setTestNow('2026-12-07 04:00:00 UTC');
-        app(AttendanceLifecycleService::class)->close($this->tutor, $other, 'Completed second class.');
+        $this->closeFixture($other);
         $leave = $this->leave();
         $leave->update(['end_date' => '2026-12-07', 'total_days' => 2]);
         Http::fake(fn ($r) => $this->response($r, [$this->rowFor($leave)]));
@@ -195,6 +207,43 @@ class AttendanceLeaveConsumptionTest extends AttendanceTestCase
         $this->assertSame(0, app(AttendanceLeaveService::class)->reconcile());
         $this->assertSame('absent', $record->fresh()->outcome->value);
         Http::assertSentCount(2);
+    }
+
+    public function test_normal_closure_consumes_http_leave_before_locks_and_is_idempotent(): void
+    {
+        $window = $this->open();
+        $leave = $this->leave();
+        Http::fake(function ($r) use ($leave) {
+            $this->assertSame(0, DB::transactionLevel());
+
+            return $this->response($r, [$this->rowFor($leave)]);
+        });
+        CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
+        $life = app(AttendanceLifecycleService::class);
+        $life->close($this->tutor, $this->session, 'Normal attendance closure.');
+        $record = $window->records()->sole();
+        $this->assertSame('excused', $record->outcome->value);
+        $this->assertSame($leave->id, $record->leave_request_id);
+        $this->assertSame('pending', $record->verification_status->value);
+        $life->close($this->tutor, $this->session, 'Repeated attendance closure.');
+        Http::assertSentCount(1);
+    }
+
+    public function test_provider_failure_leaves_normal_finalisation_unmodified_and_retryable(): void
+    {
+        $window = $this->open();
+        $this->leave();
+        Http::fake(fn () => Http::response([], 503));
+        CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
+        try {
+            app(AttendanceLifecycleService::class)->close($this->tutor, $this->session, 'Normal attendance closure.');
+            $this->fail('Provider failure must not be treated as no approved leave.');
+        } catch (HttpException $e) {
+            $this->assertSame(503, $e->getStatusCode());
+        }
+        $this->assertNull($window->fresh()->finalized_at);
+        $this->assertNull($window->records()->sole()->outcome);
+        $this->assertSame(0, AttendanceRecordChange::where('event_type', 'attendance.closed')->count());
     }
 
     public function test_m3_push_path_does_not_call_back_into_m3(): void

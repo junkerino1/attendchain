@@ -49,6 +49,45 @@ class AttendanceLeaveService
         return true;
     }
 
+    /** One HTTP snapshot per relevant student/term, before an ordinary finalisation takes locks. */
+    public function prefetch(iterable $records): ?array
+    {
+        if (! config('attendance.leave_http_enabled', true)) {
+            return null;
+        }
+        abort_unless(DB::transactionLevel() === 0, 503, 'Approved leave information is temporarily unavailable.');
+        $snapshots = [];
+        foreach ($records as $record) {
+            $term = (int) ($record->academic_snapshot['academic_term_id'] ?? 0);
+            $key = $record->student_id.':'.$term;
+            if (array_key_exists($key, $snapshots)) {
+                continue;
+            }
+            try {
+                if ($term < 1) {
+                    throw new \RuntimeException('Academic scope unavailable.');
+                }
+                $snapshots[$key] = app(AttendanceApprovedLeaveClient::class)->fetch($record->student_id, $term);
+                Log::info('M2 approved-leave snapshot resolved.', ['source' => 'module3_api', 'academic_term_id' => $term,
+                    'approved_count' => count($snapshots[$key])]);
+            } catch (Throwable) {
+                Log::warning('M2 finalisation deferred: approved-leave HTTP unavailable.');
+                abort(503, 'Approved leave information is temporarily unavailable. Please try again later.');
+            }
+        }
+
+        return $snapshots;
+    }
+
+    /** Re-check the returned nomination against current committed local state while holding M2 locks. */
+    public function fromSnapshot(AttendanceRecord $record, array $snapshots): ?LeaveRequest
+    {
+        $key = $record->student_id.':'.(int) ($record->academic_snapshot['academic_term_id'] ?? 0);
+        abort_unless(array_key_exists($key, $snapshots), 409, 'Attendance information changed. Please refresh.');
+
+        return $this->applicable($record, $this->confirmedIds($record, $snapshots[$key]));
+    }
+
     /** Remote identifiers nominate candidates; committed local scope/status is revalidated under M2 locks. */
     private function confirmedIds(AttendanceRecord $record, array $approved): array
     {
