@@ -38,7 +38,7 @@ Route::middleware(['attendchain.api', 'attendchain.role:student,tutor,faculty_ad
         });
     });
 
-// Existing service authentication is admitted only on these explicitly read/reconcile integration operations.
+
 Route::middleware(['attendchain.api:allow_internal_service', 'throttle:60,1'])->prefix('attendance')->name('attendance.')->group(function (): void {
     Route::get('/analytics-summary', [AttendanceIntegrationApiController::class, 'summary'])
         ->middleware('attendchain.role:student,tutor,faculty_admin,parent,internal_service')->name('analytics-summary');
