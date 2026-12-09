@@ -255,7 +255,11 @@ function ActionForm({ action, initial, auto }: { action: Action; initial: Values
       {result && (
         <Card title={result.message}>
           <div aria-live="polite" className="t-callout text-ink">
-            {result.data !== undefined && <Result value={result.data} />}
+            {result.data !== undefined ? (
+              <Result value={result.data} />
+            ) : (
+              <span className="t-callout text-ink-2">The action completed with no additional details.</span>
+            )}
           </div>
         </Card>
       )}

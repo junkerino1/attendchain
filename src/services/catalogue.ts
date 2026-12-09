@@ -99,10 +99,19 @@ export function createCatalogueApi(request: Transport) {
     pending.add(key);
     try {
       const response = await request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const result = catalogueObject(await response.json());
+      if (response.status === 204) {
+        window.dispatchEvent(new Event(CATALOGUE_CHANGED));
+        return {};
+      }
+      const textBody = await response.text();
+      if (!textBody.trim()) {
+        window.dispatchEvent(new Event(CATALOGUE_CHANGED));
+        return {};
+      }
+      const result = catalogueObject(JSON.parse(textBody));
       if (result.success !== true) throw new Error(typeof result.message === 'string' ? result.message : 'Could not save the change.');
       window.dispatchEvent(new Event(CATALOGUE_CHANGED));
-      return catalogueObject(result.data);
+      return result.data == null ? {} : catalogueObject(result.data);
     } catch (error) {
       if (error instanceof HttpError && error.status === 429) { retryAt = error.retryAt; throttleListeners.forEach((listener) => listener()); }
       throw error;
@@ -127,7 +136,10 @@ export function createCatalogueApi(request: Transport) {
     async courses(signal?: AbortSignal): Promise<CatalogueCourse[]> { return arr((await read(`/course?${new URLSearchParams({ faculty: scope() })}`, signal)).courses).map(parseCatalogueCourse); },
     async tutors(signal?: AbortSignal): Promise<CatalogueTutor[]> { return arr((await read(`/tutor/${encodeURIComponent(scope())}`, signal)).tutors).map(parseTutor); },
     async createProgramme(input: { code: string; name: string; years: number; semesters_per_year: number }) { return parseCatalogueProgramme((await write('/programme', 'POST', { code: input.code.trim(), name: input.name.trim(), faculty_code: scope(), years: input.years, semesters_per_year: input.semesters_per_year })).programme); },
-    async createCourse(input: CourseDefaultsInput) { return parseCatalogueCourse((await write('/course', 'POST', prepareCourseDefaults({ ...input, faculty_code: scope() }))).course); },
+    async createCourse(input: CourseDefaultsInput) {
+      const data = await write('/course', 'POST', prepareCourseDefaults({ ...input, faculty_code: scope() }));
+      return data.course != null ? parseCatalogueCourse(data.course) : null;
+    },
     async updateCourse(input: CourseDefaultsInput) { const { code, ...body } = prepareCourseDefaults({ ...input, faculty_code: scope() }); return parseCatalogueCourse((await write(`/course/${encodeURIComponent(code)}`, 'PUT', body)).course); },
     async createTutor(input: { staff_number: string; name?: string; user_id?: number }) { const body = { staff_number: input.staff_number.trim(), faculty_code: scope(), ...(input.user_id != null ? { user_id: input.user_id } : { name: input.name?.trim() }) }; return (await write('/tutor', 'POST', body)).tutor; },
     async curriculum(level: string, signal?: AbortSignal) { return curriculum((await read(`/academic-level/${encodeURIComponent(level)}/courses`, signal)).courses); },

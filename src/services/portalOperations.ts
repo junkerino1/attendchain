@@ -239,7 +239,7 @@ let catalog: Promise<Action[]> | undefined;
 export function loadActions(): Promise<Action[]> {
   catalog ??= fetch(specUrl(), { headers: { Accept: 'application/json' } })
     .then(async (response) => {
-      if (!response.ok) throw new Error('Unable to load available actions right now.');
+      if (!response.ok || response.status === 204) throw new Error('Unable to load available actions right now.');
       const spec: Spec = await response.json();
       const resolve = (schema: Schema): Schema =>
         schema.$ref ? spec.components.schemas[schema.$ref.split('/').pop()!] : schema;

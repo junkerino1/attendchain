@@ -59,13 +59,13 @@ export const TutorEligibilityPage: React.FC = () => {
         }>
         <div aria-live="polite" aria-busy={loading}>
           {loading ? (
-            <LoadingIndicator label="Loading tutor eligibility" />
+            <LoadingIndicator label="Loading tutor" />
           ) : error ? (
             <Alert
               type="error"
               showIcon
               role="alert"
-              title="Could not load tutor eligibility"
+              title="Could not load tutor"
               description={error}
               action={
                 <Button onClick={() => setRefresh((value) => value + 1)}>

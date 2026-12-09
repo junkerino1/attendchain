@@ -82,20 +82,21 @@ export function parseCourseTutorAssignments(value: unknown): CourseTutorAssignme
   const data = object(response.data);
   const course = object(data.course);
   return {
-    course: { code: text(course.code), name: text(course.name) }, term: text(data.term),
-    offerings: array(data.offerings).map((value) => {
+    course: { code: text(course.code), name: text(course.name) }, term: typeof data.term === 'string' && data.term.trim() ? data.term : '',
+    offerings: (data.offerings == null ? [] : array(data.offerings)).map((value) => {
       const offering = object(value);
       return {
         offering_code: text(offering.offering_code),
-        lecturers: staff(offering.lecturers), tutors: staff(offering.tutors),
-        classes: array(offering.classes).map((value) => {
+        lecturers: offering.lecturers == null ? [] : staff(offering.lecturers),
+        tutors: offering.tutors == null ? [] : staff(offering.tutors),
+        classes: (offering.classes == null ? [] : array(offering.classes)).map((value) => {
           const item = object(value);
           if (typeof item.class_id !== 'number' || !Number.isInteger(item.class_id) || item.class_id <= 0) return invalid();
           return {
             class_id: item.class_id, class_code: text(item.class_code), class_type: text(item.class_type),
             tutor_number: item.tutor_number == null ? null : text(item.tutor_number),
             tutor_name: item.tutor_name == null ? null : text(item.tutor_name),
-            academic_groups: array(item.academic_groups).map(text),
+            academic_groups: item.academic_groups == null ? [] : array(item.academic_groups).map(text),
           };
         }),
       };

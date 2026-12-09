@@ -66,6 +66,12 @@ describe('catalogue contracts', () => {
     expect(body(1)).not.toHaveProperty('code');
     expect(body(1)).not.toHaveProperty('offering');
   });
+  it('accepts 204 No Content when creating a course', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const created = await api.catalogue.createCourse({ ...course, faculty_code: 'FOCS' });
+    expect(created).toBeNull();
+    expect(body()).toEqual({ code: course.code, name: course.name, faculty_code: 'FOCS', lecture_hours: 2, tutorial_hours: 1, practical_hours: 2 });
+  });
   it('enforces half-hour defaults, range and a positive duration before writes', async () => {
     for (const hours of [-1, 0.25, 4.5, NaN]) expect(() => prepareCourseDefaults({ ...course, faculty_code: 'FOCS', lecture_hours: hours })).toThrow('Hours');
     await expect(api.catalogue.createCourse({ ...course, faculty_code: 'FOCS', lecture_hours: 0, tutorial_hours: 0, practical_hours: 0 })).rejects.toThrow('positive');

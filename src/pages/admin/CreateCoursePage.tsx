@@ -1,15 +1,220 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Alert, Button as AntButton, Input, InputNumber } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
+import { AcademicSurface } from '../../components/common/AcademicSurface';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { TextField, SelectField, FormActions } from '../../components/common/Field';
-import { api } from '../../services/api';
-import { Tutor, Venue } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { api } from '../../services/api';
+import { prepareCourseDefaults } from '../../services/catalogue';
+import type { Tutor, Venue } from '../../types';
 
-export const CreateCoursePage: React.FC = () => {
+const LiveCreateCoursePage: React.FC = () => {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [lectureHours, setLectureHours] = useState<number | null>(2);
+  const [tutorialHours, setTutorialHours] = useState<number | null>(1);
+  const [practicalHours, setPracticalHours] = useState<number | null>(2);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setError(null);
+    try {
+      const payload = prepareCourseDefaults({
+        code: code.trim().toUpperCase(),
+        name: name.trim(),
+        faculty_code: user?.faculty ?? '',
+        lecture_hours: lectureHours ?? 0,
+        tutorial_hours: tutorialHours ?? 0,
+        practical_hours: practicalHours ?? 0,
+      });
+      setSaving(true);
+      await api.catalogue.createCourse(payload);
+      showToast(`Created ${payload.code} (${payload.name}).`, 'success');
+      navigate('/admin/courses');
+    } catch (err) {
+      setError(
+        err instanceof TypeError
+          ? 'Could not connect to create the course. Please try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not create the course. Please try again.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AppLayout
+      heading="Courses"
+      breadcrumbs={[
+        { label: 'Courses', to: '/admin/courses' },
+        { label: 'Create course' },
+      ]}
+    >
+      <AcademicSurface>
+        <Page
+          title="Create course"
+          back={saving ? undefined : { to: '/admin/courses', label: 'Courses' }}
+          width="narrow"
+        >
+          <Card title="Course details">
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="course-code" className="block text-[13px] font-medium text-ink mb-1.5">
+                    Course code <span className="text-attention">*</span>
+                  </label>
+                  <Input
+                    id="course-code"
+                    aria-label="Course code"
+                    placeholder="BMIT3173"
+                    size="large"
+                    className="font-mono"
+                    value={code}
+                    required
+                    disabled={saving}
+                    onChange={(event) => {
+                      setError(null);
+                      setCode(event.target.value.toUpperCase());
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="course-faculty" className="block text-[13px] font-medium text-ink mb-1.5">
+                    Faculty code <span className="text-attention">*</span>
+                  </label>
+                  <Input
+                    id="course-faculty"
+                    aria-label="Faculty code"
+                    size="large"
+                    className="font-mono"
+                    value={user?.faculty ?? ''}
+                    readOnly
+                    disabled={saving}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="course-name" className="block text-[13px] font-medium text-ink mb-1.5">
+                  Course name <span className="text-attention">*</span>
+                </label>
+                <Input
+                  id="course-name"
+                  aria-label="Course name"
+                  placeholder="Integrative Programming"
+                  size="large"
+                  value={name}
+                  required
+                  disabled={saving}
+                  onChange={(event) => {
+                    setError(null);
+                    setName(event.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="course-lecture-hours" className="block text-[13px] font-medium text-ink mb-1.5">
+                    Lecture hours
+                  </label>
+                  <InputNumber
+                    id="course-lecture-hours"
+                    aria-label="Lecture hours"
+                    min={0}
+                    max={4}
+                    step={0.5}
+                    size="large"
+                    className="!w-full font-mono tabular-nums"
+                    value={lectureHours}
+                    disabled={saving}
+                    onChange={(value) => {
+                      setError(null);
+                      setLectureHours(value);
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="course-tutorial-hours" className="block text-[13px] font-medium text-ink mb-1.5">
+                    Tutorial hours
+                  </label>
+                  <InputNumber
+                    id="course-tutorial-hours"
+                    aria-label="Tutorial hours"
+                    min={0}
+                    max={4}
+                    step={0.5}
+                    size="large"
+                    className="!w-full font-mono tabular-nums"
+                    value={tutorialHours}
+                    disabled={saving}
+                    onChange={(value) => {
+                      setError(null);
+                      setTutorialHours(value);
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="course-practical-hours" className="block text-[13px] font-medium text-ink mb-1.5">
+                    Practical hours
+                  </label>
+                  <InputNumber
+                    id="course-practical-hours"
+                    aria-label="Practical hours"
+                    min={0}
+                    max={4}
+                    step={0.5}
+                    size="large"
+                    className="!w-full font-mono tabular-nums"
+                    value={practicalHours}
+                    disabled={saving}
+                    onChange={(value) => {
+                      setError(null);
+                      setPracticalHours(value);
+                    }}
+                  />
+                </div>
+              </div>
+
+              {error && <Alert type="error" showIcon role="alert" title={error} />}
+
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 border-t border-line pt-4 [&>*]:w-full sm:[&>*]:w-auto">
+                <AntButton disabled={saving} onClick={() => navigate('/admin/courses')}>
+                  Cancel
+                </AntButton>
+                <AntButton
+                  type="primary"
+                  htmlType="submit"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  loading={saving}
+                  disabled={saving || !user?.faculty}
+                >
+                  Create course
+                </AntButton>
+              </div>
+            </form>
+          </Card>
+        </Page>
+      </AcademicSurface>
+    </AppLayout>
+  );
+};
+
+const DemoCreateCoursePage: React.FC = () => {
   const [tutors, setTutors] = useState<Tutor[]>([]);
   const [venues, setVenues] = useState<Venue[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -145,3 +350,6 @@ export const CreateCoursePage: React.FC = () => {
     </AppLayout>
   );
 };
+
+export const CreateCoursePage: React.FC = () =>
+  api.isExternalBackendEnabled() ? <LiveCreateCoursePage /> : <DemoCreateCoursePage />;
