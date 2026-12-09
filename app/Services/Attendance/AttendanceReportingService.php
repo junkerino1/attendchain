@@ -10,9 +10,11 @@ use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\CourseOffering;
 use App\Models\User;
+use App\Services\Integration\Gateways\CompositeAnalyticsPolicyGateway;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class AttendanceReportingService
 {
@@ -211,10 +213,26 @@ class AttendanceReportingService
     /** Complete student-only aggregation, independent of history pagination and consumer row limits. */
     public function studentOverview(User $actor, array $filters): array
     {
-        return DB::transaction(fn () => $this->studentOverviewProtected($actor, $filters));
+        $scope = $this->overviewScope($actor, $filters);
+        $termId = $scope[4]?->id;
+        $gateway = $this->analyticsPolicyGateway ?? new CompositeAnalyticsPolicyGateway(
+            app(AttendancePolicyHttpProxy::class));
+        $policy = $gateway->getEffectivePolicy($termId);
+        $minimum = $policy['min_attendance_percentage'] ?? null;
+        abort_unless(is_numeric($minimum) && is_finite((float) $minimum) && $minimum >= 0 && $minimum <= 100
+            && (($policy['academic_term_id'] ?? null) === null || (int) $policy['academic_term_id'] === $termId),
+            503, 'Attendance information is temporarily unavailable.');
+        Log::info('M2 policy source resolved.', ['source' => $gateway->sourceName(), 'academic_term_id' => $termId]);
+
+        return DB::transaction(function () use ($actor, $filters, $termId, $minimum): array {
+            $scope = $this->overviewScope($actor, $filters);
+            abort_unless($scope[4]?->id === $termId, 409, 'Attendance information changed. Please refresh.');
+
+            return $this->studentOverviewProtected($actor, $scope, (float) $minimum);
+        });
     }
 
-    private function studentOverviewProtected(User $actor, array $filters): array
+    private function overviewScope(User $actor, array $filters): array
     {
         abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
         // This endpoint admits only academic scope; never let row/outcome filters redefine official totals.
@@ -226,8 +244,13 @@ class AttendanceReportingService
         $term = isset($filters['academic_term_id']) ? $terms->firstWhere('id', (int) $filters['academic_term_id'])
             : ($terms->first(fn ($t) => $t->start_date->toDateString() <= $today && $t->end_date->toDateString() >= $today) ?? $terms->first());
         abort_if(isset($filters['academic_term_id']) && ! $term, 403, 'Academic term is outside your attendance scope.');
-        $policyGateway = $this->analyticsPolicyGateway ?? app(AnalyticsPolicyGatewayInterface::class);
-        $threshold = (float) $policyGateway->getEffectivePolicy($term?->id)['min_attendance_percentage'];
+
+        return [$filters, $visible, $terms, $today, $term];
+    }
+
+    private function studentOverviewProtected(User $actor, array $scope, float $threshold): array
+    {
+        [$filters, $visible, $terms, $today, $term] = $scope;
         $metrics = static function ($items) use ($threshold) {
             $counts = ['present' => 0, 'late' => 0, 'absent' => 0, 'excused' => 0];
             foreach ($items as $r) {
