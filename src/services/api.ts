@@ -1,7 +1,7 @@
 import { createAttendanceApi } from './attendance';
 import { createCatalogueApi } from './catalogue';
 import { responseError } from './httpError';
-import { parseVenueList, type VenueRecord } from './venues';
+import { parseVenueList, parseVenueRecord, type VenuePayload, type VenueRecord } from './venues';
 import { isReplacementDate, parseReplacementAvailability, type ReplacementAvailability } from './replacementAvailability';
 /** AttendChain browser API. Requests use the signed-in user's bearer token across modules. */
 
