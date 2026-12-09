@@ -119,7 +119,7 @@ class AutoAuditApiMutationMiddleware
      * @var array<string, array{0: string, 1: string, 2: string}>
      */
     private const ROUTE_AUDIT_MAP = [
-        // Module 2 — Attendance Recording & Verification (12 mutation routes)
+        // Module 2 — Attendance Recording & Verification (13 mutation routes)
         'POST api/attendance/check-ins' => ['attendance', 'attendance.check_in', 'Student checked in to attendance session'],
         'POST api/attendance/sessions/{session}/check-ins' => ['attendance', 'attendance.session_check_in', 'Student submitted session attendance check-in'],
         'POST api/attendance/sessions/{session}/open' => ['attendance', 'attendance.session_opened', 'Tutor opened attendance session'],
@@ -130,6 +130,7 @@ class AutoAuditApiMutationMiddleware
         'POST api/attendance/sessions/{session}/manual-records' => ['attendance', 'attendance.manual_recorded', 'Tutor recorded manual student attendance'],
         'POST api/attendance/sessions/{session}/verify' => ['attendance', 'attendance.session_verified', 'Tutor bulk-verified session attendance records'],
         'POST api/attendance/records/{record}/verify' => ['attendance', 'attendance.record_verified', 'Tutor verified student attendance record'],
+        'POST api/attendance/records/{record}/cancel' => ['attendance', 'attendance.record_cancelled', 'Tutor cancelled student attendance record'],
         'PATCH api/attendance/records/{record}' => ['attendance', 'attendance.record_corrected', 'Tutor corrected student attendance record'],
         'POST api/attendance/excuse-from-leave' => ['attendance', 'attendance.excused_from_leave', 'Approved leave reconciled into attendance records'],
 

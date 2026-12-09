@@ -12,7 +12,7 @@ class AttendanceWindowResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        return [
+        $data = [
             'id' => $this->id, 'class_session_id' => (int) $this->class_session_id,
             'is_demonstration' => $this->records()->where('academic_snapshot->demo->generator', AttendanceSampleDataService::GENERATOR)->exists(),
             'state' => $this->state->value, 'schedule_timezone' => $this->schedule_timezone,
@@ -27,5 +27,13 @@ class AttendanceWindowResource extends JsonResource
             'finalized_at' => $this->finalized_at?->utc()->toIso8601String(),
             'suspended_at' => $this->suspended_at?->utc()->toIso8601String(),
         ];
+
+        if (in_array($request->user()?->getRawOriginal('role'), ['tutor', 'admin'], true)) {
+            $data['class_latitude'] = $this->class_latitude !== null ? (float) $this->class_latitude : null;
+            $data['class_longitude'] = $this->class_longitude !== null ? (float) $this->class_longitude : null;
+            $data['geofence_radius_meters'] = $this->geofence_radius_meters !== null ? (int) $this->geofence_radius_meters : null;
+        }
+
+        return $data;
     }
 }

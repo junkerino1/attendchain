@@ -15,6 +15,8 @@ use Tests\TestCase;
 
 abstract class AttendanceTestCase extends TestCase
 {
+    public const MOBILE_PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
     protected bool $fixtureDatabaseReady = false;
 
     protected User $tutor;
@@ -36,6 +38,7 @@ abstract class AttendanceTestCase extends TestCase
         $this->configureDatabase();
         config(['cache.default' => 'array', 'logging.default' => 'stderr',
             'app.key' => 'base64:'.base64_encode(random_bytes(32)), 'services.api_jwt_secret' => bin2hex(random_bytes(32)),
+            'attendance.qr_jwt_secret' => bin2hex(random_bytes(32)),
             'attendchain.integration.mode' => 'stub', 'attendance.academic_time_semantics' => 'malaysia_wall_clock',
             'attendance.opening_enabled' => true]);
         Artisan::call('migrate', ['--database' => 'm2_test', '--force' => true]);
@@ -108,5 +111,14 @@ abstract class AttendanceTestCase extends TestCase
     protected function api(string $path = ''): string
     {
         return '/api/attendance/sessions'.$path;
+    }
+
+    protected function mobileHeaders(array $extra = []): array
+    {
+        return array_merge([
+            'User-Agent' => self::MOBILE_PHONE_UA,
+            'Sec-CH-UA-Mobile' => '?1',
+            'Sec-CH-UA-Platform' => '"iOS"',
+        ], $extra);
     }
 }

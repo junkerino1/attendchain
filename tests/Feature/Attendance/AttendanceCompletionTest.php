@@ -14,6 +14,7 @@ use App\Services\Attendance\AttendanceHistory;
 use App\Services\Attendance\AttendanceReportingService;
 use App\Services\Attendance\AttendanceSampleDataService;
 use App\Services\Attendance\AttendanceSampleSqlExporter;
+use App\Services\Attendance\Strategies\QrCheckInStrategy;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -181,9 +182,14 @@ class AttendanceCompletionTest extends AttendanceTestCase
     {
         $window = $this->open();
         $pin = $window->pin_ciphertext;
+        $qr = app(QrCheckInStrategy::class)->issue($window, CarbonImmutable::now('UTC'))['credential'];
         CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
         $this->actingAs($this->student)->postJson('/api/attendance/sessions/'.$this->session->id.'/check-ins',
-            ['method' => 'pin', 'credential' => $pin])->assertConflict();
+            ['method' => 'qr', 'credential' => $qr], $this->mobileHeaders())->assertConflict()
+            ->assertJsonPath('data.code', 'ATTENDANCE_CLOSED');
+        $this->actingAs($this->student)->postJson('/api/attendance/sessions/'.$this->session->id.'/check-ins',
+            ['method' => 'pin', 'credential' => $pin], $this->mobileHeaders())->assertUnprocessable()
+            ->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         $this->assertNull(AttendanceRecord::first()->outcome);
     }
 

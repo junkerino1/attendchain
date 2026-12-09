@@ -33,6 +33,7 @@ Route::middleware(['attendchain.api', 'attendchain.role:student,tutor,faculty_ad
             Route::post('/sessions/{session}/manual-records', [AttendanceRecordApiController::class, 'manual'])->whereNumber('session')->name('sessions.manual-records');
             Route::post('/sessions/{session}/verify', [AttendanceRecordApiController::class, 'verifySession'])->whereNumber('session')->name('sessions.verify');
             Route::post('/records/{record}/verify', [AttendanceRecordApiController::class, 'verify'])->whereNumber('record')->name('records.verify');
+            Route::post('/records/{record}/cancel', [AttendanceRecordApiController::class, 'cancel'])->whereNumber('record')->name('records.cancel');
             Route::patch('/records/{record}', [AttendanceRecordApiController::class, 'correct'])->whereNumber('record')->name('records.update');
         });
     });

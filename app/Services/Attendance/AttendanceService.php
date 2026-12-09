@@ -141,21 +141,21 @@ class AttendanceService
     }
 
     /** Freeze once for self-service opening or an explicit manual roster. */
-    public function open(User $actor, ClassSession $session, bool $selfService = true): AttendanceWindow
+    public function open(User $actor, ClassSession $session, bool $selfService = true, array $locationOverride = []): AttendanceWindow
     {
-        return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->openProtected($actor, $session, $selfService));
+        return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->openProtected($actor, $session, $selfService, $locationOverride));
     }
 
-    private function openProtected(User $actor, ClassSession $session, bool $selfService = true): AttendanceWindow
+    private function openProtected(User $actor, ClassSession $session, bool $selfService = true, array $locationOverride = []): AttendanceWindow
     {
         abort_unless($this->policy->open($actor, $session), 403, 'Only the assigned tutor may open attendance.');
         abort_unless(! $selfService || config('attendance.opening_enabled') === true, 503,
             'Attendance opening is disabled by M2 operational configuration.');
 
-        return DB::transaction(function () use ($actor, $session, $selfService): AttendanceWindow {
+        return DB::transaction(function () use ($actor, $session, $selfService, $locationOverride): AttendanceWindow {
             // Lock the existing parent even before an attendance window exists: serializes first-open requests.
             $current = ClassSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
-            $current->load(AttendanceEligibilityService::RELATIONS);
+            $current->load(array_merge(AttendanceEligibilityService::RELATIONS, ['venue', 'timetableSlot.venue']));
             abort_unless($this->policy->open($actor, $current), 403, 'Tutor assignment changed.');
             $this->eligibility->assertAcademicSession($current);
             abort_if(AttendanceWindow::where('class_session_id', $current->id)->exists(), 409,
@@ -169,6 +169,20 @@ class AttendanceService
             }
             $roster = $this->eligibility->roster($current);
             abort_if($roster->isEmpty(), 409, 'Attendance cannot open with an empty eligible roster.');
+            $venue = $current->venue ?? $current->timetableSlot?->venue;
+            $hasOverrideCoords = isset($locationOverride['latitude'], $locationOverride['longitude']);
+            $hasVenueCoords = $venue?->latitude !== null && $venue?->longitude !== null;
+            $classLatitude = $hasOverrideCoords
+                ? (float) $locationOverride['latitude']
+                : ($hasVenueCoords ? (float) $venue->latitude : null);
+            $classLongitude = $hasOverrideCoords
+                ? (float) $locationOverride['longitude']
+                : ($hasVenueCoords ? (float) $venue->longitude : null);
+            $geofenceRadius = isset($locationOverride['geofence_radius_meters'])
+                ? (int) $locationOverride['geofence_radius_meters']
+                : ($venue?->geofence_radius_meters !== null
+                    ? (int) $venue->geofence_radius_meters
+                    : (int) round(max(1, (float) config('attendance.geofence_radius_meters', 50))));
             $pin = app(AttendanceCheckInGuard::class)->newPin();
             $window = new AttendanceWindow;
             $window->forceFill([
@@ -182,6 +196,8 @@ class AttendanceService
                 'late_deadline_at' => $selfService ? $this->times->lateDeadline($schedule, $now) : null,
                 'roster_frozen_at' => $now, 'pin_hash' => $selfService ? Hash::make($pin) : null,
                 'pin_ciphertext' => $selfService ? $pin : null, 'pin_version' => 1, 'credential_version' => 1,
+                'class_latitude' => $classLatitude, 'class_longitude' => $classLongitude,
+                'geofence_radius_meters' => $geofenceRadius,
             ])->save();
             foreach ($roster as $membership) {
                 $group = $membership->academicGroup;

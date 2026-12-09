@@ -23,7 +23,9 @@ try {
     $settings = config('attendance.mysql_test');
     $connection = AttendanceMySqlTestGuard::connection($settings, [env('M2_SHARED_MYSQL_DATABASE')]);
     config(['database.default' => 'm2_test', 'database.connections.m2_test' => $connection,
-        'app.key' => getenv('M2_CONCURRENCY_APP_KEY'), 'cache.default' => 'array',
+        'app.key' => getenv('M2_CONCURRENCY_APP_KEY'),
+        'attendance.qr_jwt_secret' => getenv('M2_CONCURRENCY_QR_JWT_SECRET') ?: config('attendance.qr_jwt_secret'),
+        'cache.default' => 'array',
         'attendance.academic_time_semantics' => 'malaysia_wall_clock', 'app.debug' => false]);
     AttendanceMySqlTestGuard::assertLocalServer((string) DB::selectOne('SELECT @@hostname AS h')->h, (string) gethostname());
     $actor = User::findOrFail($payload['actor_id']);
@@ -36,12 +38,13 @@ try {
     flush();
     $service = app(AttendanceLifecycleService::class);
     match ($payload['operation']) {
+        'central-qr' => app(AttendanceCheckInResolver::class)->submit($actor, 'qr', $payload['credential']),
         'central-pin' => app(AttendanceCheckInResolver::class)->submit($actor, 'pin', $payload['credential']),
         'collide' => app(AttendanceCheckInGuard::class)->credentials(function () use ($payload) {
             $window = AttendanceWindow::where('class_session_id', $payload['session_id'])->lockForUpdate()->firstOrFail();
             $window->forceFill(['pin_hash' => Hash::make($payload['credential']), 'pin_ciphertext' => $payload['credential']])->save();
         }),
-        'check-in' => $service->checkIn($actor, $session, 'pin', $payload['credential']),
+        'check-in' => $service->checkIn($actor, $session, 'qr', $payload['credential']),
         'close' => $service->close($actor, $session, 'Concurrent isolated test closure.'),
         'regenerate' => $service->credentials($actor, $session, true),
         default => throw new RuntimeException('Unknown test operation.'),

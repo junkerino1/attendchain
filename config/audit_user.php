@@ -42,7 +42,7 @@ return [
             explode(',', (string) env('ATTENDCHAIN_AI_ALLOWED_HOSTS', 'generativelanguage.googleapis.com,127.0.0.1,localhost'))
         ))),
         'timeout_seconds' => (int) env('ATTENDCHAIN_AI_TIMEOUT', 12),
-        'deep_timeout_seconds' => (int) env('ATTENDCHAIN_AI_DEEP_TIMEOUT', 45),
+        'deep_timeout_seconds' => (int) env('ATTENDCHAIN_AI_DEEP_TIMEOUT', 180),
         'max_output_tokens_fast' => (int) env('GEMINI_MAX_OUTPUT_TOKENS_FAST', 320),
         'max_output_tokens_deep' => (int) env('GEMINI_MAX_OUTPUT_TOKENS_DEEP', 2048),
         'retry_times' => (int) env('ATTENDCHAIN_AI_RETRIES', 1),
