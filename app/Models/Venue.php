@@ -16,12 +16,18 @@ class Venue extends Model
         'venue_type',
         'capacity',
         'access_type',
+        'latitude',
+        'longitude',
+        'geofence_radius_meters',
     ];
 
     protected function casts(): array
     {
         return [
             'capacity' => 'integer',
+            'latitude' => 'float',
+            'longitude' => 'float',
+            'geofence_radius_meters' => 'integer',
         ];
     }
 

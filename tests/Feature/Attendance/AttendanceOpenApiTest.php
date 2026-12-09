@@ -59,7 +59,7 @@ class AttendanceOpenApiTest extends TestCase
         sort($actual);
         sort($expected);
         $this->assertSame($expected, $actual);
-        $this->assertCount(23, $actual);
+        $this->assertCount(24, $actual);
         $sharedAttendance = [];
         foreach ($shared['paths'] as $path => $operations) {
             if (str_starts_with($path, '/api/attendance/')) {
@@ -112,8 +112,12 @@ class AttendanceOpenApiTest extends TestCase
         $this->assertSame(['internal_service'], $shared['paths']['/api/attendance/excuse-from-leave']['post']['x-portal-roles']);
         $central = $shared['paths']['/api/attendance/check-ins']['post'];
         $this->assertSame([['BearerAuth' => []]], $central['security']);
-        $this->assertSame('012345', $central['requestBody']['content']['application/json']['examples']['PIN check-in']['value']['credential']);
+        $this->assertSame('qr', $central['requestBody']['content']['application/json']['examples']['QR JWT check-in']['value']['method']);
         $this->assertSame('string', $central['requestBody']['content']['application/json']['schema']['properties']['credential']['type']);
+        $this->assertSame(2048, $central['requestBody']['content']['application/json']['schema']['properties']['credential']['maxLength']);
+        $cancel = $shared['paths']['/api/attendance/records/{record}/cancel']['post'];
+        $this->assertSame('attendance.records.cancel', $cancel['operationId']);
+        $this->assertSame(['tutor'], $cancel['x-portal-roles']);
     }
 
     public function test_duplicate_registration_is_rejected_instead_of_overwriting(): void

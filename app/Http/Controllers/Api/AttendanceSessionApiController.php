@@ -19,6 +19,7 @@ use App\Services\Attendance\AcademicSessionTimeResolver;
 use App\Services\Attendance\AttendanceEligibilityService;
 use App\Services\Attendance\AttendanceReportingService;
 use App\Services\Attendance\AttendanceService;
+use App\Services\Attendance\AttendanceValidationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -82,7 +83,7 @@ class AttendanceSessionApiController extends Controller
             }
         }
 
-        return response()->json($data);
+        return response()->json($data)->header('Accept-CH', 'Sec-CH-UA-Mobile, Sec-CH-UA-Platform');
     }
 
     public function roster(AttendanceReportRequest $request, ClassSession $session): JsonResponse
@@ -102,7 +103,18 @@ class AttendanceSessionApiController extends Controller
 
     public function open(OpenAttendanceRequest $request, ClassSession $session): JsonResponse
     {
-        return response()->json((new AttendanceWindowResource($this->attendance->open($request->user(), $session)))->resolve($request), 201);
+        $validated = $request->validated();
+        $locationOverride = array_filter(
+            array_intersect_key($validated, array_flip(['latitude', 'longitude', 'geofence_radius_meters'])),
+            static fn ($v) => $v !== null,
+        );
+
+        return response()->json((new AttendanceWindowResource($this->attendance->open(
+            $request->user(),
+            $session,
+            true,
+            $locationOverride,
+        )))->resolve($request), 201);
     }
 
     private function sessionData(Request $request, ClassSession $session, ?AttendanceWindow $window): array
@@ -121,16 +133,17 @@ class AttendanceSessionApiController extends Controller
             $state = $session->status === 'cancelled' ? 'cancelled' : ($window === null ? 'not_recorded' : 'academic_unavailable');
         }
         $tutor = $request->user()->getRawOriginal('role') === 'tutor';
+        $isStaff = in_array($request->user()->getRawOriginal('role'), ['tutor', 'admin'], true);
         $manage = $tutor && ($window !== null ? Gate::forUser($request->user())->allows('manage', [AttendanceWindow::class, $session, $window])
             : Gate::forUser($request->user())->allows('open', [AttendanceWindow::class, $session]));
-        $counts = $window?->records()->select('outcome', 'verification_status')->get();
+        $counts = $window?->records()->select('outcome', 'verification_status', 'is_flagged')->get();
         $deadline = $window?->correction_deadline_at ?? ($schedule['correction_deadline_at'] ?? null);
         $inPeriod = $deadline !== null && $now->lte($deadline);
         $ended = $schedule !== null && $now->gte($schedule['ends_at']);
         $term = $session->timetableSlot->timetable->academicTerm;
         $resolved = $counts !== null && $counts->isNotEmpty() && $counts->every(fn ($r) => $r->outcome !== null);
 
-        return [
+        $data = [
             'server_time' => $now->toIso8601String(), 'course_name' => $class->courseOffering->course->name,
             'course_id' => $class->courseOffering->course_id, 'course_offering_id' => $class->course_offering_id,
             'class_id' => $class->id, 'academic_term_id' => $term->id, 'academic_term_code' => $term->code,
@@ -143,11 +156,12 @@ class AttendanceSessionApiController extends Controller
             'earliest_open_at' => isset($schedule['earliest_open_at']) ? $schedule['earliest_open_at']->toIso8601String() : null,
             'correction_deadline_at' => $deadline?->toIso8601String(),
             'verification_status' => $counts === null ? 'not_recorded' : ($counts->every(fn ($r) => $r->verification_status->value === 'verified') ? 'verified' : 'pending'),
-            'attendance_counts' => in_array($request->user()->getRawOriginal('role'), ['tutor', 'admin'], true) && $counts !== null
+            'attendance_counts' => $isStaff && $counts !== null
                 ? ['total' => $counts->count(), 'present' => $counts->where('outcome', AttendanceOutcome::Present)->count(),
                     'late' => $counts->where('outcome', AttendanceOutcome::Late)->count(), 'absent' => $counts->where('outcome', AttendanceOutcome::Absent)->count(),
                     'excused' => $counts->where('outcome', AttendanceOutcome::Excused)->count(),
-                    'pending' => $counts->filter(fn ($r) => $r->verification_status->value === 'pending')->count()] : null,
+                    'pending' => $counts->filter(fn ($r) => $r->verification_status->value === 'pending')->count(),
+                    'flagged' => $counts->where('is_flagged', true)->count()] : null,
             'capabilities' => [
                 'open' => $valid && $manage && $window === null && $schedule !== null && $now->gte($schedule['earliest_open_at']) && $now->lt($schedule['ends_at']),
                 'manual' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
@@ -155,6 +169,7 @@ class AttendanceSessionApiController extends Controller
                 'finalize' => $valid && $manage && $inPeriod && $ended && $window !== null && $window->first_opened_at === null && $window->finalized_at === null,
                 'verify' => $valid && $manage && $ended && $window?->finalized_at !== null && $window->suspended_at === null && $resolved,
                 'correct' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
+                'cancel' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'credentials' => $valid && $manage && $state === 'open',
                 'review' => $manage && $inPeriod && $window?->suspended_at !== null,
             ],
@@ -168,5 +183,11 @@ class AttendanceSessionApiController extends Controller
             'timezone_configured' => in_array(config('attendance.academic_time_semantics'), ['utc_instant', 'malaysia_wall_clock'], true),
             'window' => $window ? (new AttendanceWindowResource($window))->resolve($request) : null,
         ];
+
+        if ($isStaff) {
+            $data['class_location'] = app(AttendanceValidationService::class)->resolveClassLocation($session, $window);
+        }
+
+        return $data;
     }
 }

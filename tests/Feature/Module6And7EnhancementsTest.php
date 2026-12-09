@@ -886,6 +886,7 @@ class Module6And7EnhancementsTest extends TestCase
         config([
             'attendance.academic_time_semantics' => 'malaysia_wall_clock',
             'attendance.opening_enabled' => true,
+            'attendance.qr_jwt_secret' => bin2hex(random_bytes(32)),
         ]);
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 02:00:00', 'UTC'));
 
@@ -911,7 +912,7 @@ class Module6And7EnhancementsTest extends TestCase
         $this->assertSame(Log::VERIFICATION_VERIFIED, $devLoginLog->verification_status);
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', (string) $devLoginLog->blockchain_tx_hash);
 
-        // 2. Module 2 attendance mutations: tutor opens session, students check in (QR + PIN), tutor regenerates PIN
+        // 2. Module 2 attendance mutations: tutor opens session, students check in (central + session-scoped QR JWT), tutor regenerates PIN
         Auth::forgetGuards();
         $openResp = $this->withToken($this->tokenFor('tutor-ong'))
             ->postJson("/api/attendance/sessions/{$session->id}/open");
@@ -920,22 +921,27 @@ class Module6And7EnhancementsTest extends TestCase
         $creds = app(AttendanceLifecycleService::class)->credentials($tutorUser, $session);
         $rawQrCredential = (string) $creds['qr']['credential'];
         $rawPinCredential = (string) $creds['pin'];
+        $mobileHeaders = [
+            'User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+            'Sec-CH-UA-Mobile' => '?1',
+            'Sec-CH-UA-Platform' => '"iOS"',
+        ];
 
         Auth::forgetGuards();
         $qrCheckInResp = $this->withToken($this->tokenFor('student-wei'))
             ->postJson('/api/attendance/check-ins', [
                 'method' => 'qr',
                 'credential' => $rawQrCredential,
-            ]);
+            ], $mobileHeaders);
         $qrCheckInResp->assertStatus(201);
 
         Auth::forgetGuards();
-        $pinCheckInResp = $this->withToken($this->tokenFor('student-hui'))
+        $sessionCheckInResp = $this->withToken($this->tokenFor('student-hui'))
             ->postJson("/api/attendance/sessions/{$session->id}/check-ins", [
-                'method' => 'pin',
-                'credential' => $rawPinCredential,
-            ]);
-        $pinCheckInResp->assertStatus(201);
+                'method' => 'qr',
+                'credential' => $rawQrCredential,
+            ], $mobileHeaders);
+        $sessionCheckInResp->assertStatus(201);
 
         Auth::forgetGuards();
         $regenResp = $this->withToken($this->tokenFor('tutor-ong'))
@@ -957,15 +963,16 @@ class Module6And7EnhancementsTest extends TestCase
         $this->assertArrayNotHasKey('credential', (array) ($qrLog->action_payload['request_fields'] ?? []));
         $this->assertStringNotContainsString($rawQrCredential, json_encode($qrLog->action_payload) ?: '');
 
-        $pinLog = Log::query()
+        $sessionCheckInLog = Log::query()
             ->where('module', 'attendance')
             ->where('event_type', 'attendance.session_check_in')
             ->orderByDesc('id')
             ->first();
-        $this->assertNotNull($pinLog);
-        $this->assertSame(Log::VERIFICATION_VERIFIED, $pinLog->verification_status);
-        $this->assertArrayNotHasKey('credential', (array) ($pinLog->action_payload['request_fields'] ?? []));
-        $this->assertStringNotContainsString($rawPinCredential, json_encode($pinLog->action_payload) ?: '');
+        $this->assertNotNull($sessionCheckInLog);
+        $this->assertSame(Log::VERIFICATION_VERIFIED, $sessionCheckInLog->verification_status);
+        $this->assertArrayNotHasKey('credential', (array) ($sessionCheckInLog->action_payload['request_fields'] ?? []));
+        $this->assertStringNotContainsString($rawQrCredential, json_encode($sessionCheckInLog->action_payload) ?: '');
+        $this->assertStringNotContainsString($rawPinCredential, json_encode($sessionCheckInLog->action_payload) ?: '');
 
         $regenLog = Log::query()
             ->where('module', 'attendance')
@@ -1026,6 +1033,7 @@ class Module6And7EnhancementsTest extends TestCase
         config([
             'attendance.academic_time_semantics' => 'malaysia_wall_clock',
             'attendance.opening_enabled' => true,
+            'attendance.qr_jwt_secret' => bin2hex(random_bytes(32)),
         ]);
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 02:00:00', 'UTC'));
 

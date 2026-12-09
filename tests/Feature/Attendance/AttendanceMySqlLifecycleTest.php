@@ -9,6 +9,8 @@ use App\Models\AttendanceRecordChange;
 use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
 use App\Services\Attendance\AttendanceService;
+use App\Services\Attendance\Strategies\QrCheckInStrategy;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\AttendanceMySqlTestGuard;
@@ -43,18 +45,20 @@ class AttendanceMySqlLifecycleTest extends AttendanceLifecycleTest
             $processes = [];
             $session = $this->session->fresh();
             $window = AttendanceWindow::where('class_session_id', $session->id)->firstOrFail();
+            $qrToken = app(QrCheckInStrategy::class)->issue($window, CarbonImmutable::parse('2026-12-06 02:00:00', 'UTC'))['token'];
             DB::beginTransaction();
             ClassSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
             try {
                 foreach ($operations as $operation) {
                     $payload = json_encode(['operation' => $operation,
                         'actor_id' => $operation === 'check-in' ? $this->student->id : $this->tutor->id,
-                        'session_id' => $session->id, 'credential' => $window->pin_ciphertext,
+                        'session_id' => $session->id, 'credential' => $qrToken,
                         'now' => '2026-12-06 02:00:00'], JSON_THROW_ON_ERROR);
                     $process = new Process(
                         [PHP_BINARY, base_path('tests/Support/AttendanceConcurrentWorker.php')],
                         base_path(), ['APP_BASE_PATH' => base_path(), 'M2_CONCURRENCY_PAYLOAD' => $payload,
-                            'M2_CONCURRENCY_APP_KEY' => config('app.key')], timeout: 20);
+                            'M2_CONCURRENCY_APP_KEY' => config('app.key'),
+                            'M2_CONCURRENCY_QR_JWT_SECRET' => config('attendance.qr_jwt_secret')], timeout: 20);
                     $process->start();
                     $processes[] = $process;
                 }

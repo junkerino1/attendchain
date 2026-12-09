@@ -74,7 +74,7 @@ class GeminiGenerateContentClient
         $timeoutSeconds = isset($options['timeout_seconds']) && (int) $options['timeout_seconds'] > 0
             ? (int) $options['timeout_seconds']
             : ($tier === 'deep'
-                ? max(5, (int) config('audit_user.ai.deep_timeout_seconds', 45))
+                ? max(5, (int) config('audit_user.ai.deep_timeout_seconds', 180))
                 : max(1, (int) config('audit_user.ai.timeout_seconds', 12)));
 
         $generationConfig = [
@@ -375,57 +375,76 @@ class GeminiGenerateContentClient
         int $retryTimes,
     ): Response {
         $lastException = null;
+        $previousLimit = (int) ini_get('max_execution_time');
+        $requiredLimit = $timeoutSeconds + 30;
+        $extendedExecutionLimit = $previousLimit > 0
+            && $previousLimit < $requiredLimit
+            && function_exists('set_time_limit');
 
-        for ($attempt = 0; $attempt <= $retryTimes; $attempt++) {
-            try {
-                $response = Http::acceptJson()
-                    ->asJson()
-                    ->withoutRedirecting()
-                    ->timeout($timeoutSeconds)
-                    ->withHeaders([
-                        'x-goog-api-key' => $apiKey,
-                    ])
-                    ->post($url, $requestBody);
-
-                if ($response->successful()) {
-                    return $response;
+        try {
+            for ($attempt = 0; $attempt <= $retryTimes; $attempt++) {
+                if ($extendedExecutionLimit) {
+                    @set_time_limit($requiredLimit);
                 }
 
-                $status = $response->status();
-                $lastException = new RuntimeException(
-                    sprintf('Gemini generateContent API failed with HTTP %d.', $status)
-                );
+                try {
+                    $response = Http::acceptJson()
+                        ->asJson()
+                        ->withoutRedirecting()
+                        ->connectTimeout(min(15, $timeoutSeconds))
+                        ->timeout($timeoutSeconds)
+                        ->withHeaders([
+                            'x-goog-api-key' => $apiKey,
+                        ])
+                        ->post($url, $requestBody);
 
-                if ($attempt < $retryTimes && in_array($status, self::TRANSIENT_HTTP_STATUSES, true)) {
-                    usleep(self::RETRY_BACKOFF_US);
-                    continue;
-                }
+                    if ($response->successful()) {
+                        return $response;
+                    }
 
-                throw $lastException;
-            } catch (ConnectionException $exception) {
-                $lastException = new RuntimeException(
-                    'Gemini generateContent API connection error: '.$exception->getMessage(),
-                    0,
-                    $exception
-                );
+                    $status = $response->status();
+                    $lastException = new RuntimeException(
+                        sprintf('Gemini generateContent API failed with HTTP %d.', $status)
+                    );
 
-                if ($attempt < $retryTimes) {
-                    usleep(self::RETRY_BACKOFF_US);
-                    continue;
-                }
+                    if ($attempt < $retryTimes && in_array($status, self::TRANSIENT_HTTP_STATUSES, true)) {
+                        usleep(self::RETRY_BACKOFF_US);
+                        continue;
+                    }
 
-                throw $lastException;
-            } catch (OutOfBoundsException $exception) {
-                // Preserve prior HTTP failure when a faked response sequence is exhausted during retry.
-                if ($lastException instanceof RuntimeException) {
                     throw $lastException;
-                }
+                } catch (ConnectionException $exception) {
+                    $lastException = new RuntimeException(
+                        'Gemini generateContent API connection error: '.$exception->getMessage(),
+                        0,
+                        $exception
+                    );
 
-                throw new RuntimeException(
-                    'Gemini generateContent API failed unexpectedly: '.$exception->getMessage(),
-                    0,
-                    $exception
-                );
+                    $isLongOperationTimeout = $timeoutSeconds >= 60
+                        && str_contains(strtolower($exception->getMessage()), 'operation timed out');
+
+                    if ($attempt < $retryTimes && ! $isLongOperationTimeout) {
+                        usleep(self::RETRY_BACKOFF_US);
+                        continue;
+                    }
+
+                    throw $lastException;
+                } catch (OutOfBoundsException $exception) {
+                    // Preserve prior HTTP failure when a faked response sequence is exhausted during retry.
+                    if ($lastException instanceof RuntimeException) {
+                        throw $lastException;
+                    }
+
+                    throw new RuntimeException(
+                        'Gemini generateContent API failed unexpectedly: '.$exception->getMessage(),
+                        0,
+                        $exception
+                    );
+                }
+            }
+        } finally {
+            if ($extendedExecutionLimit) {
+                @set_time_limit($previousLimit);
             }
         }
 

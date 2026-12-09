@@ -19,14 +19,20 @@ final class VenueOpenApiContribution
             'capacity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 4294967295, 'example' => 30],
             'access_type' => $text + ['enum' => ['all'], 'example' => 'all'],
         ];
+        $geoFields = [
+            'latitude' => ['type' => 'number', 'nullable' => true, 'minimum' => -90, 'maximum' => 90, 'example' => 3.2162, 'description' => 'Optional venue latitude in decimal degrees (WGS84) for attendance geofencing.'],
+            'longitude' => ['type' => 'number', 'nullable' => true, 'minimum' => -180, 'maximum' => 180, 'example' => 101.7266, 'description' => 'Optional venue longitude in decimal degrees (WGS84) for attendance geofencing.'],
+            'geofence_radius_meters' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'maximum' => 5000, 'example' => 100, 'description' => 'Optional attendance geofence radius in meters (1-5000).'],
+        ];
+        $allFields = $fields + $geoFields;
         $reason = $text + ['nullable' => true, 'maxLength' => 255, 'example' => 'Maintenance'];
         $closure = $object(['id' => $id, 'start_at' => $date, 'end_at' => $date, 'reason' => $reason,
             'status' => $text + ['enum' => ['expired', 'active', 'upcoming']]]);
-        $venue = $object(['id' => $id] + $fields + [
+        $venue = $object(['id' => $id] + $allFields + [
             'availability_status' => $text + ['enum' => ['available', 'unavailable']],
             'unavailabilities' => ['type' => 'array', 'items' => $closure],
         ]);
-        $payload = $object($fields) + ['required' => array_keys($fields)];
+        $payload = $object($allFields) + ['required' => array_keys($fields)];
         $closureFields = ['code' => $fields['code'],
             'start_at' => $text + ['example' => '2027-02-03 10:00:00', 'description' => 'Y-m-d H:i:s in application timezone.'],
             'end_at' => $text + ['example' => '2027-02-03 12:00:00', 'description' => 'Y-m-d H:i:s; must be after start_at.'],
@@ -51,13 +57,13 @@ final class VenueOpenApiContribution
             return $operation;
         };
         $mutation = $object(['status' => $text + ['enum' => ['success']],
-            'venue' => $object(['id' => $id] + $fields + ['created_at' => $date, 'updated_at' => $date])]);
+            'venue' => $object(['id' => $id] + $allFields + ['created_at' => $date, 'updated_at' => $date])]);
         $spec['paths']['/api/venue'] = [
             'get' => $op('List venues and closure availability',
                 'Returns all venues ordered by code. Availability is evaluated at as_of from declared closures, not bookings. Start is inclusive and end exclusive. All past, active and upcoming closures are returned; venues without closures have an empty array. Output ISO timestamps are UTC.',
                 $object(['as_of' => $date, 'venues' => ['type' => 'array', 'items' => $venue]])),
-            'post' => $op('Create a teaching venue', 'Code must be unique. Faculty is not required.', $mutation, 201, $payload),
-            'put' => $op('Update a venue by code', 'Code must already exist. All four body fields are required. Code identifies the venue and is not renamed.', $mutation, 200, $payload),
+            'post' => $op('Create a teaching venue', 'Code must be unique. Faculty is not required. Optional geolocation fields (latitude, longitude, geofence_radius_meters) configure attendance geofencing.', $mutation, 201, $payload),
+            'put' => $op('Update a venue by code', 'Code must already exist. The four core fields (code, venue_type, capacity, access_type) are required; latitude, longitude, and geofence_radius_meters are optional. Code identifies the venue and is not renamed.', $mutation, 200, $payload),
         ];
         $detail = $op('Get a venue by ID', 'Returns the same closure and availability fields as the venue list. ID must identify an existing venue.',
             $object(['as_of' => $date, 'venue' => $venue]));

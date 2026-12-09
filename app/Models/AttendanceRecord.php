@@ -16,6 +16,18 @@ class AttendanceRecord extends Model
 {
     protected $guarded = ['*'];
 
+    protected $hidden = [
+        'check_in_ip',
+        'check_in_user_agent',
+        'check_in_latitude',
+        'check_in_longitude',
+        'check_in_location_accuracy_meters',
+        'distance_from_class_meters',
+        'is_flagged',
+        'flag_reasons',
+        'flag_details',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -26,6 +38,13 @@ class AttendanceRecord extends Model
             'recorded_at' => 'immutable_datetime',
             'verified_at' => 'immutable_datetime',
             'version' => 'integer',
+            'check_in_latitude' => 'float',
+            'check_in_longitude' => 'float',
+            'check_in_location_accuracy_meters' => 'float',
+            'distance_from_class_meters' => 'float',
+            'is_flagged' => 'boolean',
+            'flag_reasons' => 'array',
+            'flag_details' => 'array',
         ];
     }
 

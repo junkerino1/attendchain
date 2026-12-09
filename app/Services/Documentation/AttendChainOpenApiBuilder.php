@@ -227,7 +227,7 @@ class AttendChainOpenApiBuilder
                 'put' => [
                     'tags' => [$tag],
                     'summary' => 'Update an existing venue by code',
-                    'description' => 'Updates `venue_type`, `capacity`, and `access_type` for an existing venue identified by `code`. Requires an administrator bearer token.',
+                    'description' => 'Updates `venue_type`, `capacity`, `access_type`, and optional geofence fields (`latitude`, `longitude`, `geofence_radius_meters`) for an existing venue identified by `code`. Requires an administrator bearer token.',
                     'security' => $sec,
                     'requestBody' => $this->jsonRequestBody('VenuePayload', true),
                     'responses' => [
@@ -2304,13 +2304,51 @@ class AttendChainOpenApiBuilder
                     'venue_type' => ['type' => 'string', 'enum' => ['hall', 'classroom', 'lab'], 'example' => 'hall'],
                     'capacity' => ['type' => 'integer', 'minimum' => 1, 'example' => 120],
                     'access_type' => ['type' => 'string', 'enum' => ['all'], 'example' => 'all'],
+                    'latitude' => [
+                        'type' => 'number',
+                        'nullable' => true,
+                        'minimum' => -90,
+                        'maximum' => 90,
+                        'example' => 3.2162,
+                        'description' => 'Optional venue latitude in decimal degrees (WGS84) for attendance geofencing.',
+                    ],
+                    'longitude' => [
+                        'type' => 'number',
+                        'nullable' => true,
+                        'minimum' => -180,
+                        'maximum' => 180,
+                        'example' => 101.7266,
+                        'description' => 'Optional venue longitude in decimal degrees (WGS84) for attendance geofencing.',
+                    ],
+                    'geofence_radius_meters' => [
+                        'type' => 'integer',
+                        'nullable' => true,
+                        'minimum' => 1,
+                        'maximum' => 5000,
+                        'example' => 100,
+                        'description' => 'Optional attendance geofence radius in meters (1-5000).',
+                    ],
                 ],
             ],
             'VenueMutationResponse' => [
                 'type' => 'object',
                 'properties' => [
                     'status' => ['type' => 'string', 'example' => 'success'],
-                    'venue' => ['type' => 'object'],
+                    'venue' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'id' => ['type' => 'integer', 'example' => 1],
+                            'code' => ['type' => 'string', 'maxLength' => 30, 'example' => 'DK-ABA'],
+                            'venue_type' => ['type' => 'string', 'enum' => ['hall', 'classroom', 'lab'], 'example' => 'hall'],
+                            'capacity' => ['type' => 'integer', 'minimum' => 1, 'example' => 120],
+                            'access_type' => ['type' => 'string', 'enum' => ['all'], 'example' => 'all'],
+                            'latitude' => ['type' => 'number', 'nullable' => true, 'minimum' => -90, 'maximum' => 90, 'example' => 3.2162],
+                            'longitude' => ['type' => 'number', 'nullable' => true, 'minimum' => -180, 'maximum' => 180, 'example' => 101.7266],
+                            'geofence_radius_meters' => ['type' => 'integer', 'nullable' => true, 'minimum' => 1, 'maximum' => 5000, 'example' => 100],
+                            'created_at' => ['type' => 'string', 'format' => 'date-time'],
+                            'updated_at' => ['type' => 'string', 'format' => 'date-time'],
+                        ],
+                    ],
                 ],
             ],
             'VenueUnavailabilityRequest' => [

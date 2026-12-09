@@ -4,6 +4,7 @@
 
 namespace App\Services\Attendance;
 
+use App\DTOs\Attendance\CheckInContext;
 use App\Enums\AttendanceWindowState;
 use App\Exceptions\AttendanceCheckInFailure;
 use App\Models\AttendanceRecord;
@@ -30,7 +31,13 @@ class AttendanceLifecycleService
         private readonly AttendanceLeaveService $leaves,
         private readonly QrCheckInStrategy $qr,
         private readonly PinCheckInStrategy $pin,
+        private readonly ?AttendanceValidationService $validation = null,
     ) {}
+
+    private function validation(): AttendanceValidationService
+    {
+        return $this->validation ?? app(AttendanceValidationService::class);
+    }
 
     /** Universal lock order: academic session, attendance window, then roster records by ID. */
     private function locked(ClassSession $session, callable $operation): mixed
@@ -70,12 +77,14 @@ class AttendanceLifecycleService
         return app(AttendanceCheckInGuard::class)->credentials(fn () => $this->credentialsProtected($actor, $session, $regenerate));
     }
 
-    public function checkIn(User $actor, ClassSession $session, string $method, string $credential): AttendanceRecord
+    public function checkIn(User $actor, ClassSession $session, string $method, string $credential, ?CheckInContext $context = null): AttendanceRecord
     {
         abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
-        $run = fn () => $this->checkInProtected($actor, $session, $method, $credential);
+        if ($method === 'pin') {
+            throw new AttendanceCheckInFailure('QR_JWT_REQUIRED');
+        }
 
-        return $method === 'pin' ? app(AttendanceCheckInGuard::class)->pin($actor, $run) : $run();
+        return $this->checkInProtected($actor, $session, $method, $credential, $context ?? new CheckInContext);
     }
 
     private function credentialsProtected(User $actor, ClassSession $session, bool $regenerate = false): array
@@ -95,20 +104,34 @@ class AttendanceLifecycleService
                 $this->history->record($window, null, $actor, 'attendance.credentials_regenerated', null,
                     ['credentials_rotated' => true], 'Tutor regenerated credentials.');
             }
+            $now = CarbonImmutable::now('UTC');
+            $expiresAt = $window->scheduled_ends_at->toIso8601String();
 
-            return ['window_id' => $window->id, 'session_id' => $current->id, 'server_time' => CarbonImmutable::now('UTC')->toIso8601String(),
-                'pin_expires_at' => $window->scheduled_ends_at->toIso8601String(), 'pin' => $window->pin_ciphertext,
-                'qr' => $this->qr->issue($window, CarbonImmutable::now('UTC'))];
+            return [
+                'window_id' => $window->id,
+                'session_id' => $current->id,
+                'server_time' => $now->toIso8601String(),
+                'pin_expires_at' => $expiresAt,
+                'pin' => $window->pin_ciphertext,
+                'attendance_code' => $window->pin_ciphertext,
+                'attendance_code_expires_at' => $expiresAt,
+                'self_service_mode' => 'qr_jwt_only',
+                'qr' => $this->qr->issue($window, $now),
+            ];
         });
         abort_if(isset($result['error']), 409, 'Attendance credentials are unavailable.');
 
         return $result;
     }
 
-    private function checkInProtected(User $actor, ClassSession $session, string $method, string $credential): AttendanceRecord
+    private function checkInProtected(User $actor, ClassSession $session, string $method, string $credential, CheckInContext $context): AttendanceRecord
     {
         abort_unless($actor->getRawOriginal('role') === 'student' && $actor->student !== null, 403);
-        $result = $this->locked($session, function ($current, $window) use ($actor, $method, $credential) {
+        if ($method === 'pin') {
+            throw new AttendanceCheckInFailure('QR_JWT_REQUIRED');
+        }
+        abort_unless($method === 'qr', 422, 'Unsupported attendance method.');
+        $result = $this->locked($session, function ($current, $window) use ($actor, $method, $credential, $context) {
             $record = $window->records()->where('student_id', $actor->student->id)->lockForUpdate()->first();
             if ($record === null) {
                 throw new AttendanceCheckInFailure('NOT_ELIGIBLE');
@@ -121,32 +144,31 @@ class AttendanceLifecycleService
                 throw new AttendanceCheckInFailure('ALREADY_RECORDED');
             }
             $now = CarbonImmutable::now('UTC');
-            $strategy = match ($method) {
-                'qr' => $this->qr, 'pin' => $this->pin, default => null
-            };
-            abort_unless($strategy !== null, 422, 'Unsupported attendance method.');
-            $bucket = intdiv($now->getTimestamp(), 60);
-            if ($method === 'pin') {
-                $attempts = DB::table('attendance_pin_attempts')->where('attendance_window_id', $window->id)->where('minute_bucket', $bucket);
-                $own = (clone $attempts)->where('user_id', $actor->id)->first();
-                if (($own->failures ?? 0) >= 5 || (clone $attempts)->sum('failures') >= 100) {
-                    return ['error' => 429, 'code' => 'RATE_LIMIT_EXCEEDED'];
-                }
+            $condition = $this->qr->condition($window, $credential, $now);
+            if ($condition === 'code_only') {
+                return ['error' => 422, 'code' => 'QR_JWT_REQUIRED'];
             }
-            if (! $strategy->valid($window, $credential, $now)) {
-                if ($method === 'pin') {
-                    // All writers hold the same window lock. Commit failed-attempt counters before returning 422.
-                    DB::table('attendance_pin_attempts')->updateOrInsert(
-                        ['attendance_window_id' => $window->id, 'user_id' => $actor->id, 'minute_bucket' => $bucket],
-                        ['failures' => ($own->failures ?? 0) + 1]);
-                }
-
-                return ['error' => 422, 'code' => $method === 'pin' ? 'INVALID_OR_EXPIRED_PIN' : 'INVALID_QR'];
+            if ($condition === 'expired') {
+                return ['error' => 422, 'code' => 'EXPIRED_CREDENTIAL'];
+            }
+            if ($condition !== 'valid') {
+                return ['error' => 422, 'code' => 'INVALID_QR'];
             }
             $before = $this->history->snapshot($record);
-            $record->forceFill(['outcome' => $now->lte($window->late_deadline_at) ? 'present' : 'late',
-                'recording_method' => $method, 'checked_in_at' => $now, 'recorded_at' => $now,
-                'recorded_by_user_id' => $actor->id, 'verification_status' => 'pending', 'version' => $record->version + 1])->save();
+            $record->forceFill([
+                'outcome' => $now->lte($window->late_deadline_at) ? 'present' : 'late',
+                'recording_method' => $method,
+                'checked_in_at' => $now,
+                'recorded_at' => $now,
+                'recorded_by_user_id' => $actor->id,
+                'verification_status' => 'pending',
+                'version' => $record->version + 1,
+            ]);
+            $current->loadMissing(['venue', 'timetableSlot.venue']);
+            $this->validation()->applyCheckInTelemetry($record, $current, $window, $context);
+            $record->save();
+            $this->validation()->recomputeDuplicateIpFlags($window);
+            $record->refresh();
             $this->history->record($window, $record, $actor, 'attendance.checked_in', $before, $this->history->snapshot($record));
 
             return $record;
@@ -260,6 +282,39 @@ class AttendanceLifecycleService
             abort_unless($currentRecord->version === $version, 409, 'Record changed; reload before correcting.');
 
             return $this->writeOutcome($actor, $window, $currentRecord, $outcome, $reason, 'attendance.corrected');
+        });
+    }
+
+    public function cancel(User $actor, AttendanceRecord $record, string $reason, int $version, bool $markAbsent = false): AttendanceRecord
+    {
+        return $this->locked($record->classSession, function ($current, $window) use ($actor, $record, $reason, $version, $markAbsent) {
+            $this->assertTutor($actor, $current, $window, true);
+            $this->eligibility->assertAcademicSession($current);
+            abort_if(CarbonImmutable::now('UTC')->lt($window->scheduled_starts_at), 422, 'Cannot cancel attendance for a future class.');
+            $currentRecord = $window->records()->whereKey($record->id)->lockForUpdate()->firstOrFail();
+            abort_unless($currentRecord->version === $version, 409, 'Record changed; reload before cancelling.');
+            abort_if($currentRecord->outcome === null, 409, 'Attendance record has no recorded attendance to cancel.');
+            $before = $this->history->snapshot($currentRecord);
+            $now = CarbonImmutable::now('UTC');
+            $setAbsent = $markAbsent || $window->finalized_at !== null;
+            $currentRecord->forceFill([
+                'outcome' => $setAbsent ? 'absent' : null,
+                'recording_method' => $setAbsent ? 'manual' : null,
+                'checked_in_at' => null,
+                'recorded_at' => $now,
+                'recorded_by_user_id' => $actor->id,
+                'leave_request_id' => null,
+                'verification_status' => 'pending',
+                'verified_by_user_id' => null,
+                'verified_at' => null,
+                'version' => $currentRecord->version + 1,
+            ]);
+            $this->validation()->clearCheckInTelemetry($currentRecord);
+            $currentRecord->save();
+            $this->validation()->recomputeDuplicateIpFlags($window);
+            $this->history->record($window, $currentRecord, $actor, 'attendance.cancelled', $before, $this->history->snapshot($currentRecord), $reason);
+
+            return $currentRecord->fresh();
         });
     }
 

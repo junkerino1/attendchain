@@ -84,6 +84,12 @@ class AttendanceReportingService
         if (isset($filters['verification_status'])) {
             $query->where('verification_status', $filters['verification_status']);
         }
+        if (array_key_exists('flagged', $filters) && $filters['flagged'] !== null) {
+            if (! $internal && ! in_array($actor?->getRawOriginal('role'), ['tutor', 'admin'], true)) {
+                abort(403, 'You are not permitted to filter by attendance flags.');
+            }
+            $query->where('is_flagged', filter_var($filters['flagged'], FILTER_VALIDATE_BOOLEAN));
+        }
 
         return $query;
     }

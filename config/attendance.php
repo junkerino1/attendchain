@@ -13,6 +13,15 @@ return [
     'opening_enabled' => true,
     // Requires M6 owner approval for identity, privacy and retry semantics before enabling.
     'audit_delivery_enabled' => false,
+    // Dedicated HS256 signing secret for 30-second Attendance QR JWTs (must be separate from API_JWT_SECRET and APP_KEY).
+    'qr_jwt_secret' => env('ATTENDANCE_QR_JWT_SECRET'),
+    'qr_rotation_seconds' => (int) env('ATTENDANCE_QR_ROTATION_SECONDS', 30),
+    // Enforce mobile phone-only check-in (reject laptop/desktop/tablet/CLI User-Agent & Client Hints).
+    'mobile_only_check_in' => (bool) env('ATTENDANCE_MOBILE_ONLY_CHECK_IN', true),
+    // Default class geofence radius in meters; check-ins with distance > radius are silently flagged.
+    'geofence_radius_meters' => (float) env('ATTENDANCE_GEOFENCE_RADIUS_METERS', 50),
+    // When a class has coordinates configured and a student omits latitude/longitude, silently flag `location_missing`.
+    'flag_missing_location' => (bool) env('ATTENDANCE_FLAG_MISSING_LOCATION', true),
     // Test-only credentials: never change the application's default DB connection.
     'mysql_test' => [
         'enabled' => (bool) env('M2_MYSQL_TEST_ENABLED', false),

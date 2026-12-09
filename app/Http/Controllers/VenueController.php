@@ -48,6 +48,9 @@ class VenueController extends Controller
             'venue_type' => $venue->venue_type,
             'capacity' => $venue->capacity,
             'access_type' => $venue->access_type,
+            'latitude' => $venue->latitude,
+            'longitude' => $venue->longitude,
+            'geofence_radius_meters' => $venue->geofence_radius_meters,
             'availability_status' => $unavailable ? 'unavailable' : 'available',
             'unavailabilities' => $closures->map(fn ($closure) => [
                 'id' => $closure->id,
@@ -78,6 +81,15 @@ class VenueController extends Controller
             // The code identifies the venue. Only its attributes are editable here.
             $venue = Venue::where('code', $data['code'])->firstOrFail();
             unset($data['code']);
+            $clearingLatOnly = array_key_exists('latitude', $data) && $data['latitude'] === null
+                && ! array_key_exists('longitude', $data) && $venue->longitude !== null;
+            $clearingLngOnly = array_key_exists('longitude', $data) && $data['longitude'] === null
+                && ! array_key_exists('latitude', $data) && $venue->latitude !== null;
+            if ($clearingLatOnly || $clearingLngOnly) {
+                throw ValidationException::withMessages([
+                    $clearingLatOnly ? 'longitude' : 'latitude' => ['Both latitude and longitude must be cleared together.'],
+                ]);
+            }
             $venue->update($data);
 
             return ['venue' => $venue];
@@ -120,6 +132,9 @@ class VenueController extends Controller
             'venue_type' => ['required', 'in:hall,classroom,lab'],
             'capacity' => ['required', 'integer', 'between:1,4294967295'],
             'access_type' => ['required', 'in:all'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'geofence_radius_meters' => ['nullable', 'integer', 'between:1,5000'],
         ]);
     }
 

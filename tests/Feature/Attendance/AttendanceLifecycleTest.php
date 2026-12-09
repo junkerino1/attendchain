@@ -35,9 +35,11 @@ class AttendanceLifecycleTest extends AttendanceTestCase
             ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('data');
     }
 
-    protected function checkIn(string $method, string $credential, int $status = 201)
+    protected function checkIn(string $method, string $credential, int $status = 201, array $headers = [])
     {
-        return $this->actingAs($this->student)->postJson($this->endpoint('check-ins'), compact('method', 'credential'))->assertStatus($status);
+        return $this->actingAs($this->student)
+            ->postJson($this->endpoint('check-ins'), compact('method', 'credential'), $this->mobileHeaders($headers))
+            ->assertStatus($status);
     }
 
     protected function endAndClose(): AttendanceWindow
@@ -72,7 +74,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->open();
         $qr = $this->credentials()['qr']['credential'];
         $this->checkIn('qr', $qr)->assertJsonPath('data.outcome', 'present')->assertJsonPath('data.verification_status', 'pending');
-        $this->actingAs($other)->postJson($this->endpoint('check-ins'), ['method' => 'qr', 'credential' => $qr])->assertCreated();
+        $this->actingAs($other)->postJson($this->endpoint('check-ins'), ['method' => 'qr', 'credential' => $qr], $this->mobileHeaders())->assertCreated();
         $this->checkIn('qr', $qr, 409);
         $this->assertSame(2, AttendanceRecord::where('outcome', 'present')->count());
         $this->assertSame(2, AttendanceRecordChange::where('event_type', 'attendance.checked_in')->count());
@@ -89,8 +91,10 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $window = $this->open();
         $qr = $this->credentials()['qr']['credential'];
         $expected = 422;
+        $expectedCode = 'INVALID_QR';
         if ($case === 'expired') {
             CarbonImmutable::setTestNow(CarbonImmutable::now('UTC')->addSeconds(30));
+            $expectedCode = 'EXPIRED_CREDENTIAL';
         } elseif ($case === 'signature') {
             $qr .= 'bad';
         } elseif ($case === 'other_window') {
@@ -99,21 +103,26 @@ class AttendanceLifecycleTest extends AttendanceTestCase
             $qr = app(QrCheckInStrategy::class)->issue($fake, CarbonImmutable::now('UTC'))['credential'];
         } elseif ($case === 'version') {
             $this->actingAs($this->tutor)->postJson($this->endpoint('pin/regenerate'))->assertOk();
+            $expectedCode = 'EXPIRED_CREDENTIAL';
         } elseif ($case === 'closed') {
             $this->actingAs($this->tutor)->postJson($this->endpoint('close'), ['reason' => 'Closing class early.'])->assertOk();
             $expected = 409;
+            $expectedCode = 'ATTENDANCE_CLOSED';
         } elseif ($case === 'cancelled') {
             $this->session->update(['status' => 'cancelled']);
             $expected = 409;
+            $expectedCode = 'SESSION_CANCELLED';
         } elseif ($case === 'schedule') {
             $this->session->update(['starts_at' => '2026-12-06 10:30:00']);
             $expected = 409;
+            $expectedCode = 'SESSION_SUSPENDED';
         } else {
             $replacementTutor = $this->row('tutors', ['user_id' => $this->user('tutor')->id, 'faculty_id' => $this->facultyId, 'staff_number' => uniqid('M2RT')]);
             DB::table('classes')->where('id', $this->session->timetableSlot->class_id)->update(['tutor_id' => $replacementTutor]);
             $expected = 409;
+            $expectedCode = 'SESSION_SUSPENDED';
         }
-        $this->checkIn('qr', $qr, $expected);
+        $this->checkIn('qr', $qr, $expected)->assertJsonPath('data.code', $expectedCode);
         if ($case === 'closed') {
             $this->assertSame('absent', AttendanceRecord::first()->outcome->value);
         } else {
@@ -130,26 +139,34 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     {
         $window = $this->open();
         $window->forceFill(['pin_hash' => Hash::make('001234'), 'pin_ciphertext' => '001234'])->save();
-        $this->assertSame('001234', $this->credentials()['pin']);
+        $initial = $this->credentials();
+        $this->assertSame('001234', $initial['pin']);
+        $this->assertSame('001234', $initial['attendance_code']);
         CarbonImmutable::setTestNow(CarbonImmutable::now('UTC')->addMinutes(25));
-        $this->assertSame('001234', $this->credentials()['pin']);
+        $beforeRegen = $this->credentials();
+        $this->assertSame('001234', $beforeRegen['pin']);
         $fresh = $this->actingAs($this->tutor)->postJson($this->endpoint('pin/regenerate'))->assertOk()->json('data');
         $this->assertNotSame('001234', $fresh['pin']);
+        $this->assertSame($fresh['pin'], $fresh['attendance_code']);
         $this->assertTrue($window->late_deadline_at->equalTo($window->fresh()->late_deadline_at));
-        $this->checkIn('pin', '001234', 422);
-        $this->checkIn('pin', $fresh['pin'])->assertJsonPath('data.outcome', 'late');
+        $this->checkIn('pin', '001234', 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->checkIn('pin', $fresh['pin'], 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->checkIn('qr', $fresh['pin'], 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->checkIn('qr', $beforeRegen['qr']['credential'], 422)->assertJsonPath('data.code', 'EXPIRED_CREDENTIAL');
+        $this->checkIn('qr', $fresh['qr']['credential'])->assertJsonPath('data.outcome', 'late');
     }
 
     public function test_pin_failed_attempts_are_persisted_and_limited_per_student_and_window(): void
     {
         $window = $this->open();
-        for ($i = 0; $i < 5; $i++) {
-            $this->checkIn('pin', 'bad', 422);
+        for ($i = 0; $i < 6; $i++) {
+            $this->checkIn('pin', 'bad', 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         }
-        $this->checkIn('pin', $window->pin_ciphertext, 429);
-        $this->assertSame(5, (int) DB::table('attendance_pin_attempts')->sum('failures'));
-        CarbonImmutable::setTestNow(CarbonImmutable::now('UTC')->addSeconds(60));
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->checkIn('pin', $window->pin_ciphertext, 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->checkIn('qr', $window->pin_ciphertext, 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->assertSame(0, (int) DB::table('attendance_pin_attempts')->sum('failures'));
+        $this->assertNull(AttendanceRecord::first()->outcome);
+        $this->checkIn('qr', $this->credentials()['qr']['credential'])->assertJsonPath('data.outcome', 'present');
     }
 
     public function test_window_wide_pin_abuse_guard(): void
@@ -157,7 +174,10 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $window = $this->open();
         DB::table('attendance_pin_attempts')->insert(['attendance_window_id' => $window->id,
             'user_id' => $this->tutor->id, 'minute_bucket' => intdiv(CarbonImmutable::now('UTC')->timestamp, 60), 'failures' => 100]);
-        $this->checkIn('pin', $window->pin_ciphertext, 429);
+        $this->checkIn('pin', $window->pin_ciphertext, 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->checkIn('qr', $window->pin_ciphertext, 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
+        $this->assertNull(AttendanceRecord::first()->outcome);
+        $this->checkIn('qr', $this->credentials()['qr']['credential'])->assertJsonPath('data.outcome', 'present');
     }
 
     public static function checkInTimes(): array
@@ -169,9 +189,11 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     #[DataProvider('checkInTimes')]
     public function test_check_in_uses_persisted_late_and_end_boundaries(string $time, int $status, ?string $outcome): void
     {
-        $window = $this->open();
+        $this->open();
+        $qr = $status === 409 ? $this->credentials()['qr']['credential'] : null;
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 '.$time, 'UTC'));
-        $response = $this->checkIn('pin', $window->pin_ciphertext, $status);
+        $qr ??= $this->credentials()['qr']['credential'];
+        $response = $this->checkIn('qr', $qr, $status);
         if ($status === 201) {
             $response->assertJsonPath('data.outcome', $outcome);
             $this->assertSame('2026-12-06 '.$time, AttendanceRecord::first()->checked_in_at->format('Y-m-d H:i:s'));
@@ -180,12 +202,13 @@ class AttendanceLifecycleTest extends AttendanceTestCase
 
     public function test_credentials_and_check_in_reject_unrelated_users_and_forged_identity(): void
     {
-        $window = $this->open();
+        $this->open();
+        $qr = $this->credentials()['qr']['credential'];
         $this->actingAs($this->student)->getJson($this->endpoint('credentials'))->assertForbidden();
         $this->actingAs($this->user('tutor'))->getJson($this->endpoint('credentials'))->assertForbidden();
-        $this->actingAs($this->user('student'))->postJson($this->endpoint('check-ins'), ['method' => 'pin', 'credential' => $window->pin_ciphertext])->assertForbidden();
+        $this->actingAs($this->user('student'))->postJson($this->endpoint('check-ins'), ['method' => 'qr', 'credential' => $qr], $this->mobileHeaders())->assertForbidden();
         $this->actingAs($this->student)->postJson($this->endpoint('check-ins'),
-            ['method' => 'pin', 'credential' => $window->pin_ciphertext, 'student_id' => $this->student->student->id])->assertUnprocessable();
+            ['method' => 'qr', 'credential' => $qr, 'student_id' => $this->student->student->id], $this->mobileHeaders())->assertUnprocessable();
     }
 
     public function test_closure_resolves_absent_pending_and_is_idempotent(): void
@@ -288,15 +311,15 @@ class AttendanceLifecycleTest extends AttendanceTestCase
 
     public function test_correction_preserves_check_in_evidence_resets_verification_and_rejects_stale_version(): void
     {
-        $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->open();
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
         $this->endAndClose();
         $record = AttendanceRecord::first();
         $this->actingAs($this->tutor)->postJson('/api/attendance/records/'.$record->id.'/verify')->assertOk();
         $record->refresh();
         $version = $record->version;
         $this->patchJson('/api/attendance/records/'.$record->id, ['outcome' => 'late', 'reason' => 'Tutor reviewed the arrival evidence.', 'version' => $version])->assertOk()
-            ->assertJsonPath('data.verification_status', 'pending')->assertJsonPath('data.recording_method', 'pin');
+            ->assertJsonPath('data.verification_status', 'pending')->assertJsonPath('data.recording_method', 'qr');
         $this->assertNotNull($record->fresh()->checked_in_at);
         $change = AttendanceRecordChange::where('event_type', 'attendance.corrected')->first();
         $this->assertSame('verified', $change->before_values['verification_status']);
@@ -341,8 +364,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     public function test_approved_leave_never_replaces_genuine_present_attendance(): void
     {
         $this->leave();
-        $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->open();
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
         $this->endAndClose();
         $this->assertSame(0, app(AttendanceLeaveService::class)->reconcile());
         $this->assertSame('present', AttendanceRecord::first()->outcome->value);
@@ -363,8 +386,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     public function test_analytics_requires_whole_roster_verified_and_excludes_cancelled(): void
     {
         $this->addStudent();
-        $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->open();
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
         $this->endAndClose();
         $url = '/api/attendance/analytics-summary';
         $this->actingAs($this->tutor)->getJson($url)->assertOk()->assertJsonPath('data.records.0.total_sessions', 0)->assertJsonPath('data.records.0.attendance_percentage', null);
@@ -404,12 +427,14 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     public function test_audit_remains_pending_without_external_delivery_and_contains_no_credentials(): void
     {
         $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $qr = $this->credentials()['qr']['credential'];
+        $this->checkIn('qr', $qr);
         $event = AttendanceRecordChange::latest('id')->first();
         $this->assertSame('disabled', app(AttendanceAuditDeliveryService::class)->deliver($event));
         $this->assertSame('pending', $event->fresh()->audit_delivery_status);
         $json = AttendanceRecordChange::all()->toJson();
         $this->assertStringNotContainsString($window->pin_ciphertext, $json);
+        $this->assertStringNotContainsString($qr, $json);
         $this->assertStringNotContainsString('pin_ciphertext', $json);
         $this->assertStringNotContainsString('credential', $json);
     }
@@ -558,16 +583,17 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     public function test_academic_unpublishing_suspends_and_review_requires_original_schedule_restored(): void
     {
         $window = $this->open();
-        $pin = $window->pin_ciphertext;
+        $qr = $this->credentials()['qr']['credential'];
         DB::table('timetables')->where('id', $this->session->timetableSlot->timetable_id)->update(['status' => 'draft']);
-        $this->checkIn('pin', $pin, 409);
+        $this->checkIn('qr', $qr, 409)->assertJsonPath('data.code', 'SESSION_SUSPENDED');
         $this->assertSame('academic_changed', $window->fresh()->suspension_reason);
         $this->actingAs($this->tutor)->postJson($this->endpoint('review'), ['reason' => 'Review reverted academic change.'])->assertConflict();
         DB::table('timetables')->where('id', $this->session->timetableSlot->timetable_id)->update(['status' => 'published']);
         $this->postJson($this->endpoint('review'), ['reason' => 'M1 restored the original timetable.'])->assertOk();
         $this->assertNull($window->fresh()->suspended_at);
         $this->assertTrue($window->first_opened_at->equalTo($window->fresh()->first_opened_at));
-        $this->checkIn('pin', $pin);
+        $this->checkIn('qr', $qr, 422)->assertJsonPath('data.code', 'EXPIRED_CREDENTIAL');
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
     }
 
     public function test_admin_list_and_records_keep_frozen_course_faculty_scope(): void
@@ -610,8 +636,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
     public function test_existing_m5_gateway_preserves_new_recent_fields_and_filters_child_ids(): void
     {
         $this->addStudent();
-        $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->open();
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
         $this->endAndClose();
         $this->actingAs($this->tutor)->postJson($this->endpoint('verify'))->assertOk();
         $internal = bin2hex(random_bytes(24));
@@ -647,8 +673,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
 
     public function test_my_records_preserves_existing_contract_and_adds_parent_compatible_session_metadata(): void
     {
-        $window = $this->open();
-        $this->checkIn('pin', $window->pin_ciphertext);
+        $this->open();
+        $this->checkIn('qr', $this->credentials()['qr']['credential']);
         $response = $this->actingAs($this->student)->getJson('/api/attendance/my-records')->assertOk()
             ->assertJsonPath('data.records.0.student_id', $this->student->student->id)
             ->assertJsonPath('data.records.0.session_id', $this->session->id)
