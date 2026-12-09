@@ -30,6 +30,7 @@ import { CourseDetailsPage } from './pages/admin/CourseDetailsPage';
 import { CreateAcademicLevelPage } from './pages/admin/CreateAcademicLevelPage';
 import { CreateProgrammePage } from './pages/admin/CreateProgrammePage';
 import { ProgrammeDetailsPage } from './pages/admin/ProgrammeDetailsPage';
+import { AcademicLevelStudentsPage } from './pages/admin/AcademicLevelStudentsPage';
 import { ProgrammePage } from './pages/admin/ProgrammePage';
 import { CoursesPage } from './pages/admin/CoursesPage';
 import { CreateCoursePage } from './pages/admin/CreateCoursePage';
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
       <Route path="/admin/programmes/new" element={guard(<CreateProgrammePage />)} />
       <Route path="/admin/programmes/:programmeCode/academic-level/new" element={guard(<CreateAcademicLevelPage />)} />
       <Route path="/admin/programmes/:programmeCode" element={guard(<ProgrammeDetailsPage />)} />
+      <Route path="/admin/programmes/:programmeCode/levels/:academicLevel" element={guard(<AcademicLevelStudentsPage />)} />
       <Route path="/admin/programmes" element={guard(<ProgrammePage />)} />
       <Route path="/admin/courses" element={guard(<CoursesPage />)} />
       <Route path="/admin/tutors" element={guard(<TutorEligibilityPage />)} />

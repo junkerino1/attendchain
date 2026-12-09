@@ -93,7 +93,8 @@ function Result({ value, depth = 0, keyName = '' }: { value: unknown; depth?: nu
   );
 }
 
-function Input({ field, value, set }: { field: Field; value?: string | File; set: (v: string | File) => void }) {
+function Input({ field, value, set, scopedFaculty = false }: { field: Field; value?: string | File; set: (v: string | File) => void; scopedFaculty?: boolean }) {
+  const { user } = useAuth();
   const { schema } = field;
   const label = fieldLabel(field.name) + (field.required ? ' *' : '');
   const text = typeof value === 'string' ? value : '';
@@ -138,6 +139,8 @@ function Input({ field, value, set }: { field: Field; value?: string | File; set
   return (
     <TextField
       {...props}
+      value={scopedFaculty && field.name === 'faculty_code' ? user?.faculty ?? '' : text}
+      readOnly={scopedFaculty && field.name === 'faculty_code'}
       type={numeric ? 'number' : ['email', 'date'].includes(schema.format ?? '') ? schema.format : 'text'}
       required={field.required && !schema.nullable}
       min={schema.minimum}
@@ -153,6 +156,7 @@ function Input({ field, value, set }: { field: Field; value?: string | File; set
 type Values = Record<string, string | File>;
 
 function ActionForm({ action, initial, auto }: { action: Action; initial: Values; auto?: boolean }) {
+  const { user } = useAuth();
   const [values, setValues] = useState<Values>(() => ({
     ...Object.fromEntries(
       action.fields
@@ -160,6 +164,7 @@ function ActionForm({ action, initial, auto }: { action: Action; initial: Values
         .map((f) => [f.key, String(f.schema.enum![0])])
     ),
     ...initial,
+    ...(user?.faculty && ['POST /course', 'POST /programme', 'POST /tutor'].includes(action.id) ? { 'body:faculty_code': user.faculty } : {}),
   }));
   const [result, setResult] = useState<Awaited<ReturnType<typeof executeAction>>>();
   const [error, setError] = useState('');
@@ -198,6 +203,7 @@ function ActionForm({ action, initial, auto }: { action: Action; initial: Values
     <Input
       key={field.key}
       field={field}
+      scopedFaculty={['POST /course', 'POST /programme', 'POST /tutor'].includes(action.id)}
       value={values[field.key]}
       set={(v) => setValues((previous) => ({ ...previous, [field.key]: v }))}
     />

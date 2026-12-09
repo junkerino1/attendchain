@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Layout } from 'antd';
-import { Header } from './Header';
+import { Header, type HeaderBreadcrumbItem } from './Header';
 import { Sidebar } from './Sidebar';
 import { MobileTabBar } from './MobileTabBar';
 import { NotificationDrawer } from './NotificationDrawer';
@@ -10,10 +10,11 @@ import { ToastContainer } from '../common/ToastContainer';
 
 interface AppLayoutProps {
   heading?: string;
+  breadcrumbs?: HeaderBreadcrumbItem[];
   children: React.ReactNode;
 }
 
-export const AppLayout: React.FC<AppLayoutProps> = ({ heading, children }) => {
+export const AppLayout: React.FC<AppLayoutProps> = ({ heading, breadcrumbs, children }) => {
   const { pathname } = useLocation();
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -60,6 +61,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ heading, children }) => {
       <Layout className="min-w-0 flex-1 bg-canvas">
         <Header
           heading={heading}
+          breadcrumbs={breadcrumbs}
           collapsed={collapsed}
           onToggleCollapse={handleToggleCollapse}
           onOpenMobileNav={() => setMobileDrawerOpen(true)}

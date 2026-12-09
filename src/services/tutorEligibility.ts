@@ -15,7 +15,7 @@ export function parseTutorEligibility(value: unknown): TutorEligibility[] {
     throw new Error(typeof response.message === 'string' ? response.message : 'Could not retrieve tutor eligibility.');
   }
   const data = object(response.data);
-  if (data.status !== 'success' || !Array.isArray(data.tutors)) return invalid();
+  if (!Array.isArray(data.tutors)) return invalid();
   return data.tutors.map((value) => {
     const tutor = object(value);
     if (!Array.isArray(tutor.eligible_courses)) return invalid();

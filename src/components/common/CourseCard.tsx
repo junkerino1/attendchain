@@ -24,7 +24,7 @@ export const CourseCard: React.FC<{ course: FacultyCourse }> = ({ course }) => {
             {courseTitle(course.name)}
           </Typography.Title>
           <Typography.Text type="secondary" className="inline-flex items-center gap-2 !text-[14px]">
-            <TeamOutlined aria-hidden />{course.total_students.toLocaleString()} {course.total_students === 1 ? 'student enrolled' : 'students enrolled'}
+            <TeamOutlined aria-hidden />{course.total_students == null ? '—' : `${course.total_students.toLocaleString()} ${course.total_students === 1 ? 'student enrolled' : 'students enrolled'}`}
           </Typography.Text>
         </div>
         <div className="course-directory-card-footer flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6">

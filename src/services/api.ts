@@ -1,5 +1,8 @@
 import { createAttendanceApi } from './attendance';
+import { createCatalogueApi } from './catalogue';
+import { responseError } from './httpError';
 import { parseVenueList, type VenueRecord } from './venues';
+import { isReplacementDate, parseReplacementAvailability, type ReplacementAvailability } from './replacementAvailability';
 /** AttendChain browser API. Requests use the signed-in user's bearer token across modules. */
 
 import {
@@ -41,8 +44,7 @@ import {
 import { parseTutorEligibility, type TutorEligibility } from './tutorEligibility';
 import { parseCourseTutorAssignments, type CourseTutorAssignments } from './courseAssignments';
 import { parseCourseEligibleStaff, type EligibleCourseStaff, type AssignCourseStaffInput } from './courseAssignments';
-import { parseProgrammes, prepareProgrammeInput, prepareAcademicLevelInput, type Programme, type CreateProgrammeInput, type CreateAcademicLevelInput } from './programmes';
-import { CURRENT_TERM } from '../config/academic';
+import { parseProgramme, parseProgrammes, prepareProgrammeInput, type Programme, type CreateProgrammeInput, type CreateAcademicLevelInput } from './programmes';
 import { parseFacultyCourses, type FacultyCourse } from './courses';
 import { createTimetableApi } from './timetableApi';
 import type { TimetableResult } from './timetable';
@@ -76,29 +78,6 @@ const buildQueryString = (params: Record<string, string | number | boolean | nul
   });
   const encoded = qs.toString();
   return encoded ? `?${encoded}` : '';
-};
-
-const extractErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const body = (await res.json()) as {
-      message?: string;
-      desc?: string;
-      errors?: Record<string, string[]>;
-      data?: { errors?: Record<string, string[]>; message?: string };
-    };
-    const validationErrors = body?.errors ?? body?.data?.errors;
-    if (validationErrors && typeof validationErrors === 'object') {
-      const firstKey = Object.keys(validationErrors)[0];
-      const firstMsg = firstKey ? validationErrors[firstKey]?.[0] : undefined;
-      if (firstMsg) return firstMsg;
-    }
-    if (body?.desc) return body.desc;
-    if (body?.message) return body.message;
-    if (body?.data?.message) return body.data.message;
-  } catch {
-    // Non-JSON response body
-  }
-  return `${fallback} (HTTP ${res.status})`;
 };
 
 async function apiJsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -724,9 +703,7 @@ export async function apiRequest(path: string, options: RequestInit = {}): Promi
     throw new Error('Your session has expired. Please sign in again.');
   }
   if (!response.ok) {
-    const error = new Error(await extractErrorMessage(response, 'Request failed'));
-    if (path.startsWith('/attendance/')) Object.assign(error, { status: response.status });
-    throw error;
+    throw await responseError(response);
   }
   return response;
 }
@@ -851,6 +828,7 @@ async function parseLogin(response: Response) {
 }
 
 export const api = {
+  catalogue: createCatalogueApi(apiRequest),
   attendance: createAttendanceApi(apiRequest),
   // Config
   getBaseUrl(): string {
@@ -884,8 +862,10 @@ export const api = {
   async getTutorEligibility(signal?: AbortSignal): Promise<TutorEligibility[]> {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view tutor eligibility.');
-    const response = await apiRequest('/tutor/eligibility', { signal });
-    return parseTutorEligibility(await response.json());
+    const [directory, response] = await Promise.all([api.catalogue.tutors(signal), apiRequest('/tutor/eligibility', { signal })]);
+    const eligibility = parseTutorEligibility(await response.json());
+    return directory.map((tutor) => ({ tutor_number: tutor.staff_number, name: tutor.name,
+      eligible_courses: eligibility.find((item) => item.tutor_number === tutor.staff_number)?.eligible_courses ?? [] }));
   },
 
   async updateTutorEligibility(tutorNumber: string, courseCodes: string[]): Promise<void> {
@@ -895,7 +875,7 @@ export const api = {
       throw new Error('Select valid course codes for this tutor.');
     }
     const response = await apiRequest('/tutor/eligibility', {
-      method: 'POST',
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tutor_number: tutorNumber, eligible_courses: [...new Set(courseCodes.map((code) => code.trim()))] }),
     });
@@ -906,12 +886,12 @@ export const api = {
     }
   },
 
-  async getCourseTutorAssignments(code: string, signal?: AbortSignal): Promise<CourseTutorAssignments> {
+  async getCourseTutorAssignments(code: string, signal?: AbortSignal, term?: string): Promise<CourseTutorAssignments> {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view course assignments.');
     if (!code.trim()) throw new Error('Select a valid course.');
-    if (!/^\d{6}$/.test(CURRENT_TERM)) throw new Error('The current academic term has not been configured.');
-    const query = new URLSearchParams({ term: CURRENT_TERM, code });
+    const selectedTerm = term ?? await api.catalogue.currentTerm(signal);
+    const query = new URLSearchParams({ term: selectedTerm, code });
     const response = await apiRequest(`/course/tutor?${query}`, { signal });
     return parseCourseTutorAssignments(await response.json());
   },
@@ -920,9 +900,7 @@ export const api = {
     if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to assign staff.');
     const response = await apiRequest(`/course/eligibility?${new URLSearchParams({ course: code })}`, { signal });
     const eligibility: unknown = await response.json();
-    // Current eligibility responses expose staff numbers but omit tutors.id.
-    const staffing = await apiRequest(`/timetables/staffing?${new URLSearchParams({ term: CURRENT_TERM })}`, { signal });
-    return parseCourseEligibleStaff(eligibility, code, await staffing.json());
+    return parseCourseEligibleStaff(eligibility, code);
   },
 
   async assignCourseStaff(input: AssignCourseStaffInput): Promise<void> {
@@ -943,6 +921,15 @@ export const api = {
     return parseProgrammes(await response.json());
   },
 
+  async getProgramme(programmeCode: string, signal?: AbortSignal): Promise<Programme> {
+    const user = readSession();
+    if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view programmes.');
+    const code = programmeCode.trim();
+    if (!code || ['.', '..'].includes(code)) throw new Error('Select a valid programme.');
+    const response = await apiRequest(`/programme/${encodeURIComponent(code)}`, { signal });
+    return parseProgramme(await response.json());
+  },
+
   async createProgramme(input: CreateProgrammeInput): Promise<string> {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to create a programme.');
@@ -957,25 +944,19 @@ export const api = {
   },
 
   async createAcademicLevel(programmeCode: string, input: CreateAcademicLevelInput): Promise<string> {
-    const user = readSession();
-    if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to add an academic level.');
-    const code = programmeCode.trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9]*$/.test(code)) throw new Error('Select a valid programme.');
-    const body = prepareAcademicLevelInput(input);
-    const response = await apiRequest(`/programme/${encodeURIComponent(code)}/academic-level`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
-    const result = await response.json();
-    if (result?.success !== true) throw new Error(typeof result?.message === 'string' ? result.message : 'Could not add the academic level. Please try again.');
-    return typeof result.message === 'string' ? result.message : 'Academic level added successfully.';
+    const programme = await api.getProgramme(programmeCode);
+    const level = programme.academic_levels.find((item) => item.year === input.year && item.semester === input.semester);
+    if (!level) throw new Error('Choose an existing academic level returned by the server.');
+    await api.catalogue.createGroups({ academic_level: level.academic_level, term: input.term, intake_code: input.intake_code, group_count: input.group_count });
+    return 'Academic groups prepared successfully.';
   },
 
-  async getFacultyCourses(signal?: AbortSignal, term: string = CURRENT_TERM): Promise<FacultyCourse[]> {
+  async getFacultyCourses(signal?: AbortSignal, term?: string): Promise<FacultyCourse[]> {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view faculty courses.');
     if (!user.faculty) throw new Error('Your faculty is missing. Please sign out and sign in again.');
-    if (!term.trim() || term.length > 30) throw new Error('The current academic term has not been configured.');
-    const query = new URLSearchParams({ term, faculty: user.faculty });
+    if (term !== undefined && (!term.trim() || term.length > 30)) throw new Error('Select a valid term.');
+    const query = new URLSearchParams({ faculty: user.faculty }); if (term) query.set('term', term);
     const response = await apiRequest(`/course?${query}`, { signal });
     return parseFacultyCourses(await response.json());
   },
@@ -1388,9 +1369,9 @@ export const api = {
     return store.replacements.get();
   },
 
-  async getReplacementOptions(): Promise<ReplacementFormOptions> {
+  async getReplacementOptions(signal?: AbortSignal): Promise<ReplacementFormOptions> {
     if (API_BASE_URL) {
-      return await module3Request<ReplacementFormOptions>('/replacements/options');
+      return await module3Request<ReplacementFormOptions>('/replacements/options', { signal });
     }
     return {
       sessions: [],
@@ -1402,6 +1383,19 @@ export const api = {
         access_type: 'all',
       })),
     };
+  },
+
+  async getReplacementAvailability(classSessionId: number, date: string, signal?: AbortSignal): Promise<ReplacementAvailability> {
+    if (!Number.isSafeInteger(classSessionId) || classSessionId < 1 || !isReplacementDate(date)) {
+      throw new Error('Select a class session and a valid replacement date.');
+    }
+    const query = new URLSearchParams({ class_session_id: String(classSessionId), date });
+    const response = await apiRequest(`/venues/available?${query}`, { signal });
+    const result = parseReplacementAvailability(await response.json());
+    if (result.class_session_id !== classSessionId || result.date !== date) {
+      throw new Error('Availability does not match the selected class and date. Please search again.');
+    }
+    return result;
   },
 
   async submitReplacement(req: Partial<ReplacementRequest> & { strict_conflict_check?: boolean }): Promise<ReplacementRequest> {

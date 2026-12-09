@@ -15,6 +15,8 @@ interface PageProps {
   back?: { to: string; label: string };
   /** Retained for route metadata; every page uses the full available width flush-left. */
   width?: 'default' | 'narrow' | 'wide' | 'full';
+  /** Omit outer body padding/margins so split-view layouts sit edge-to-edge without an extra container. */
+  flush?: boolean;
   children: React.ReactNode;
 }
 
@@ -22,7 +24,7 @@ interface PageProps {
  * Ant Design Pro PageContainer pattern: crisp white page header bar with optional back link,
  * Typography.Title, optional description, responsive actions, and integrated Ant Design Tabs.
  */
-export const Page: React.FC<PageProps> = ({ title, titleExtra, description, actions, back, children }) => {
+export const Page: React.FC<PageProps> = ({ title, titleExtra, description, actions, back, flush = false, children }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const item = findActiveItem(pathname);
@@ -87,7 +89,11 @@ export const Page: React.FC<PageProps> = ({ title, titleExtra, description, acti
       </div>
 
       <div
-        className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-10 space-y-5 sm:space-y-6 animate-rise"
+        className={
+          flush
+            ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-0 animate-rise'
+            : 'px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-10 space-y-5 sm:space-y-6 animate-rise'
+        }
         key={pathname}
       >
         {children}

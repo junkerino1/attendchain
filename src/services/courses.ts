@@ -2,7 +2,7 @@ export interface FacultyCourse {
   id: number;
   code: string;
   name: string;
-  total_students: number;
+  total_students: number | null;
   lecturer: string | null;
   faculty: { id: number; code: string; name: string };
 }
@@ -26,7 +26,7 @@ export function parseFacultyCourses(value: unknown): FacultyCourse[] {
     const faculty = object(course.faculty);
     return {
       id: integer(course.id), code: text(course.code), name: text(course.name),
-      total_students: integer(course.total_students),
+      total_students: course.total_students == null ? null : integer(course.total_students),
       lecturer: course.lecturer == null ? null : text(course.lecturer),
       faculty: { id: integer(faculty.id), code: text(faculty.code), name: text(faculty.name) },
     };

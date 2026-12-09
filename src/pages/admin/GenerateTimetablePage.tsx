@@ -7,7 +7,6 @@ import { Page } from '../../components/layout/Page';
 import { AcademicSurface } from '../../components/common/AcademicSurface';
 import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { useAuth } from '../../context/AuthContext';
-import { CURRENT_TERM } from '../../config/academic';
 import { api } from '../../services/api';
 import { prepareDraftInput, type TimetableDraftResult } from '../../services/timetableOptions';
 
@@ -28,11 +27,11 @@ export const GenerateTimetablePage: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setLoadError(''); setResult(null); setError(''); setLevel('');
-    Promise.all([api.getTermCodes(controller.signal), api.getAcademicLevels(controller.signal)])
-      .then(([termCodes, academicLevels]) => {
+    Promise.all([api.getTermCodes(controller.signal), api.getAcademicLevels(controller.signal), api.catalogue.currentTerm(controller.signal)])
+      .then(([termCodes, academicLevels, currentTerm]) => {
         if (controller.signal.aborted) return;
         setTerms(termCodes); setLevels(academicLevels);
-        setTerm(termCodes.includes(CURRENT_TERM) ? CURRENT_TERM : termCodes[0] ?? '');
+        setTerm(termCodes.includes(currentTerm) ? currentTerm : termCodes[0] ?? '');
       })
       .catch((err) => { if (!controller.signal.aborted) setLoadError(err instanceof Error ? err.message : 'Could not load timetable options.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });

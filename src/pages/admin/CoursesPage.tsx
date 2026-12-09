@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Alert, Button, ConfigProvider, Empty, Input, Tag } from 'antd';
+import { Alert, Button, ConfigProvider, Empty, Input } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
@@ -8,7 +8,6 @@ import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { CourseCard } from '../../components/common/CourseCard';
 import { PopUpSelect } from '../../components/common/PopUpSelect';
 import { useAuth } from '../../context/AuthContext';
-import { CURRENT_TERM } from '../../config/academic';
 import { api } from '../../services/api';
 import type { FacultyCourse } from '../../services/courses';
 
@@ -39,7 +38,7 @@ export const CoursesPage: React.FC = () => {
 
   const matchingCourses = courses.filter((course) =>
     [course.code, course.name, course.lecturer ?? ''].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())))
-    .sort((a, b) => sort === 'students' ? b.total_students - a.total_students || a.code.localeCompare(b.code)
+    .sort((a, b) => sort === 'students' ? (b.total_students ?? 0) - (a.total_students ?? 0) || a.code.localeCompare(b.code)
       : sort === 'name' ? a.name.localeCompare(b.name) : a.code.localeCompare(b.code));
 
 
@@ -72,7 +71,7 @@ export const CoursesPage: React.FC = () => {
               className="!rounded-xl"
             />
           ) : courses.length === 0 ? (
-            <div className="course-directory-empty"><Empty description={`No courses found for term ${CURRENT_TERM}.`}>
+            <div className="course-directory-empty"><Empty description="No courses found.">
               <Button type="primary" onClick={() => navigate('/admin/courses/new')}>Add course</Button>
             </Empty></div>
           ) : (
@@ -83,7 +82,6 @@ export const CoursesPage: React.FC = () => {
                   className="!w-full sm:!w-auto sm:flex-1 sm:min-w-[220px]" />
                 <PopUpSelect ariaLabel="Sort courses" value={sort} onChange={setSort} className="w-full sm:w-48"
                   options={[{ value: 'code', label: 'Sort by course code' }, { value: 'name', label: 'Sort by name' }, { value: 'students', label: 'Most students' }]} />
-                <Tag variant="filled" style={{ margin: 0, padding: '5px 10px', borderRadius: 6, fontSize: 13 }}>Term {CURRENT_TERM}</Tag>
               </div>
 
               {matchingCourses.length === 0 ? (

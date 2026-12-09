@@ -15,8 +15,14 @@ import { useRole } from '../../context/RoleContext';
 import { ROLE_HOME, ROLE_LABEL } from '../../config/navigation';
 import { api } from '../../services/api';
 
+export interface HeaderBreadcrumbItem {
+  label: string;
+  to?: string;
+}
+
 interface HeaderProps {
   heading?: string;
+  breadcrumbs?: HeaderBreadcrumbItem[];
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   onOpenMobileNav?: () => void;
@@ -30,6 +36,7 @@ interface HeaderProps {
  */
 export const Header: React.FC<HeaderProps> = ({
   heading,
+  breadcrumbs,
   collapsed = false,
   onToggleCollapse,
   onOpenMobileNav,
@@ -84,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <div className="min-w-0 flex-1 overflow-hidden">
           <Breadcrumb
-            className="[&_ol]:flex-nowrap [&_ol]:items-center [&_li:first-child]:shrink-0 [&_.ant-breadcrumb-separator]:shrink-0 [&_li:last-child]:min-w-0 [&_li:last-child]:overflow-hidden [&_li:last-child_.ant-breadcrumb-link]:block [&_li:last-child_.ant-breadcrumb-link]:truncate"
+            className="[&_ol]:flex-nowrap [&_ol]:items-center [&_li:not(:last-child)]:shrink-0 [&_.ant-breadcrumb-separator]:shrink-0 [&_li:last-child]:min-w-0 [&_li:last-child]:overflow-hidden [&_li:last-child_.ant-breadcrumb-link]:block [&_li:last-child_.ant-breadcrumb-link]:truncate"
             items={[
               {
                 title: (
@@ -93,13 +100,31 @@ export const Header: React.FC<HeaderProps> = ({
                   </Link>
                 ),
               },
-              {
-                title: (
-                  <span className="truncate block text-ink-2">
-                    {heading || activeProfile.sub}
-                  </span>
-                ),
-              },
+              ...(breadcrumbs?.length
+                ? breadcrumbs.map((crumb, index) => {
+                    const isLast = index === breadcrumbs.length - 1;
+                    return {
+                      title:
+                        crumb.to && !isLast ? (
+                          <Link to={crumb.to} className="text-ink-2 hover:text-ink transition-colors">
+                            {crumb.label}
+                          </Link>
+                        ) : (
+                          <span className={`truncate block ${isLast ? 'text-ink-2' : 'text-ink-2'}`}>
+                            {crumb.label}
+                          </span>
+                        ),
+                    };
+                  })
+                : [
+                    {
+                      title: (
+                        <span className="truncate block text-ink-2">
+                          {heading || activeProfile.sub}
+                        </span>
+                      ),
+                    },
+                  ]),
             ]}
           />
         </div>

@@ -1,4 +1,5 @@
 import { api, apiRequest } from './api';
+import { readSession } from './session';
 import type { UserRole } from '../types';
 
 export interface Schema {
@@ -289,6 +290,17 @@ export function loadActions(): Promise<Action[]> {
             }
           }
           if (body) addProperties(resolve(body.schema));
+          const catalogueBodies: Record<string, Record<string, Schema>> = {
+            'POST /course': { code: { type: 'string' }, name: { type: 'string' }, faculty_code: { type: 'string' }, lecture_hours: { type: 'number', minimum: 0, maximum: 4, multipleOf: 0.5 }, tutorial_hours: { type: 'number', minimum: 0, maximum: 4, multipleOf: 0.5 }, practical_hours: { type: 'number', minimum: 0, maximum: 4, multipleOf: 0.5 } },
+            'POST /programme': { code: { type: 'string' }, name: { type: 'string' }, faculty_code: { type: 'string' }, years: { type: 'integer', minimum: 1, maximum: 10 }, semesters_per_year: { type: 'integer', minimum: 1, maximum: 10 } },
+            'POST /tutor': { staff_number: { type: 'string' }, faculty_code: { type: 'string' }, name: { type: 'string' }, user_id: { type: 'integer', minimum: 1 } },
+            'POST /course/offering': { code: { type: 'string' }, term: { type: 'string' }, academic_level: { type: 'array', items: { type: 'string' } }, offering_code: { type: 'string' } },
+            'POST /course/assign': { offering_code: { type: 'string' }, lecturer: { type: 'string', nullable: true }, tutors: { type: 'array', items: { type: 'string' } } },
+            'POST /class/assign': { class_id: { type: 'integer', minimum: 1 }, tutor_number: { type: 'string' } },
+          };
+          if (catalogueBodies[id]) {
+            fields.splice(0, fields.length, ...Object.entries(catalogueBodies[id]).map(([name, schema]) => ({ key: 'body:' + name, name, location: 'body' as const, schema, required: !['years', 'semesters_per_year', 'offering_code', 'name', 'user_id'].includes(name) || name === 'name' && id !== 'POST /tutor' || name === 'offering_code' && id === 'POST /course/assign' })));
+          }
 
           let slug = TASK_SLUGS[id] ?? toSlug(title);
           if (usedSlugs.has(slug)) {
@@ -380,6 +392,15 @@ export async function executeAction(action: Action, values: Record<string, strin
   }
 
   if (action.hasBody && !upload) headers.set('Content-Type', 'application/json');
+  if (['POST /course', 'POST /programme', 'POST /tutor'].includes(action.id)) {
+    const faculty = readSession()?.faculty;
+    if (!faculty) throw new Error('Your admin faculty is missing. Sign in again.');
+    body.faculty_code = faculty;
+  }
+  if (action.id === 'POST /course') {
+    const hours = [body.lecture_hours, body.tutorial_hours, body.practical_hours];
+    if (hours.some((value) => typeof value !== 'number' || value < 0 || value > 4 || !Number.isInteger(value * 2)) || !hours.some((value) => Number(value) > 0)) throw new Error('Use hours from 0–4 in half-hour steps, with at least one positive duration.');
+  }
   const response = await apiRequest(path + (query.size ? '?' + query : ''), {
     method: action.method,
     headers,
