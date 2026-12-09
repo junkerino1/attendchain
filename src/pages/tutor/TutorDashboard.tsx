@@ -35,7 +35,7 @@ export const TutorDashboard: React.FC = () => {
         description="Attendance from the latest assigned session."
         actions={
           <Button variant="primary" size="sm" href="/tutor/session">
-            Display check-in code
+            Project attendance QR
           </Button>
         }
       >

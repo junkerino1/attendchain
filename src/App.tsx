@@ -116,7 +116,7 @@ export const App: React.FC = () => {
       <Route path="/admin/courses/:courseCode" element={guard(<CourseDetailsPage />)} />
       <Route path="/admin/courses/new" element={guard(live ? <ServicesPage operation="POST /course" title="Create course" back={{ to: '/admin/courses', label: 'Courses' }} /> : <CreateCoursePage />)} />
       <Route path="/admin/venues" element={guard(<VenuesPage />)} />
-      <Route path="/admin/venues/new" element={guard(<ServicesPage operation="POST /venue" title="Create venue" back={{ to: '/admin/venues', label: 'Venues' }} />)} />
+      <Route path="/admin/venues/new" element={guard(<VenueActionPage create />)} />
       <Route path="/admin/venues/:venueId/edit" element={guard(<VenueActionPage />)} />
       <Route path="/admin/venues/:venueId/closure" element={guard(<VenueActionPage closure />)} />
       <Route path="/admin/courses/venues" element={<Navigate to="/admin/venues" replace />} />

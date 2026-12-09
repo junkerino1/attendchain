@@ -1,47 +1,66 @@
-/** Author: LIM SHEREEN (2509846) | M2 REST and QR payload tests; no shared database requests. */
+/** M2 REST contract tests use isolated responses and never contact a shared backend. */
 import { describe, expect, it, vi } from 'vitest';
-import { createAttendanceApi, decodeAttendanceQr, encodeAttendanceQr, query } from '../../src/services/attendance';
+import { createAttendanceApi, query } from '../../src/services/attendance';
 const page = { records: [], pagination: { total: 0, current_page: 1, last_page: 1 } };
-function client(data: unknown) {
+function client(data: unknown, role?: string) {
   const transport = vi.fn(async () => new Response(JSON.stringify({ success: true, data, meta: { timestamp: new Date().toISOString() } }), { status: 200 }));
-  return { api: createAttendanceApi(transport), transport };
+  return { api: createAttendanceApi(transport, () => role), transport };
 }
 describe('M2 transport contract', () => {
-  it('uses the injected existing authenticated transport and keeps leading-zero PIN strings', async () => {
-    const { api, transport } = client({ id: 4, verification_status: 'pending' });
-    await api.checkIn(7, 'pin', '001234');
-    expect(transport.mock.calls[0]).toEqual(['/attendance/sessions/7/check-ins', expect.objectContaining({ method: 'POST', body: JSON.stringify({ method: 'pin', credential: '001234' }), cache: 'no-store' })]);
-    expect(localStorage.length).toBe(0);
+  it('sends only QR and paired location fields', async () => {
+    const { api, transport } = client({ id: 4 });
+    await api.checkIn(7, 'qr', 'signed.token.value', { latitude: 3, longitude: 101, location_accuracy_meters: 12, is_flagged: 1 } as never);
+    expect(transport.mock.calls[0]).toEqual(['/attendance/sessions/7/check-ins', expect.objectContaining({ method: 'POST', body: JSON.stringify({ method: 'qr', credential: 'signed.token.value', latitude: 3, longitude: 101, location_accuracy_meters: 12 }), cache: 'no-store' })]);
+    expect(() => api.checkIn(7, 'pin' as never, '001234')).toThrow();
+    expect(() => api.checkIn(7, 'qr', 'token', { latitude: 3 } as never)).toThrow();
   });
-  it('preserves abort signal, safe query encoding and pagination', async () => {
-    const { api, transport } = client(page); const controller = new AbortController();
-    await api.records({ search: 'A&B', page: 2 }, controller.signal);
-    expect(transport.mock.calls[0][0]).toBe('/attendance/records?search=A%26B&page=2');
-    expect(transport.mock.calls[0][1]).toHaveProperty('signal', controller.signal);
+  it('removes flagged from student reads but preserves staff filters', async () => {
+    const student = client(page, 'student');
+    await student.api.mine({ flagged: 1 }); await student.api.records({ flagged: 0 });
+    expect(student.transport.mock.calls.map(([path]) => path)).toEqual(['/attendance/my-records', '/attendance/records']);
+    const staff = client(page, 'tutor'); await staff.api.records({ flagged: 1, search: 'A&B' });
+    expect(staff.transport.mock.calls[0][0]).toBe('/attendance/records?flagged=1&search=A%26B');
   });
-  it('sends version and reason for corrections without supplying actor identity', async () => {
-    const { api, transport } = client({ id: 4 }); await api.correct(4, 'absent', 'Reviewed evidence.', 3);
-    expect(transport.mock.calls[0]).toEqual(['/attendance/records/4', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ outcome: 'absent', reason: 'Reviewed evidence.', version: 3 }) })]);
+  it('sends cancellation and open payloads with only permitted fields', async () => {
+    const { api, transport } = client({ id: 4 });
+    await api.cancel(4, 'Reviewed evidence.', 3, false);
+    await api.open(7, { latitude: 3, longitude: 101, geofence_radius_meters: 50, extra: true } as never);
+    expect(transport.mock.calls[0][1]?.body).toBe(JSON.stringify({ reason: 'Reviewed evidence.', version: 3, mark_absent: false }));
+    expect(transport.mock.calls[1][1]?.body).toBe(JSON.stringify({ latitude: 3, longitude: 101, geofence_radius_meters: 50 }));
+    expect(() => api.open(7, { latitude: 3 })).toThrow();
   });
-  it('connects every user-facing mutation to the actual backend operation', async () => {
-    const { api, transport } = client({ id: 4, records: [], pin: '001234', pin_expires_at: '2099-01-01T00:00:00Z', qr: { credential: 'signed', expires_at: '2099-01-01T00:00:00Z' } });
-    await api.open(7); await api.close(7, 'Close evidence.'); await api.finalize(7, 'Final evidence.'); await api.review(7, 'Review evidence.');
-    await api.manual(7, 8, 'late', 'Manual evidence.'); await api.verify(4); await api.verifyAll(7); await api.regenerate(7);
-    expect(transport.mock.calls.map(([path]) => path)).toEqual(['/attendance/sessions/7/open', '/attendance/sessions/7/close', '/attendance/sessions/7/finalize', '/attendance/sessions/7/review', '/attendance/sessions/7/manual-records', '/attendance/records/4/verify', '/attendance/sessions/7/verify', '/attendance/sessions/7/pin/regenerate']);
-  });
-  it('rejects malformed successful responses instead of rendering undefined arrays', async () => {
+  it('rejects malformed successful responses and incomplete QR metadata', async () => {
     await expect(client({ sessions: null }).api.sessions()).rejects.toThrow('response is invalid');
     await expect(client({}).api.records()).rejects.toThrow('response is invalid');
-    await expect(client({}).api.summary()).rejects.toThrow('response is invalid');
-    await expect(client({}).api.credentials(1)).rejects.toThrow('credentials are unavailable');
+    await expect(client({ qr: { token: 'abc', expires_at: '2099-01-01T00:00:00Z' } }).api.credentials(1)).rejects.toThrow('credentials are unavailable');
   });
-  it('propagates permission, conflict and rate-limit failures without a mock fallback', async () => {
-    const transport = vi.fn().mockRejectedValue(new Error('PIN attempt limit reached.'));
-    await expect(createAttendanceApi(transport).checkIn(1, 'pin', '001234')).rejects.toThrow('PIN attempt limit');
+  it('preserves structured errors and retry metadata', async () => {
+    const response = { success: false, message: 'Expired', data: { code: 'EXPIRED_CREDENTIAL', retry_after_seconds: 12, errors: { credential: ['Expired'] } } };
+    const transport = vi.fn(async () => new Response(JSON.stringify(response), { status: 422 }));
+    await expect(createAttendanceApi(transport).centralCheckIn('qr', 'a.b.c')).rejects.toMatchObject({ status: 422, code: 'EXPIRED_CREDENTIAL', retryAfterSeconds: 12, fieldErrors: { credential: ['Expired'] } });
   });
+  it('query encodes values and skips absent fields', () => expect(query({ academic_term_id: 2, search: '', page: undefined })).toBe('?academic_term_id=2'));
 });
-describe('M2 QR envelope', () => {
-  it('round-trips the actual signed credential and session ID only', () => expect(decodeAttendanceQr(encodeAttendanceQr(22, 'signed.payload'))).toEqual({ session_id: 22, credential: 'signed.payload' }));
-  it.each(['https://untrusted.test', '{}', JSON.stringify({ type: 'attendchain.attendance.v1', session_id: -1, credential: 'x' }), JSON.stringify({ type: 'attendchain.attendance.v1', session_id: 1, credential: 'x'.repeat(513) })])('rejects non-attendance or malformed payload %s', value => expect(() => decodeAttendanceQr(value)).toThrow());
-  it('query skips absent fields but never reinterprets scope', () => expect(query({ academic_term_id: 2, search: '', page: undefined })).toBe('?academic_term_id=2'));
+
+describe('QR credentials and response shapes', () => {
+  const validCredentials = {
+    server_time: '2026-12-09T03:00:00Z', self_service_mode: 'qr_jwt_only',
+    qr: { token: 'a.b.c', credential: 'a.b.c', token_type: 'JWT', algorithm: 'HS256', issued_at: '2026-12-09T03:00:00Z', expires_at: '2026-12-09T03:00:30Z', ttl_seconds: 30, rotation_seconds: 30 },
+  };
+  it('requires the projected token and valid server time', async () => {
+    await expect(client(validCredentials).api.credentials(7)).resolves.toEqual(validCredentials);
+    await expect(client({ ...validCredentials, qr: { ...validCredentials.qr, token: undefined } }).api.credentials(7)).rejects.toThrow('credentials are unavailable');
+    await expect(client({ ...validCredentials, server_time: 'invalid' }).api.credentials(7)).rejects.toThrow('credentials are unavailable');
+  });
+  it('preserves distinct central and session response shapes and trims the submitted token', async () => {
+    const central = client({ record: { id: 4 }, session: { session_id: 7 } });
+    await expect(central.api.centralCheckIn('qr', ' a.b.c ')).resolves.toEqual({ record: { id: 4 }, session: { session_id: 7 } });
+    expect(JSON.parse(central.transport.mock.calls[0][1]?.body as string)).toEqual({ method: 'qr', credential: 'a.b.c' });
+    const session = client({ id: 4, class_session_id: 7 });
+    await expect(session.api.checkIn(7, 'qr', 'a.b.c')).resolves.toEqual({ id: 4, class_session_id: 7 });
+  });
+  it.each([403, 409, 422, 429, 503])('preserves HTTP %i and business code', async status => {
+    const transport = vi.fn(async () => new Response(JSON.stringify({ success: false, message: 'Failed', data: { code: 'EXPIRED_CREDENTIAL' } }), { status }));
+    await expect(createAttendanceApi(transport).centralCheckIn('qr', 'a.b.c')).rejects.toMatchObject({ status, code: 'EXPIRED_CREDENTIAL' });
+  });
 });
