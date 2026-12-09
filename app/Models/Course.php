@@ -17,7 +17,13 @@ class Course extends Model
         'code',
         'name',
         'faculty_id',
+        'lecture_hours', 'tutorial_hours', 'practical_hours',
     ];
+
+    protected function casts(): array
+    {
+        return ['lecture_hours' => 'float', 'tutorial_hours' => 'float', 'practical_hours' => 'float'];
+    }
 
     /** Faculty responsible for offering this course. */
     public function faculty(): BelongsTo

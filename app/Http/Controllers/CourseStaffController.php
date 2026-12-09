@@ -160,14 +160,15 @@ class CourseStaffController extends Controller
         return $this->run(function () use ($request, $staff): array {
             $input = $request->validate([
                 'offering_code' => ['required', 'string', 'exists:course_offerings,offering_code'],
-                'lecturer' => ['nullable', 'integer', 'min:1'],
+                'lecturer' => ['present', 'nullable', 'string', 'exists:tutors,staff_number'],
                 'tutors' => ['present', 'array', 'list'],
-                'tutors.*' => ['required', 'integer', 'min:1', 'distinct'],
+                'tutors.*' => ['required', 'string', 'distinct', 'exists:tutors,staff_number'],
             ]);
             $offering = CourseOffering::where('offering_code', $input['offering_code'])->firstOrFail();
-            $lecturer = isset($input['lecturer']) ? (int) $input['lecturer'] : null;
+            $lecturer = isset($input['lecturer']) ? Tutor::where('staff_number', $input['lecturer'])->sole()->id : null;
+            $tutorIds = array_map(fn ($number) => Tutor::where('staff_number', $number)->sole()->id, $input['tutors']);
 
-            return $this->assignmentResponse($staff->assign($offering, $lecturer, array_map('intval', $input['tutors'])));
+            return $this->assignmentResponse($staff->assign($offering, $lecturer, $tutorIds));
         });
     }
 
@@ -177,13 +178,14 @@ class CourseStaffController extends Controller
         return $this->run(function () use ($request, $staff): array {
             $input = $request->validate([
                 'class_id' => ['required', 'integer', 'exists:classes,id'],
-                'tutor_id' => ['required', 'integer', 'min:1'],
+                'tutor_number' => ['required', 'string', 'exists:tutors,staff_number'],
+                'tutor_id' => ['prohibited'],
             ]);
 
             return [
                 'class_id' => (int) $input['class_id'],
-                'tutor_id' => (int) $input['tutor_id'],
-                'updated_class_ids' => $staff->assignClassTutor(TeachingClass::findOrFail($input['class_id']), (int) $input['tutor_id']),
+                'tutor_number' => $input['tutor_number'],
+                'updated_class_ids' => $staff->assignClassTutor(TeachingClass::findOrFail($input['class_id']), Tutor::where('staff_number', $input['tutor_number'])->sole()->id),
             ];
         });
     }
@@ -199,6 +201,7 @@ class CourseStaffController extends Controller
                 'class_code' => $class->class_code,
                 'type' => $class->class_type,
                 'tutor_id' => $class->tutor_id,
+                'tutor_number' => $class->tutor?->staff_number,
                 'tutor_name' => $class->tutor?->name,
                 'group_ids' => $class->academicGroups->modelKeys(),
             ])->values(),

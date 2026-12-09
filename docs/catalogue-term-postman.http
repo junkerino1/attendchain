@@ -1,0 +1,146 @@
+# Author: Ooi Jun Kang (2509855) | Module: JK - Course and Timetable
+# Copy requests into Postman. Set base_url/admin_token as collection variables.
+# IDs/codes are examples: skip catalogue creation if the records already exist.
+@base_url = http://localhost:8000
+@admin_token = REPLACE_LOCALLY
+@group_id = 11
+@class_id = 102
+
+### 1. Create programme and six reusable levels (no term/intake/groups)
+POST {{base_url}}/api/programme
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"code":"RSD","name":"Degree in Software System Development","faculty_code":"FOCS","years":2,"semesters_per_year":3}
+
+### 2. Create a course catalogue entry only
+POST {{base_url}}/api/course
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"code":"BMDS1003","name":"INTRODUCTION TO DATA SCIENCE","faculty_code":"FOCS","lecture_hours":2,"tutorial_hours":1,"practical_hours":2}
+
+### 3. Set the academic level's complete default curriculum
+PUT {{base_url}}/api/academic-level/RSD2S3/courses
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"course_codes":["BMDS1003"]}
+
+### 4. Create a tutor profile; no term is involved
+POST {{base_url}}/api/tutor
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"staff_number":"9001","faculty_code":"FOCS","name":"Example Tutor"}
+
+### 5a. Course tab: replace the course's full eligible tutor selection
+PUT {{base_url}}/api/course/BMDS1003/eligibility
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"tutor_numbers":["8787","9001"]}
+
+### 5b. Tutor tab: replace the tutor's full eligible course selection (same relationship)
+PUT {{base_url}}/api/tutor/eligibility
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"tutor_number":"9001","eligible_courses":["BMDS1003"]}
+
+### Optional append only (does not remove other eligibility)
+POST {{base_url}}/api/course/eligibility
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"course_code":"BMDS1003","tutor_numbers":["9001"]}
+
+### 6. Read configured selector default
+GET {{base_url}}/api/term-setup/current
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### 7. Prepare term groups (use returned IDs for enrolment)
+POST {{base_url}}/api/term-setup/groups
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"academic_level":"RSD2S3","term":"202701","intake_code":"202601","group_count":5}
+
+### 8. Enrol students in one group
+POST {{base_url}}/api/academic-groups/students
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"academic_group_id":{{group_id}},"student_numbers":["270001","270002"]}
+
+### 9. Prepare one offering from catalogue defaults (no staff or durations in body)
+POST {{base_url}}/api/course/offering
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"code":"BMDS1003","term":"202701","academic_level":["RSD2S3"]}
+
+### 10. Assign teaching staff using STAFF NUMBERS (strings, not database IDs)
+POST {{base_url}}/api/course/assign
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"offering_code":"202701-BMDS1003","lecturer":"8787","tutors":["9001"]}
+
+### Optional: manually assign one group's tutorial/practical pair
+POST {{base_url}}/api/class/assign
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"class_id":{{class_id}},"tutor_number":"9001"}
+
+### Edit course defaults without changing existing classes
+PUT {{base_url}}/api/course/BMDS1003
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+Accept: application/json
+
+{"name":"INTRODUCTION TO DATA SCIENCE","faculty_code":"FOCS","lecture_hours":2,"tutorial_hours":1,"practical_hours":2}
+
+### Catalogue reads
+GET {{base_url}}/api/programme?faculty=FOCS
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### Courses (no term needed)
+GET {{base_url}}/api/course?faculty=FOCS
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### Level curriculum
+GET {{base_url}}/api/academic-level/RSD2S3/courses
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### Eligibility from course tab
+GET {{base_url}}/api/course/eligibility?course=BMDS1003
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### Eligibility from tutor tab
+GET {{base_url}}/api/tutor/eligibility?tutor=9001
+Authorization: Bearer {{admin_token}}
+Accept: application/json
+
+### Prepared term groups, counts and offerings
+GET {{base_url}}/api/term-setup?term=202701&programme=RSD
+Authorization: Bearer {{admin_token}}
+Accept: application/json

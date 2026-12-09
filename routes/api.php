@@ -294,6 +294,12 @@ DOWN HERE IS ALL JK'S ENDPOINT DONT TOUCH
 Route::post('/auth/google', GoogleLoginController::class)->middleware('throttle:10,1');
 Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);
 
+// Separate buckets prevent ordinary setup requests consuming the expensive generation allowance.
+\Illuminate\Support\Facades\RateLimiter::for('jk-generation', fn (\Illuminate\Http\Request $request) =>
+    \Illuminate\Cache\RateLimiting\Limit::perMinute(6)->by('jk-generation:'.($request->user()?->id ?? $request->ip())));
+\Illuminate\Support\Facades\RateLimiter::for('jk-write', fn (\Illuminate\Http\Request $request) =>
+    \Illuminate\Cache\RateLimiting\Limit::perMinute(30)->by('jk-write:'.($request->user()?->id ?? $request->ip())));
+
 Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function () {
     Route::get('/tutor/timetable', [TimetableApiController::class, 'tutorTimetable'])
         ->middleware(\App\Http\Middleware\RequireApiRole::class.':tutor');
@@ -305,8 +311,10 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
     Route::get('/term-code', [CatalogController::class, 'getTermCode']);
     Route::get('/academic-level', [CatalogController::class, 'getAcademicLevel']);
     Route::get('/programme', [AcademicSetupController::class, 'index']);
+    Route::get('/programme/{programme_code}', [AcademicSetupController::class, 'show']);
 
     Route::middleware(RequireApiTeachingStaff::class)->group(function () {
+        Route::get('/venues/available', \App\Http\Controllers\ReplacementAvailabilityController::class);
         Route::get('/class/replacement', [ClassReplacementController::class, 'needed']);
         Route::get('/class/replacement/{session}/candidates', [ClassReplacementController::class, 'candidates'])->whereNumber('session');
         Route::get('/class/replacement/request', [ClassReplacementController::class, 'requests']);
@@ -318,26 +326,35 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         Route::get('/timetables', [TimetableApiController::class, 'index']);
         Route::get('/timetables/{timetable}', [TimetableApiController::class, 'show'])->whereNumber('timetable');
         Route::get('/academic-groups', [CatalogController::class, 'academicGroups']);
+        Route::get('/academic-groups/{group}/students', \App\Http\Controllers\AcademicGroupStudentsController::class)->whereNumber('group');
         Route::get('/venue', [VenueController::class, 'index']);
         Route::get('/venue/{venue}', [VenueController::class, 'show'])->whereNumber('venue');
         Route::post('/holidays', [ClassReplacementController::class, 'holidays']);
         Route::post('/class/replacement/decision', [ClassReplacementController::class, 'decision']);
         Route::post('/tutor', [CatalogController::class, 'storeTutor']);
-        Route::post('/course', [CatalogController::class, 'storeCourse']);
-        Route::post('/programme', [AcademicSetupController::class, 'programme']);
-        Route::post('/programme/{programmeCode}/academic-level', [AcademicSetupController::class, 'academicLevel']);
-        Route::post('/programme/students', [AcademicSetupController::class, 'students']);
-        Route::post('/course/offering', [AcademicSetupController::class, 'offering']);
+        Route::post('/course', [\App\Http\Controllers\AcademicCatalogueController::class, 'course']);
+        Route::put('/course/{code}', [\App\Http\Controllers\AcademicCatalogueController::class, 'updateCourse']);
+        Route::post('/programme', [\App\Http\Controllers\AcademicCatalogueController::class, 'programme']);
+        Route::get('/academic-level/{level}/courses', [\App\Http\Controllers\AcademicCatalogueController::class, 'curriculum']);
+        Route::put('/academic-level/{level}/courses', [\App\Http\Controllers\AcademicCatalogueController::class, 'updateCurriculum']);
+        Route::get('/term-setup/current', [\App\Http\Controllers\TermSetupController::class, 'current']);
+        Route::get('/term-setup', [\App\Http\Controllers\TermSetupController::class, 'index']);
+        Route::post('/term-setup/groups', [\App\Http\Controllers\TermSetupController::class, 'groups']);
+        Route::post('/academic-groups/students', [AcademicSetupController::class, 'students']);
+        Route::post('/academic-groups/distribute', \App\Http\Controllers\StudentDistributionController::class)->middleware('throttle:jk-write');
+        Route::post('/course/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'append']);
+        Route::put('/course/{code}/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'replace']);
+        Route::put('/tutor/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'tutor']);
         Route::post('/timetable-slots/lock', [TimetableApiController::class, 'lock']);
         Route::post('/timetable-slots/unlock', [TimetableApiController::class, 'unlock']);
         Route::post('/timetables/status', [TimetableApiController::class, 'status']);
         Route::get('/timetables/staffing', [CourseStaffViewController::class, 'view']);
         Route::post('/timetables/generate', [GenerateTimetableController::class, 'generate'])
-            ->middleware('throttle:6,1');
+            ->middleware('throttle:jk-generation');
 
         Route::delete('/timetables/drafts/{draft}', [DeleteTimetableDraftController::class, 'delete']);
         
-        Route::middleware('throttle:30,1')->group(function () {
+        Route::middleware('throttle:jk-write')->group(function () {
             Route::get('/teacher/eligibility', [CourseStaffController::class, 'listEligibility']);
             Route::post('/teacher/eligibility', [CourseStaffController::class, 'storeEligibility']);
             Route::get('/tutor/eligibility', [CourseStaffController::class, 'listEligibility']);
@@ -348,7 +365,7 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
             Route::post('/class/assign', [CourseStaffController::class, 'assignClass']);
         });
 
-        Route::middleware('throttle:30,1')->group(function () {
+        Route::middleware('throttle:jk-write')->group(function () {
             Route::post('/venue', [VenueController::class, 'store']);
             Route::put('/venue', [VenueController::class, 'update']);
             Route::post('/venue/unavailabilities', [VenueController::class, 'storeUnavailability']);

@@ -55,6 +55,8 @@ class AcademicSetupApiTest extends TestCase
         (require database_path('migrations/2026_11_12_000023_add_course_teacher_eligibility.php'))->up();
         (require database_path('migrations/2026_11_12_000022_create_teacher_preferences_table.php'))->up();
         (require database_path('migrations/2026_11_14_000032_add_faculty_to_courses.php'))->up();
+        (require database_path('migrations/2026_12_09_000001_allow_unassigned_class_tutors.php'))->up();
+        (require database_path('migrations/2026_12_09_000002_add_course_default_hours.php'))->up();
         foreach (['students', 'tutors'] as $table) {
             Schema::table($table, fn ($blueprint) => $blueprint->dropColumn('name'));
         }
@@ -78,9 +80,9 @@ class AcademicSetupApiTest extends TestCase
         (require database_path('migrations/2026_11_12_000021_create_class_sessions_table.php'))->up();
         (require database_path('migrations/2026_11_14_000031_add_class_session_replacements.php'))->up();
         $programme = $this->programme(['group_count' => 2]);
-        $this->postJson('/api/course', ['code' => 'CAL101', 'name' => 'Calendar course', 'faculty_code' => 'FOCS',
+        $this->createCourseWithStaff(['code' => 'CAL101', 'name' => 'Calendar course', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
-        $this->postJson('/api/programme/students', ['academic_group_id' => $programme['academic_groups'][0]['id'],
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $programme['academic_groups'][0]['id'],
             'student_numbers' => ['270001']])->assertOk();
         $term = AcademicTerm::where('code', '202701')->sole();
         $timetable = DB::table('timetables')->insertGetId(['academic_term_id' => $term->id, 'version' => 1, 'status' => 'draft']);
@@ -101,6 +103,115 @@ class AcademicSetupApiTest extends TestCase
         DB::table('academic_holidays')->insert(['academic_term_id' => AcademicTerm::where('code', '202705')->sole()->id,
             'date' => '2027-01-26', 'reason' => 'Different term', 'created_by' => $userId]);
         return [$timetable, $slots, $venues, $userId];
+    }
+
+    /** Build a published calendar without invoking teammate submission/approval workflows. */
+    private function availabilityFixture(): array
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-18 07:00:00'));
+        [$id, $slots, $venues, $userId] = $this->calendarFixture();
+        (require database_path('migrations/2026_11_14_000203_create_class_replacement_requests_table.php'))->up();
+        $this->postJson('/api/timetables/status', ['timetable_id' => $id, 'state' => 'active'])->assertOk();
+        $original = DB::table('class_sessions')->where('timetable_slot_id', $slots[0])->where('session_date', '2027-01-18')->sole();
+        return [$original, $id, $slots, $venues, $userId];
+    }
+
+    public function test_replacement_availability_reuses_constraints_without_changing_the_schedule(): void
+    {
+        [$original, $id, $slots, $venues] = $this->availabilityFixture();
+        $url = '/api/venues/available?class_session_id='.$original->id.'&date=2027-01-18';
+        $before = DB::table('class_sessions')->orderBy('id')->get()->toJson();
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) { $queries[] = $query->sql; });
+        $data = $this->getJson($url)->assertOk()->assertJsonPath('data.duration_minutes', 120)->json('data');
+        $this->assertCount(2, $data['academic_groups']);
+        $this->assertNotEmpty($data['options']);
+        $this->assertSame('10:00', $data['options'][0]['start_time']);
+        $this->assertSame('18:00', end($data['options'])['start_time']);
+        $this->assertSame($before, DB::table('class_sessions')->orderBy('id')->get()->toJson());
+        $this->assertSame(0, DB::table('class_replacement_requests')->count());
+        $this->assertLessThan(30, count($queries), 'Search should preload its data instead of querying per candidate.');
+
+        // A closure ending at 11:00 permits a candidate starting exactly at 11:00.
+        DB::table('venue_unavailabilities')->insert(['venue_id' => $venues['HALL'], 'starts_at' => '2027-01-18 10:00:00',
+            'ends_at' => '2027-01-18 11:00:00', 'reason' => 'Maintenance']);
+        $options = $this->getJson($url)->assertOk()->json('data.options');
+        $this->assertSame([$venues['REPLACEMENT-HALL']], array_column($options[0]['venues'], 'id'));
+        $this->assertCount(2, collect($options)->firstWhere('start_time', '11:00')['venues']);
+
+        // One group's tutorial blocks the shared lecture for BOTH groups, regardless of venue.
+        DB::table('class_sessions')->where('timetable_slot_id', $slots[1])->where('session_date', '2027-01-19')->update([
+            'session_date' => '2027-01-18', 'starts_at' => '2027-01-18 12:00:00', 'ends_at' => '2027-01-18 13:00:00']);
+        $times = $this->getJson($url)->assertOk()->json('data.options');
+        $this->assertNotContains('11:00', array_column($times, 'start_time'));
+        $this->assertNotContains('12:00', array_column($times, 'start_time'));
+        // Cancelled bookings free the group. Archived bookings must also stop blocking.
+        DB::table('class_sessions')->where('timetable_slot_id', $slots[1])->where('session_date', '2027-01-18')->update(['status' => 'cancelled']);
+        $this->assertContains('11:00', array_column($this->getJson($url)->assertOk()->json('data.options'), 'start_time'));
+        // Even a matching group/room booking must not block candidates from an archived version.
+        $archived = DB::table('timetables')->insertGetId(['academic_term_id' => AcademicTerm::where('code', '202701')->sole()->id,
+            'version' => 2, 'status' => 'archived']);
+        $archivedSlot = DB::table('timetable_slots')->insertGetId(['timetable_id' => $archived,
+            'class_id' => DB::table('timetable_slots')->where('id', $slots[0])->value('class_id'),
+            'venue_id' => $venues['REPLACEMENT-HALL'], 'day_of_week' => 1, 'start_time' => '10:00:00', 'end_time' => '12:00:00']);
+        DB::table('class_sessions')->insert(['timetable_slot_id' => $archivedSlot, 'session_date' => '2027-01-18',
+            'starts_at' => '2027-01-18 10:00:00', 'ends_at' => '2027-01-18 12:00:00', 'status' => 'scheduled']);
+        $this->assertContains('11:00', array_column($this->getJson($url)->assertOk()->json('data.options'), 'start_time'));
+        $this->getJson('/api/venues/available?class_session_id='.$original->id.'&date=2027-01-25')->assertOk()
+            ->assertJsonCount(0, 'data.options')->assertJsonPath('data.reason', 'The selected date is a public holiday.');
+        $this->getJson('/api/venues/available?class_session_id='.$original->id.'&date=2027-01-24')->assertOk()->assertJsonCount(0, 'data.options');
+    }
+
+    public function test_replacement_availability_uses_occurrence_duration_and_checks_tutor_and_venue(): void
+    {
+        [$original, $id, $slots, $venues] = $this->availabilityFixture();
+        DB::table('class_sessions')->where('id', $original->id)->update(['ends_at' => '2027-01-18 09:00:00']);
+        $url = '/api/venues/available?class_session_id='.$original->id.'&date=2027-01-18';
+        $this->getJson($url)->assertOk()->assertJsonPath('data.duration_minutes', 60)
+            ->assertJsonPath('data.options.0.start_time', '09:00')->assertJsonPath('data.options.0.end_time', '10:00');
+        $tutor = Tutor::where('staff_number', '8787')->sole();
+        $tutor->tutorAvailabilities()->create(['day_of_week' => 1, 'start_time' => '12:00:00', 'end_time' => '14:00:00']);
+        $options = $this->getJson($url)->assertOk()->json('data.options');
+        $this->assertSame(['12:00', '12:30', '13:00'], array_column($options, 'start_time'));
+        DB::table('venues')->where('id', $venues['HALL'])->update(['access_type' => 'faculty_only']);
+        $options = $this->getJson($url)->assertOk()->json('data.options');
+        $this->assertSame([$venues['REPLACEMENT-HALL']], array_column($options[0]['venues'], 'id'));
+        DB::table('venues')->where('id', $venues['REPLACEMENT-HALL'])->update(['venue_type' => 'lab']);
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data.options');
+    }
+
+    public function test_replacement_availability_enforces_ownership_inputs_and_request_state(): void
+    {
+        [$original, $id, $slots, $venues, $userId] = $this->availabilityFixture();
+        $url = '/api/venues/available?class_session_id='.$original->id.'&date=2027-01-18';
+        foreach (['/api/venues/available', '/api/venues/available?class_session_id=bad&date=2027-01-18',
+            '/api/venues/available?class_session_id='.$original->id.'&date=2027-04-26'] as $invalid) {
+            $this->getJson($invalid)->assertUnprocessable();
+        }
+        $this->getJson('/api/venues/available?class_session_id=999999&date=2027-01-18')->assertNotFound();
+        DB::table('users')->where('id', $userId)->update(['role' => 'tutor']);
+        Tutor::where('staff_number', '9001')->update(['user_id' => $userId]);
+        $this->getJson($url)->assertForbidden();
+        Tutor::where('staff_number', '9001')->update(['user_id' => DB::table('users')->where('email', '9001@example.test')->value('id')]);
+        Tutor::where('staff_number', '8787')->update(['user_id' => $userId]);
+        $this->getJson($url)->assertOk();
+        $this->getJson('/api/venues/available?class_session_id='.$original->id.'&date=2027-01-17')->assertUnprocessable();
+        DB::table('users')->where('id', $userId)->update(['role' => 'student']);
+        $this->getJson($url)->assertForbidden();
+        DB::table('users')->where('id', $userId)->update(['role' => 'admin']);
+        DB::table('class_sessions')->where('id', $original->id)->update(['status' => 'completed']);
+        $this->getJson($url)->assertConflict();
+        DB::table('class_sessions')->where('id', $original->id)->update(['status' => 'cancelled']);
+        $this->getJson($url)->assertOk();
+        DB::table('timetables')->where('id', $id)->update(['status' => 'draft']);
+        $this->getJson($url)->assertConflict();
+        DB::table('timetables')->where('id', $id)->update(['status' => 'published']);
+        DB::table('class_replacement_requests')->insert(['reference_code' => 'PENDING-TEST', 'class_session_id' => $original->id,
+            'tutor_id' => Tutor::where('staff_number', '8787')->sole()->id, 'course_offering_id' => CourseOffering::sole()->id,
+            'proposed_date' => '2027-01-20', 'proposed_start_time' => '12:00:00', 'proposed_end_time' => '14:00:00',
+            'reason' => 'Test request', 'status' => 'pending']);
+        $this->getJson($url)->assertConflict();
+        $this->withToken('invalid')->getJson($url)->assertUnauthorized();
     }
 
     public function test_draft_calendar_previews_fourteen_weeks_and_holidays_without_writes(): void
@@ -197,20 +308,342 @@ class AcademicSetupApiTest extends TestCase
         $this->withToken('invalid')->getJson('/api/venue/'.$id)->assertUnauthorized();
     }
 
+    /** Build the default 2x3 academic_levels payload for test fixtures. */
+    private function defaultAcademicLevels(): array
+    {
+        $levels = [];
+        foreach ([1, 2] as $year) {
+            foreach ([1, 2, 3] as $semester) {
+                $levels[] = ['year' => $year, 'semester' => $semester];
+            }
+        }
+
+        return $levels;
+    }
+
     /** Create one programme with five groups for the tests' offering/enrolment requests. */
     private function programme(array $changes = []): array
     {
         $input = array_replace([
             'code' => 'RDS', 'name' => 'Degree in Data Science', 'faculty_code' => 'FOCS',
             'intake_code' => '202601', 'year' => 2, 'semester' => 3, 'term' => '202701', 'group_count' => 5,
+            'academic_levels' => $this->defaultAcademicLevels(),
         ], $changes);
-        $this->postJson('/api/programme', array_intersect_key($input, array_flip(['code', 'name', 'faculty_code'])))->assertCreated();
+        $this->postJson('/api/programme', array_intersect_key($input, array_flip(['code', 'name', 'faculty_code', 'academic_levels'])))->assertCreated();
 
-        return $this->postJson('/api/programme/'.$input['code'].'/academic-level',
-            array_diff_key($input, array_flip(['code', 'name', 'faculty_code'])))->assertCreated()->json('data');
+        $level = $input['code'].$input['year'].'S'.$input['semester'];
+        if (isset($input['course_codes'])) $this->putJson('/api/academic-level/'.$level.'/courses', ['course_codes' => $input['course_codes']])->assertOk();
+        $data = $this->postJson('/api/term-setup/groups', ['academic_level' => $level, 'term' => $input['term'],
+            'intake_code' => $input['intake_code'], 'group_count' => $input['group_count']])->assertCreated()->json('data');
+        return $data + ['programme' => ['code' => $input['code']], 'compulsory_courses' => $input['course_codes'] ?? []];
     }
 
     /** A weekly two-hour lecture and group-specific one-hour tutorial/two-hour practical. */
+    /** Fixtures that need a timetable explicitly staff the newly created course as a second step. */
+    private function createCourseWithStaff(array $payload): \Illuminate\Testing\TestResponse
+    {
+        $staff = $payload['offering'] ?? [];
+        unset($payload['offering']);
+        foreach (['lecture_hours', 'tutorial_hours', 'practical_hours'] as $field) $payload[$field] = $staff[$field];
+        $response = $this->postJson('/api/course', $payload);
+        if ($response->status() !== 201) return $response;
+        foreach ($staff['academic_level'] as $level) {
+            $existing = $this->getJson('/api/academic-level/'.$level.'/courses')->assertOk()->json('data.courses');
+            $codes = array_unique([...array_column($existing, 'code'), $payload['code']]);
+            $this->putJson('/api/academic-level/'.$level.'/courses', ['course_codes' => array_values($codes)])->assertOk();
+        }
+        $offeringInput = array_intersect_key($staff, array_flip(['term', 'academic_level', 'offering_code']));
+        $setup = app(\App\Services\Timetable\CourseOfferingSetup::class);
+        try {
+            $offering = $setup->createUnassigned(Course::where('code', $payload['code'])->sole(), $offeringInput);
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            return \Illuminate\Testing\TestResponse::fromBaseResponse(
+                \App\Http\Middleware\ApiEnvelope::format(response()->json(['message' => $exception->getMessage(), 'errors' => $exception->errors()], 422))
+            );
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+            return \Illuminate\Testing\TestResponse::fromBaseResponse(
+                \App\Http\Middleware\ApiEnvelope::format(response()->json(['message' => $exception->getMessage()], $exception->getStatusCode()))
+            );
+        }
+        $offeringPayload = $setup->response($offering);
+        if (isset($staff['tutors'])) {
+            $numbers = array_filter([$staff['lecturer'] ?? null, ...$staff['tutors']]);
+            $teachers = Tutor::whereIn('staff_number', $numbers)->get()->keyBy('staff_number');
+            $offering->course->eligibletutors()->syncWithoutDetaching($teachers->modelKeys());
+            app(CourseStaffAssignment::class)->assign($offering, isset($staff['lecturer']) ? $teachers[$staff['lecturer']]->id : null,
+                array_map(fn ($number) => $teachers[$number]->id, $staff['tutors']));
+        }
+        return \Illuminate\Testing\TestResponse::fromBaseResponse(
+            \App\Http\Middleware\ApiEnvelope::format(response()->json(['message' => 'Course offering created successfully.',
+                'course' => ['code' => $payload['code']], 'offering' => $offeringPayload], 201))
+        );
+    }
+
+    /** Create reusable catalogue data; the distributor itself must prepare groups and offerings. */
+    private function distributionFixture(): void
+    {
+        (require database_path('migrations/2026_11_12_000021_create_class_sessions_table.php'))->up();
+        (require database_path('migrations/2026_11_14_000031_add_class_session_replacements.php'))->up();
+        $this->postJson('/api/programme', ['code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => $this->defaultAcademicLevels()])->assertCreated();
+        $this->postJson('/api/course', ['code' => 'BAL101', 'name' => 'Balanced groups', 'faculty_code' => 'FOCS',
+            'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 2])->assertCreated();
+        $this->putJson('/api/academic-level/RSD2S3/courses', ['course_codes' => ['BAL101']])->assertOk();
+    }
+
+    private function distributionInput(int $from, int $to): array
+    {
+        return ['academic_level' => 'RSD2S3', 'max_students_per_group' => 15,
+            'student_numbers' => array_map(fn ($n) => 'S'.str_pad((string) $n, 3, '0', STR_PAD_LEFT), range($from, $to))];
+    }
+
+    public function test_group_student_list_returns_only_selected_members_with_nullable_account_names(): void
+    {
+        $programme = $this->programme(['group_count' => 2, 'intake_code' => '202605']);
+        $groupId = $programme['academic_groups'][0]['id'];
+        $otherId = $programme['academic_groups'][1]['id'];
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $groupId, 'student_numbers' => ['S002', 'S001']])->assertOk();
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $otherId, 'student_numbers' => ['S999']])->assertOk();
+        $account = DB::table('users')->insertGetId(['name' => 'Alice Student', 'email' => 'alice@example.test', 'password' => 'unused', 'role' => 'student', 'status' => 'active']);
+        Student::where('student_number', 'S002')->update(['user_id' => $account]);
+        $url = '/api/academic-groups/'.$groupId.'/students';
+        $this->getJson($url)->assertOk()->assertJsonPath('data.academic_group_id', $groupId)
+            ->assertJsonPath('data.academic_group', 'RDS2S3G1')->assertJsonPath('data.term', '202701')
+            ->assertJsonPath('data.intake_code', '202605')->assertJsonPath('data.total_students', 2)
+            ->assertJsonPath('data.students', [['student_number' => 'S001', 'name' => null], ['student_number' => 'S002', 'name' => 'Alice Student']]);
+        $empty = AcademicGroup::create(['cohort_id' => $programme['cohort']['id'],
+            'academic_level_id' => AcademicGroup::findOrFail($groupId)->academic_level_id,
+            'academic_term_id' => AcademicTerm::where('code', '202701')->sole()->id, 'group_number' => 3]);
+        $this->getJson('/api/academic-groups/'.$empty->id.'/students')->assertOk()->assertJsonPath('data.students', [])->assertJsonPath('data.total_students', 0);
+        $this->getJson('/api/academic-groups/999999/students')->assertNotFound();
+        $this->getJson('/api/academic-groups/not-an-id/students')->assertNotFound();
+        foreach (['student', 'tutor'] as $role) {
+            DB::table('users')->where('email', 'admin@example.test')->update(['role' => $role]);
+            $this->getJson($url)->assertForbidden();
+        }
+        $this->withToken('invalid')->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_distribution_balances_new_and_existing_students_without_creating_course_classes(): void
+    {
+        $this->distributionFixture();
+        $first = $this->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertOk()
+            ->assertJsonPath('data.groups_created', 2)->assertJsonPath('data.intake_code', '202605')
+            ->assertJsonPath('data.groups.0.student_count', 10)
+            ->assertJsonPath('data.groups.1.student_count', 10)->json('data');
+        $memberships = DB::table('student_group')->pluck('id', 'student_id')->all();
+        $retry = $this->distributionInput(1, 20);
+        $retry['student_numbers'] = implode("\n", [...$retry['student_numbers'], 'S001']);
+        $this->postJson('/api/academic-groups/distribute', $retry)->assertOk()->assertJsonPath('data.duplicates_skipped', 1)
+            ->assertJsonPath('data.groups_created', 0)->assertJsonPath('data.students_added', 0)
+            ->assertJsonPath('data.already_enrolled_skipped', 20);
+        $this->assertSame($memberships, DB::table('student_group')->pluck('id', 'student_id')->all());
+        // Change catalogue defaults after preparation: the new group must still get two-hour practicals.
+        Course::where('code', 'BAL101')->update(['practical_hours' => 3]);
+        $next = $this->postJson('/api/academic-groups/distribute', $this->distributionInput(21, 35))->assertOk()
+            ->assertJsonPath('data.groups_created', 1)->assertJsonPath('data.groups_reused', 2)
+            ->assertJsonPath('data.total_students', 35)->assertJsonPath('data.students_added', 15)
+            ->json('data');
+        $this->assertSame([12, 12, 11], array_column($next['groups'], 'student_count'));
+        $this->assertNotEmpty($next['moved_students']);
+        $this->assertSame(35, count(array_unique(array_merge(...array_column($next['groups'], 'student_numbers')))));
+        $this->assertSame($memberships, DB::table('student_group')->whereIn('student_id', array_keys($memberships))->pluck('id', 'student_id')->all());
+        $this->assertSame(0, CourseOffering::count());
+        $this->assertSame(0, DB::table('classes')->count());
+    }
+
+    public function test_distribution_leaves_existing_classes_and_draft_slots_unchanged_and_blocks_publication_history(): void
+    {
+        $this->distributionFixture();
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertOk();
+        app(\App\Services\Timetable\CourseOfferingSetup::class)->createUnassigned(
+            Course::where('code', 'BAL101')->sole(),
+            ['term' => '202701', 'academic_level' => ['RSD2S3']]
+        );
+        $term = AcademicTerm::where('code', '202701')->sole();
+        $draft = DB::table('timetables')->insertGetId(['academic_term_id' => $term->id, 'version' => 1, 'status' => 'draft']);
+        $venue = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => 'HALL', 'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
+        $slot = DB::table('timetable_slots')->insertGetId(['timetable_id' => $draft,
+            'class_id' => CourseOffering::sole()->classes()->where('class_type', 'lecture')->sole()->id, 'venue_id' => $venue,
+            'day_of_week' => 1, 'start_time' => '08:00:00', 'end_time' => '10:00:00', 'is_locked' => true]);
+        $before = [];
+        foreach (['timetables', 'timetable_slots', 'classes', 'class_groups', 'course_offerings'] as $table) {
+            $before[$table] = DB::table($table)->orderBy('id')->get()->toJson();
+        }
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(21, 35))->assertOk()
+            ->assertJsonPath('data.groups_created', 1)->assertJsonCount(3, 'data.groups');
+        foreach ($before as $table => $rows) $this->assertSame($rows, DB::table($table)->orderBy('id')->get()->toJson(), $table.' must not change during student allocation.');
+        $this->assertFalse(Schema::hasColumn('timetables', 'needs_regeneration'));
+        $this->assertFalse(Schema::hasColumn('timetable_slots', 'is_stale'));
+        $this->assertFalse(Schema::hasColumn('academic_terms', 'timetable_published_at'));
+        DB::table('timetables')->where('id', $draft)->update(['status' => 'published']);
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(36, 40))->assertConflict();
+        DB::table('timetables')->where('id', $draft)->update(['status' => 'draft']);
+        DB::table('class_sessions')->insert(['timetable_slot_id' => $slot, 'session_date' => '2027-01-18',
+            'starts_at' => '2027-01-18 08:00:00', 'ends_at' => '2027-01-18 10:00:00', 'status' => 'scheduled']);
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(36, 40))->assertConflict();
+        $this->assertSame(35, Student::count());
+    }
+
+    public function test_distribution_rolls_back_invalid_students_and_checks_permissions(): void
+    {
+        $this->distributionFixture();
+        foreach ([['student_numbers' => []], ['max_students_per_group' => 0], ['term' => '202705']] as $bad) {
+            $this->postJson('/api/academic-groups/distribute', array_replace($this->distributionInput(1, 2), $bad))->assertUnprocessable();
+        }
+        $this->postJson('/api/academic-groups/distribute', array_replace($this->distributionInput(1, 2), ['academic_level' => 'MISSING']))->assertNotFound();
+        $this->programme(['code' => 'RIS', 'intake_code' => '202605', 'group_count' => 1]);
+        $other = Programme::where('code', 'RIS')->sole()->cohorts()->sole();
+        Student::create(['student_number' => 'S001', 'cohort_id' => $other->id]);
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertConflict();
+        $this->assertSame(1, Student::count());
+        $this->assertSame(0, AcademicGroup::whereHas('academicLevel.programme', fn ($q) => $q->where('code', 'RSD'))->count());
+        DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'student']);
+        $this->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertForbidden();
+        $this->withToken('invalid')->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertUnauthorized();
+    }
+
+    public function test_catalogues_and_term_preparation_are_separate_and_use_staff_numbers(): void
+    {
+        $course = ['code' => 'NEW101', 'name' => 'New course', 'faculty_code' => 'FOCS',
+            'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 2];
+        $this->postJson('/api/course', $course)->assertCreated()->assertJsonPath('data.course.lecture_hours', 2);
+        $this->assertSame(0, CourseOffering::count());
+        $this->assertSame(0, DB::table('classes')->count());
+        $this->postJson('/api/programme', [
+            'code' => 'RSD',
+            'name' => 'Software',
+            'faculty_code' => 'FOCS',
+            'academic_levels' => [
+                ['year' => 1, 'semester' => 1, 'course_codes' => []],
+                ['year' => 2, 'semester' => 3, 'course_codes' => ['NEW101']],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('data.programme.faculty.code', 'FOCS')
+            ->assertJsonPath('data.programme.faculty.name', 'Computing')
+            ->assertJsonCount(2, 'data.programme.academic_levels')
+            ->assertJsonPath('data.programme.academic_levels.0.academic_level', 'RSD1S1')
+            ->assertJsonPath('data.programme.academic_levels.0.courses', [])
+            ->assertJsonPath('data.programme.academic_levels.1.academic_level', 'RSD2S3')
+            ->assertJsonPath('data.programme.academic_levels.1.courses.0.code', 'NEW101')
+            ->assertJsonPath('data.programme.academic_levels.1.courses.0.requirement_type', 'compulsory');
+        $this->assertSame(0, AcademicGroup::count());
+        $this->assertSame(0, DB::table('cohorts')->count());
+        $this->getJson('/api/academic-level/RSD2S3/courses')->assertOk()->assertJsonPath('data.courses.0.code', 'NEW101');
+        $groups = ['academic_level' => 'RSD2S3', 'term' => '202701', 'intake_code' => '202601', 'group_count' => 2];
+        $first = $this->postJson('/api/term-setup/groups', $groups)->assertCreated()->json('data.academic_groups.0.id');
+        $this->postJson('/api/term-setup/groups', $groups)->assertConflict();
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $first, 'student_numbers' => ['270001']])->assertOk();
+        $offering = ['code' => 'NEW101', 'term' => '202701', 'academic_level' => ['RSD2S3']];
+        $this->postJson('/api/course/offering', $offering)->assertMethodNotAllowed();
+        $setup = app(\App\Services\Timetable\CourseOfferingSetup::class);
+        $createdOffering = $setup->createUnassigned(Course::where('code', 'NEW101')->sole(), ['term' => '202701', 'academic_level' => ['RSD2S3']]);
+        $offeringData = $setup->response($createdOffering);
+        $this->assertCount(5, $offeringData['classes']);
+        $this->assertFalse($offeringData['staff_assigned']);
+        $this->assertNull($offeringData['classes'][0]['tutor_number']);
+        $this->assertSame(0, DB::table('course_tutor')->count());
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701'])->assertUnprocessable();
+        $this->getJson('/api/term-setup/current')->assertOk()->assertJsonPath('data.current_term', '202701');
+        $this->getJson('/api/term-setup?term=202701&programme=RSD')->assertOk()->assertJsonCount(2, 'data.academic_groups')
+            ->assertJsonCount(1, 'data.offerings');
+        $this->postJson('/api/course/eligibility', ['course_code' => 'NEW101', 'tutor_numbers' => ['8787', '9001', '9002']])->assertOk();
+        $this->getJson('/api/tutor/eligibility?tutor=9001')->assertOk()->assertJsonPath('data.tutors.0.eligible_courses.0.code', 'NEW101');
+        $this->putJson('/api/tutor/eligibility', ['tutor_number' => '9001', 'eligible_courses' => []])->assertOk();
+        $this->getJson('/api/course/eligibility?course=NEW101')->assertOk()->assertJsonCount(2, 'data.courses.0.eligible_tutors');
+        $this->postJson('/api/tutor/eligibility', ['tutor_number' => '9001', 'eligible_courses' => ['NEW101']])->assertOk();
+        $this->postJson('/api/course/assign', ['offering_code' => '202701-NEW101', 'lecturer' => '8787', 'tutors' => ['9001']])->assertOk()
+            ->assertJsonPath('data.assignments.0.tutor_number', '8787');
+        $section = CourseOffering::sole()->classes()->where('class_type', 'tutorial')->first();
+        $this->postJson('/api/class/assign', ['class_id' => $section->id, 'tutor_number' => '9002'])->assertOk()
+            ->assertJsonCount(2, 'data.updated_class_ids');
+        $this->putJson('/api/course/NEW101/eligibility', ['tutor_numbers' => []])->assertConflict();
+        $this->putJson('/api/tutor/eligibility', ['tutor_number' => '8787', 'eligible_courses' => []])->assertConflict();
+        $originalClasses = DB::table('classes')->orderBy('id')->get()->toJson();
+        $this->putJson('/api/course/NEW101', array_diff_key(array_replace($course, ['lecture_hours' => 3]), ['code' => true]))->assertOk();
+        $this->putJson('/api/academic-level/RSD2S3/courses', ['course_codes' => []])->assertOk();
+        $this->assertSame($originalClasses, DB::table('classes')->orderBy('id')->get()->toJson());
+        $this->assertSame(1, CourseOffering::sole()->courseOfferingLevels()->count());
+    }
+
+    public function test_new_setup_validation_and_admin_scope(): void
+    {
+        $base = ['code' => 'A101', 'name' => 'Course', 'faculty_code' => 'FOCS', 'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 0];
+        foreach ([['lecture_hours' => 0.25], ['lecture_hours' => 5], ['lecture_hours' => 0, 'tutorial_hours' => 0],
+            ['term' => '202701'], ['offering' => ['term' => '202701']]] as $bad) {
+            $this->postJson('/api/course', array_replace($base, $bad))->assertUnprocessable();
+        }
+        $this->assertSame(0, Course::count());
+        $this->postJson('/api/programme', ['code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS'])->assertUnprocessable();
+        $this->postJson('/api/programme', [
+            'code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => [['year' => 1, 'semester' => 1], ['year' => 1, 'semester' => 1]],
+        ])->assertUnprocessable();
+        $this->postJson('/api/programme', [
+            'code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => [['year' => 1, 'semester' => 1, 'course_codes' => ['A101', 'A101']]],
+        ])->assertUnprocessable();
+        $this->postJson('/api/programme', [
+            'code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => [['year' => 1, 'semester' => 1, 'course_codes' => ['MISSING']]],
+        ])->assertUnprocessable();
+        $this->postJson('/api/programme', [
+            'code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => [['year' => 1, 'semester' => 1]], 'group_count' => 3,
+        ])->assertUnprocessable();
+        $this->postJson('/api/programme', [
+            'code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS',
+            'academic_levels' => [
+                ['year' => 1, 'semester' => 1],
+                ['year' => 3, 'semester' => 2],
+            ],
+        ])->assertCreated()->assertJsonPath('data.programme.academic_levels.1.academic_level', 'RSD3S2');
+        $this->getJson('/api/academic-level/MISSING/courses')->assertNotFound();
+        $this->putJson('/api/academic-level/RSD1S1/courses', ['course_codes' => ['MISSING']])->assertUnprocessable();
+        $this->postJson('/api/term-setup/groups', ['academic_level' => 'RSD1S1', 'intake_code' => '202601', 'group_count' => 1])->assertUnprocessable();
+        DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'student']);
+        foreach (['/api/programme', '/api/course', '/api/term-setup/groups', '/api/course/assign', '/api/course/eligibility', '/api/academic-groups/students'] as $url) {
+            $this->postJson($url, [])->assertForbidden();
+        }
+        $this->putJson('/api/academic-level/RSD1S1/courses', ['course_codes' => []])->assertForbidden();
+        $this->getJson('/api/term-setup?term=202701')->assertForbidden();
+        $this->withToken('invalid')->getJson('/api/programme')->assertUnauthorized();
+    }
+
+    public function test_generation_rate_limit_has_its_own_bucket_and_preserves_six_request_limit(): void
+    {
+        for ($i = 0; $i < 8; $i++) $this->getJson('/api/course')->assertOk();
+        for ($i = 0; $i < 6; $i++) $this->postJson('/api/timetables/generate', ['term_code' => 'MISSING'])->assertUnprocessable();
+        $this->postJson('/api/timetables/generate', ['term_code' => 'MISSING'])->assertStatus(429);
+        $this->getJson('/api/course')->assertOk();
+    }
+
+    public function test_tutor_creation_is_term_independent_and_provisions_a_pending_profile(): void
+    {
+        $this->postJson('/api/tutor', ['staff_number' => '9010', 'name' => 'New tutor', 'faculty_code' => 'FOCS'])->assertCreated()
+            ->assertJsonPath('data.tutor.staff_number', '9010')->assertJsonPath('data.tutor.name', 'New tutor');
+        $tutor = Tutor::where('staff_number', '9010')->sole();
+        $this->assertSame('pending', $tutor->user->getRawOriginal('status'));
+        $this->assertSame(0, $tutor->eligibleCourses()->count());
+        $this->assertSame(0, CourseOffering::count());
+        $this->postJson('/api/tutor', ['staff_number' => '9011', 'name' => 'Bad legacy request', 'faculty_code' => 'FOCS', 'term' => '202701'])->assertUnprocessable();
+    }
+
+    public function test_course_defaults_migration_preserves_existing_classes(): void
+    {
+        $groups = $this->programme(['group_count' => 2]);
+        $this->createCourseWithStaff(['code' => 'LEGACY', 'name' => 'Legacy', 'faculty_code' => 'FOCS', 'offering' => $this->offering($groups['academic_groups'])])->assertCreated();
+        $before = DB::table('classes')->orderBy('id')->get()->toJson();
+        $migration = require database_path('migrations/2026_12_09_000002_add_course_default_hours.php');
+        $migration->down();
+        $migration->up();
+        $course = Course::sole();
+        $this->assertSame(2.0, $course->lecture_hours);
+        $this->assertSame(1.0, $course->tutorial_hours);
+        $this->assertSame(2.0, $course->practical_hours);
+        $this->assertSame($before, DB::table('classes')->orderBy('id')->get()->toJson());
+    }
+
     private function offering(array $groups): array
     {
         $levels = AcademicGroup::with('academicLevel.programme')->whereIn('id', array_column($groups, 'id'))->get()
@@ -230,8 +663,8 @@ class AcademicSetupApiTest extends TestCase
         $this->assertSame('RDS2S3G5', $programme['academic_groups'][4]['academic_group']);
         $payload = ['code' => 'DS101', 'name' => 'Data Science', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])];
-        $result = $this->postJson('/api/course', $payload)->assertCreated()
-            ->assertJsonPath('data.offering.staff_assigned', true)->json('data');
+        $result = $this->createCourseWithStaff($payload)->assertCreated()
+            ->assertJsonPath('data.offering.staff_assigned', false)->json('data');
         $this->assertCount(11, $result['offering']['classes']);
         $offering = CourseOffering::with(['course', 'classes.academicGroups'])->where('offering_code', '202701-DS101')->sole();
         $this->assertNull(app(CourseStaffAssignment::class)->readinessIssue($offering, $offering->classes));
@@ -248,94 +681,50 @@ class AcademicSetupApiTest extends TestCase
         $this->assertSame([2, 3], $loads);
         $this->assertSame(3, $offering->course->eligibletutors()->count());
         $students = ['academic_group_id' => $programme['academic_groups'][0]['id'], 'student_numbers' => ['270001', '270002']];
-        $this->postJson('/api/programme/students', $students)->assertOk()->assertJsonPath('data.added_count', 2)->assertJsonPath('data.total_students', 2);
-        $this->postJson('/api/programme/students', $students)->assertOk()->assertJsonPath('data.added_count', 0)->assertJsonPath('data.total_students', 2);
+        $this->postJson('/api/academic-groups/students', $students)->assertOk()->assertJsonPath('data.added_count', 2)->assertJsonPath('data.total_students', 2);
+        $this->postJson('/api/academic-groups/students', $students)->assertOk()->assertJsonPath('data.added_count', 0)->assertJsonPath('data.total_students', 2);
         $this->assertSame(2, Student::count());
-        $this->getJson('/api/course?term=202701')->assertOk()->assertJsonPath('data.courses.0.total_students', 2);
+        $this->getJson('/api/course')->assertOk()
+            ->assertJsonPath('data.courses.0.total_students', 2)
+            ->assertJsonPath('data.courses.0.lecturer', 'Tutor 8787');
+        $this->getJson('/api/course?term=202701')->assertOk()
+            ->assertJsonPath('data.courses.0.total_students', 2)
+            ->assertJsonPath('data.courses.0.lecturer', 'Tutor 8787');
         $this->getJson('/api/course/tutor?code=DS101&term=202701')->assertOk()->assertJsonPath('data.offerings.0.lecturers.0.tutor_number', '8787');
-    }
-
-    public function test_invalid_course_setup_rolls_back_course_eligibility_and_classes(): void
-    {
-        $programme = $this->programme();
-        $offering = $this->offering($programme['academic_groups']);
-        foreach ([['lecture_hours' => 0.25], ['lecture_hours' => 5], ['lecturer' => null], ['tutors' => []],
-            ['term' => '202705'], ['lecture_hours' => 0, 'tutorial_hours' => 0, 'practical_hours' => 0]] as $invalid) {
-            $this->postJson('/api/course', ['code' => 'INVALID', 'name' => 'Invalid', 'faculty_code' => 'FOCS',
-                'offering' => array_replace($offering, $invalid)])->assertUnprocessable();
-            $this->assertFalse(Course::where('code', 'INVALID')->exists());
-            $this->assertSame(0, DB::table('classes')->count());
-            $this->assertSame(0, DB::table('course_tutor')->count());
-        }
-    }
-
-    public function test_existing_courses_require_eligibility_and_support_cross_level_lectures(): void
-    {
-        $course = Course::create(['code' => 'EXISTING', 'name' => 'Existing', 'faculty_id' => Faculty::first()->id]);
-        $first = $this->programme(['course_codes' => ['EXISTING']]);
-        $second = $this->programme(['code' => 'RSE', 'name' => 'Second', 'group_count' => 1, 'year' => 1]);
-        $this->assertSame(['EXISTING'], $first['compulsory_courses']);
-        $payload = ['code' => 'EXISTING'] + $this->offering([...$first['academic_groups'], ...$second['academic_groups']]);
-        $this->postJson('/api/course/offering', $payload)->assertUnprocessable();
-        $this->assertSame(0, CourseOffering::count());
-        $this->assertSame(0, DB::table('course_offering_levels')->count());
-        $course->eligibletutors()->attach(Tutor::pluck('id'));
-        $this->postJson('/api/course/offering', $payload)->assertCreated();
-        $offering = CourseOffering::with('classes.academicGroups')->sole();
-        $this->assertCount(6, $offering->classes->where('class_type', 'lecture')->sole()->academicGroups);
-        $this->assertSame(2, $offering->courseOfferingLevels()->count());
-        $this->postJson('/api/course/offering', $payload)->assertConflict();
-        $this->assertSame(1, CourseOffering::count());
     }
 
     public function test_student_enrolment_prevents_other_groups_and_other_intakes_atomically(): void
     {
         $first = $this->programme();
         $second = $this->programme(['code' => 'RSE', 'name' => 'Second']);
-        $this->postJson('/api/programme/students', ['academic_group_id' => $first['academic_groups'][0]['id'],
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $first['academic_groups'][0]['id'],
             'student_numbers' => ['270001']])->assertOk();
-        $this->postJson('/api/programme/students', ['academic_group_id' => $first['academic_groups'][1]['id'],
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $first['academic_groups'][1]['id'],
             'student_numbers' => ['NEW', '270001']])->assertConflict();
         $this->assertFalse(Student::where('student_number', 'NEW')->exists());
-        $this->postJson('/api/programme/students', ['academic_group_id' => $second['academic_groups'][0]['id'],
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $second['academic_groups'][0]['id'],
             'student_numbers' => ['NEW', '270001']])->assertUnprocessable();
         $this->assertSame(1, DB::table('student_group')->count());
-    }
-
-    public function test_course_requires_offering_and_admin_permissions_are_preserved(): void
-    {
-        $this->postJson('/api/course', ['code' => 'CATALOG', 'name' => 'Catalog only', 'faculty_code' => 'FOCS'])
-            ->assertUnprocessable()->assertJsonValidationErrors('offering', 'data.errors');
-        $this->assertFalse(Course::where('code', 'CATALOG')->exists());
-        Course::create(['code' => 'CATALOG', 'name' => 'Existing', 'faculty_id' => Faculty::first()->id]);
-        $this->postJson('/api/programme', ['code' => 'BAD'])->assertUnprocessable();
-        $this->postJson('/api/course/offering', ['code' => 'CATALOG'])->assertUnprocessable();
-        $this->postJson('/api/programme/students', ['student_numbers' => []])->assertUnprocessable();
-        DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'student']);
-        foreach (['/api/programme', '/api/course', '/api/course/offering', '/api/programme/students'] as $url) {
-            $this->postJson($url, [])->assertForbidden();
-        }
-        $this->withToken('invalid')->postJson('/api/programme', [])->assertUnauthorized();
     }
 
     public function test_scheduled_groups_cannot_silently_change_enrolment_or_course_load(): void
     {
         $programme = $this->programme();
         $config = $this->offering($programme['academic_groups']);
-        $this->postJson('/api/course', ['code' => 'SCHEDULED', 'name' => 'Scheduled', 'faculty_code' => 'FOCS', 'offering' => $config])->assertCreated();
+        $this->createCourseWithStaff(['code' => 'SCHEDULED', 'name' => 'Scheduled', 'faculty_code' => 'FOCS', 'offering' => $config])->assertCreated();
         $students = ['academic_group_id' => $programme['academic_groups'][0]['id'], 'student_numbers' => ['270001']];
-        $this->postJson('/api/programme/students', $students)->assertOk();
+        $this->postJson('/api/academic-groups/students', $students)->assertOk();
         $offering = CourseOffering::with('classes')->sole();
         $timetable = DB::table('timetables')->insertGetId(['academic_term_id' => $offering->academic_term_id, 'version' => 1, 'status' => 'draft']);
         $venue = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => 'HALL', 'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
         DB::table('timetable_slots')->insert(['timetable_id' => $timetable,
             'class_id' => $offering->classes->where('class_type', 'lecture')->sole()->id, 'venue_id' => $venue,
             'day_of_week' => 1, 'start_time' => '08:00', 'end_time' => '10:00', 'is_locked' => false]);
-        $this->postJson('/api/programme/students', $students)->assertOk()->assertJsonPath('data.added_count', 0);
-        $this->postJson('/api/programme/students', array_replace($students, ['student_numbers' => ['NEW']]))->assertConflict();
+        $this->postJson('/api/academic-groups/students', $students)->assertOk()->assertJsonPath('data.added_count', 0);
+        $this->postJson('/api/academic-groups/students', array_replace($students, ['student_numbers' => ['NEW']]))->assertConflict();
         $this->assertFalse(Student::where('student_number', 'NEW')->exists());
-        $this->postJson('/api/course', ['code' => 'NEWCOURSE', 'name' => 'New', 'faculty_code' => 'FOCS', 'offering' => $config])->assertConflict();
-        $this->assertFalse(Course::where('code', 'NEWCOURSE')->exists());
+        $this->createCourseWithStaff(['code' => 'NEWCOURSE', 'name' => 'New', 'faculty_code' => 'FOCS', 'offering' => $config])->assertConflict();
+        $this->assertTrue(Course::where('code', 'NEWCOURSE')->exists());
     }
 
     public function test_disabled_components_and_half_hour_durations(): void
@@ -344,132 +733,76 @@ class AcademicSetupApiTest extends TestCase
         $config = array_replace($this->offering($programme['academic_groups']), [
             'lecture_hours' => 0, 'tutorial_hours' => 0, 'practical_hours' => 1.5, 'lecturer' => null, 'tutors' => ['9001'],
         ]);
-        $this->postJson('/api/course', ['code' => 'LABONLY', 'name' => 'Lab', 'faculty_code' => 'FOCS', 'offering' => $config])
+        $this->createCourseWithStaff(['code' => 'LABONLY', 'name' => 'Lab', 'faculty_code' => 'FOCS', 'offering' => $config])
             ->assertCreated()->assertJsonCount(1, 'data.offering.classes')
             ->assertJsonPath('data.offering.classes.0.class_type', 'practical')
             ->assertJsonPath('data.offering.classes.0.hours', 1.5);
         $this->assertSame(90, CourseOffering::first()->classes()->sole()->duration_minutes);
     }
 
-    public function test_programme_list_returns_faculty_curriculum_offerings_and_term_group_counts(): void
+    public function test_programme_list_returns_faculty_and_student_and_group_counts(): void
     {
         $programme = $this->programme(['group_count' => 2]);
-        $this->postJson('/api/course', ['code' => 'DS101', 'name' => 'Data Science', 'faculty_code' => 'FOCS',
+        $this->createCourseWithStaff(['code' => 'DS101', 'name' => 'Data Science', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
-        $this->postJson('/api/programme/students', ['academic_group_id' => $programme['academic_groups'][0]['id'],
+        $this->postJson('/api/academic-groups/students', ['academic_group_id' => $programme['academic_groups'][0]['id'],
             'student_numbers' => ['270001', '270002']])->assertOk();
         // The same level can have another intake in a different teaching term.
         $model = Programme::where('code', 'RDS')->sole();
         $cohort = $model->cohorts()->create(['intake_code' => '202602']);
-        AcademicGroup::create(['cohort_id' => $cohort->id, 'academic_level_id' => $model->academicLevels()->sole()->id,
+        AcademicGroup::create(['cohort_id' => $cohort->id, 'academic_level_id' => $model->academicLevels()->where('year_number', 2)->where('semester_number', 3)->sole()->id,
             'academic_term_id' => AcademicTerm::where('code', '202705')->sole()->id, 'group_number' => 1]);
         Faculty::create(['code' => 'FOET', 'name' => 'Engineering']);
         $this->programme(['code' => 'REE', 'name' => 'Engineering', 'faculty_code' => 'FOET']);
 
         $this->getJson('/api/programme')->assertOk()->assertJsonCount(2, 'data.programmes');
         $response = $this->getJson('/api/programme?faculty=FOCS')->assertOk()
-            ->assertJsonCount(1, 'data.programmes')->assertJsonPath('message', 'Programmes retrieved successfully.')
-            ->assertJsonPath('data.programmes.0.code', 'RDS')->assertJsonPath('data.programmes.0.faculty.code', 'FOCS')
-            ->assertJsonCount(2, 'data.programmes.0.cohorts')
-            ->assertJsonPath('data.programmes.0.cohorts.0.total_students', 2)
-            ->assertJsonPath('data.programmes.0.cohorts.1.total_students', 0)
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_level', 'RDS2S3')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.year', 2)
-            ->assertJsonPath('data.programmes.0.academic_levels.0.semester', 3)
-            ->assertJsonPath('data.programmes.0.academic_levels.0.courses.0.code', 'DS101')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.courses.0.requirement_type', 'compulsory')
-            ->assertJsonCount(3, 'data.programmes.0.academic_levels.0.academic_groups')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_groups.0.total_students', 2)
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_groups.1.total_students', 0)
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_groups.2.intake_code', '202602')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_groups.2.term', '202705')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.academic_groups.0.start_date', '2027-01-18')
-            ->assertJsonPath('data.programmes.0.academic_levels.0.course_offerings.0.offering_code', '202701-DS101');
+            ->assertJsonCount(1, 'data.programmes')
+            ->assertJsonPath('status', 200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', 'Programmes retrieved successfully.');
+        $this->assertSame([[
+            'id' => $model->id,
+            'code' => 'RDS',
+            'name' => 'Degree in Data Science',
+            'faculty' => [
+                'code' => 'FOCS',
+                'name' => 'Computing',
+            ],
+            'total_students' => 2,
+            'total_groups' => 3,
+        ]], $response->json('data.programmes'));
         $this->assertStringNotContainsString('student_number', $response->getContent());
         $this->assertStringNotContainsString('created_at', $response->getContent());
-    }
 
-    public function test_add_level_reuses_intake_and_preserves_existing_level_courses_and_classes(): void
-    {
-        $faculty = Faculty::first();
-        $old = Course::create(['code' => 'OLD101', 'name' => 'Old course', 'faculty_id' => $faculty->id]);
-        $new = Course::create(['code' => 'NEW101', 'name' => 'New course', 'faculty_id' => $faculty->id]);
-        $programme = $this->programme(['course_codes' => ['OLD101']]);
-        $old->eligibletutors()->attach(Tutor::pluck('id'));
-        $this->postJson('/api/course/offering', ['code' => 'OLD101'] + $this->offering($programme['academic_groups']))->assertCreated();
-        $classCount = DB::table('classes')->count();
-        $request = ['year' => 2, 'semester' => 2, 'term' => '202701', 'intake_code' => '202601',
-            'group_count' => 5, 'course_codes' => ['NEW101']];
-        $this->postJson('/api/programme/RDS/academic-level', $request)->assertCreated()
-            ->assertJsonPath('data.academic_level', 'RDS2S2')->assertJsonPath('data.year', 2)
-            ->assertJsonPath('data.semester', 2)->assertJsonPath('data.term', '202701')
-            ->assertJsonPath('data.cohort.id', $programme['cohort']['id'])
-            ->assertJsonPath('data.compulsory_courses', ['NEW101'])
-            ->assertJsonCount(5, 'data.academic_groups')
-            ->assertJsonPath('data.academic_groups.4.academic_group', 'RDS2S2G5');
-        $model = Programme::where('code', 'RDS')->sole();
-        $this->assertSame(1, $model->cohorts()->count());
-        $this->assertSame(2, $model->academicLevels()->count());
-        $oldLevel = $model->academicLevels()->where('semester_number', 3)->sole();
-        $newLevel = $model->academicLevels()->where('semester_number', 2)->sole();
-        $this->assertSame(['OLD101'], $oldLevel->courses()->pluck('code')->all());
-        $this->assertSame(['NEW101'], $newLevel->courses()->pluck('code')->all());
-        $this->assertSame(5, $oldLevel->academicGroups()->count());
-        $this->assertSame($classCount, DB::table('classes')->count());
-        $this->assertSame(0, $new->courseOfferings()->count());
-    }
-
-    public function test_level_duplicate_guards_and_reuse_in_other_terms_or_intakes(): void
-    {
-        Course::create(['code' => 'FIRST', 'name' => 'First', 'faculty_id' => Faculty::first()->id]);
-        Course::create(['code' => 'SECOND', 'name' => 'Second', 'faculty_id' => Faculty::first()->id]);
-        $programme = $this->programme();
-        $url = '/api/programme/RDS/academic-level';
-        $request = ['year' => 2, 'semester' => 2, 'term' => '202701', 'intake_code' => '202601', 'group_count' => 2, 'course_codes' => ['FIRST']];
-        $this->postJson($url, $request)->assertCreated();
-        $count = AcademicGroup::count();
-        $this->postJson($url, $request)->assertConflict();
-        $this->assertSame($count, AcademicGroup::count());
-        $this->postJson($url, array_replace($request, ['intake_code' => 'SHOULD-NOT-EXIST', 'course_codes' => ['SECOND']]))->assertConflict();
-        $model = Programme::where('code', 'RDS')->sole();
-        $this->assertFalse($model->cohorts()->where('intake_code', 'SHOULD-NOT-EXIST')->exists());
-        $this->postJson($url, array_replace($request, ['term' => '202705']))->assertCreated()
-            ->assertJsonPath('data.cohort.id', $programme['cohort']['id']);
-        $this->postJson($url, array_replace($request, ['intake_code' => '202602']))->assertCreated()
-            ->assertJsonPath('data.cohort.intake_code', '202602');
-        $this->assertSame(2, $model->academicLevels()->count());
-        $this->assertSame(2, $model->cohorts()->count());
-        $this->assertSame($count + 4, AcademicGroup::count());
-    }
-
-    public function test_academic_level_input_validation_and_admin_access(): void
-    {
-        Course::create(['code' => 'FIRST', 'name' => 'First', 'faculty_id' => Faculty::first()->id]);
-        $this->programme();
-        $url = '/api/programme/RDS/academic-level';
-        $request = ['year' => 2, 'semester' => 2, 'term' => '202701', 'intake_code' => '202601', 'group_count' => 2, 'course_codes' => ['FIRST']];
-        foreach ([['year' => 0], ['semester' => 11], ['group_count' => 0], ['term' => 'MISSING'],
-            ['course_codes' => ['MISSING']], ['course_codes' => ['FIRST', 'FIRST']], ['course_codes' => 'FIRST'], ['intake_code' => '']] as $invalid) {
-            $this->postJson($url, array_replace($request, $invalid))->assertUnprocessable();
-        }
-        $this->postJson('/api/programme/UNKNOWN/academic-level', $request)->assertNotFound()
-            ->assertJsonPath('message', 'Programme not found.');
-        $this->assertSame(1, Programme::where('code', 'RDS')->sole()->academicLevels()->count());
-        $this->assertSame(5, AcademicGroup::count());
-        DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'student']);
-        $this->postJson($url, $request)->assertForbidden();
-        $this->withToken('invalid')->postJson($url, $request)->assertUnauthorized();
-    }
-
-    public function test_programme_creation_only_creates_the_programme(): void
-    {
-        $this->postJson('/api/programme', ['code' => 'RSD', 'name' => 'Software', 'faculty_code' => 'FOCS'])
-            ->assertCreated()->assertJsonPath('message', 'Programme created successfully.')
-            ->assertJsonPath('data.programme.code', 'RSD');
-        $this->assertSame(1, Programme::count());
-        $this->assertSame(0, DB::table('cohorts')->count());
-        $this->assertSame(0, DB::table('academic_levels')->count());
-        $this->assertSame(0, AcademicGroup::count());
+        $detail = $this->getJson('/api/programme/rds')->assertOk()
+            ->assertJsonPath('status', 200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', 'Programme retrieved successfully.')
+            ->assertJsonPath('data.programme.id', $model->id)
+            ->assertJsonPath('data.programme.code', 'RDS')
+            ->assertJsonPath('data.programme.name', 'Degree in Data Science')
+            ->assertJsonPath('data.programme.faculty.code', 'FOCS')
+            ->assertJsonPath('data.programme.total_students', 2)
+            ->assertJsonPath('data.programme.total_groups', 3)
+            ->assertJsonCount(2, 'data.programme.cohorts')
+            ->assertJsonPath('data.programme.cohorts.0.total_students', 2)
+            ->assertJsonPath('data.programme.cohorts.1.total_students', 0)
+            ->assertJsonPath('data.programme.academic_levels.5.academic_level', 'RDS2S3')
+            ->assertJsonPath('data.programme.academic_levels.5.year', 2)
+            ->assertJsonPath('data.programme.academic_levels.5.semester', 3)
+            ->assertJsonPath('data.programme.academic_levels.5.courses.0.code', 'DS101')
+            ->assertJsonPath('data.programme.academic_levels.5.courses.0.requirement_type', 'compulsory')
+            ->assertJsonCount(3, 'data.programme.academic_levels.5.academic_groups')
+            ->assertJsonPath('data.programme.academic_levels.5.academic_groups.0.total_students', 2)
+            ->assertJsonPath('data.programme.academic_levels.5.academic_groups.1.total_students', 0)
+            ->assertJsonPath('data.programme.academic_levels.5.academic_groups.2.intake_code', '202602')
+            ->assertJsonPath('data.programme.academic_levels.5.academic_groups.2.term', '202705')
+            ->assertJsonPath('data.programme.academic_levels.5.academic_groups.0.start_date', '2027-01-18')
+            ->assertJsonPath('data.programme.academic_levels.5.course_offerings.0.offering_code', '202701-DS101');
+        $this->assertStringNotContainsString('student_number', $detail->getContent());
+        $this->assertStringNotContainsString('created_at', $detail->getContent());
+        $this->getJson('/api/programme/MISSING')->assertNotFound();
     }
 
     public function test_level_code_course_creation_shares_lecture_and_distributes_across_all_three_tutors(): void
@@ -477,15 +810,15 @@ class AcademicSetupApiTest extends TestCase
         $first = $this->programme(['code' => 'RSD']);
         $this->programme(['code' => 'RIS', 'name' => 'Security']);
         // The same level also has groups in another term, which must stay outside this offering.
-        $this->postJson('/api/programme/RSD/academic-level', ['year' => 2, 'semester' => 3,
+        $this->postJson('/api/term-setup/groups', ['academic_level' => 'RSD2S3',
             'term' => '202705', 'intake_code' => '202601', 'group_count' => 2])->assertCreated();
         $payload = ['code' => 'BMDS1003', 'name' => 'Data Science', 'faculty_code' => 'FOCS', 'offering' => [
             'term' => '202701', 'academic_level' => ['RSD2S3', 'RIS2S3'],
             'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 2,
             'lecturer' => '8787', 'tutors' => ['8787', '9001', '9002'],
         ]];
-        $this->postJson('/api/course', $payload)->assertCreated()
-            ->assertJsonPath('data.offering.staff_assigned', true)
+        $this->createCourseWithStaff($payload)->assertCreated()
+            ->assertJsonPath('data.offering.staff_assigned', false)
             ->assertJsonPath('data.offering.academic_level', ['RIS2S3', 'RSD2S3'])
             ->assertJsonCount(21, 'data.offering.classes');
         $offering = CourseOffering::with(['classes.academicGroups', 'course'])->sole();
@@ -503,30 +836,10 @@ class AcademicSetupApiTest extends TestCase
         $this->assertSame(3, $offering->course->eligibletutors()->count());
     }
 
-    public function test_invalid_level_code_requests_roll_back_new_course_and_eligibility(): void
-    {
-        $programme = $this->programme(['group_count' => 1]);
-        $valid = array_replace($this->offering($programme['academic_groups']), ['tutors' => ['9001']]);
-        $invalidInputs = [
-            ['academic_level' => ['RDS2S3', 'MISSING']],
-            ['academic_level' => ['RDS2S3', 'RDS2S3']],
-            ['academic_level' => []], ['academic_level' => 'RDS2S3'],
-            ['term' => '202705'], ['tutors' => ['8787', '9001', '9002']],
-            ['academic_group_ids' => [$programme['academic_groups'][0]['id']]],
-        ];
-        foreach ($invalidInputs as $invalid) {
-            $this->postJson('/api/course', ['code' => 'INVALID', 'name' => 'Invalid', 'faculty_code' => 'FOCS',
-                'offering' => array_replace($valid, $invalid)])->assertUnprocessable();
-            $this->assertFalse(Course::where('code', 'INVALID')->exists());
-            $this->assertSame(0, CourseOffering::count());
-            $this->assertSame(0, DB::table('course_tutor')->count());
-        }
-    }
-
     public function test_generation_pipeline_preserves_and_revalidates_a_locked_slot(): void
     {
         $programme = $this->programme(['group_count' => 2]);
-        $this->postJson('/api/course', ['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
+        $this->createCourseWithStaff(['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
         foreach (['hall', 'classroom', 'lab'] as $type) {
             DB::table('venues')->insert(['faculty_id' => Faculty::first()->id, 'code' => strtoupper($type),
@@ -551,10 +864,64 @@ class AcademicSetupApiTest extends TestCase
         $this->assertSame(2, DB::table('timetables')->count());
     }
 
+    public function test_timetable_generation_auto_creates_missing_offerings_with_shared_lecture_and_group_class_codes(): void
+    {
+        $this->postJson('/api/course', [
+            'code' => 'BMCS2053', 'name' => 'OOAD', 'faculty_code' => 'FOCS',
+            'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 2,
+        ])->assertCreated();
+        $this->postJson('/api/course', [
+            'code' => 'BMCS2063', 'name' => 'DSA', 'faculty_code' => 'FOCS',
+            'lecture_hours' => 2, 'tutorial_hours' => 1, 'practical_hours' => 0,
+        ])->assertCreated();
+
+        $this->programme(['code' => 'RSD', 'name' => 'Software', 'year' => 3, 'semester' => 2, 'group_count' => 2,
+            'academic_levels' => [['year' => 3, 'semester' => 2, 'course_codes' => ['BMCS2053', 'BMCS2063']]]]);
+        $this->programme(['code' => 'RIS', 'name' => 'Security', 'year' => 3, 'semester' => 2, 'group_count' => 1,
+            'academic_levels' => [['year' => 3, 'semester' => 2, 'course_codes' => ['BMCS2053']]]]);
+
+        $this->postJson('/api/course/eligibility', ['course_code' => 'BMCS2053', 'tutor_numbers' => ['8787', '9001', '9002']])->assertOk();
+        $this->postJson('/api/course/eligibility', ['course_code' => 'BMCS2063', 'tutor_numbers' => ['8787', '9001']])->assertOk();
+
+        foreach (['hall', 'classroom', 'lab'] as $type) {
+            DB::table('venues')->insert(['faculty_id' => Faculty::first()->id, 'code' => strtoupper($type),
+                'venue_type' => $type, 'capacity' => 100, 'access_type' => 'all']);
+        }
+
+        $this->assertSame(0, CourseOffering::count());
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])
+            ->assertCreated()
+            ->assertJsonPath('data.scheduled_sessions', 8);
+
+        $shared = CourseOffering::with(['academicLevels', 'classes.academicGroups'])->where('offering_code', '202701-BMCS2053')->sole();
+        $this->assertCount(2, $shared->academicLevels);
+        $this->assertNotNull($shared->staff_assigned_at);
+        $sharedCodes = $shared->classes->pluck('class_code')->sort()->values()->all();
+        $this->assertSame([
+            'BMCS2053-L01',
+            'BMCS2053-P-RIS3S2G1',
+            'BMCS2053-P-RSD3S2G1',
+            'BMCS2053-P-RSD3S2G2',
+            'BMCS2053-T-RIS3S2G1',
+            'BMCS2053-T-RSD3S2G1',
+            'BMCS2053-T-RSD3S2G2',
+        ], $sharedCodes);
+        $this->assertCount(3, $shared->classes->where('class_type', 'lecture')->sole()->academicGroups);
+
+        $single = CourseOffering::with('classes')->where('offering_code', '202701-BMCS2063')->sole();
+        $this->assertSame(['BMCS2063-L01', 'BMCS2063-T-RSD3S2G1', 'BMCS2063-T-RSD3S2G2'],
+            $single->classes->pluck('class_code')->sort()->values()->all());
+
+        // Regenerating reuses the auto-created offerings instead of duplicating them.
+        \Illuminate\Support\Facades\Cache::store('array')->flush();
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])->assertCreated();
+        $this->assertSame(2, CourseOffering::count());
+    }
+
     public function test_generation_does_not_persist_a_partial_draft_when_no_venue_fits(): void
     {
         $programme = $this->programme(['group_count' => 2]);
-        $this->postJson('/api/course', ['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
+        $this->createCourseWithStaff(['code' => 'GEN101', 'name' => 'Generator', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
         $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RDS2S3'])->assertConflict();
         $this->assertSame(0, DB::table('timetables')->count());
@@ -565,7 +932,7 @@ class AcademicSetupApiTest extends TestCase
     {
         $this->travelTo(\Carbon\Carbon::parse('2026-11-18 09:00:00'));
         $programme = $this->programme(['group_count' => 2]);
-        $this->postJson('/api/course', ['code' => 'REPLACE101', 'name' => 'Replacement', 'faculty_code' => 'FOCS',
+        $this->createCourseWithStaff(['code' => 'REPLACE101', 'name' => 'Replacement', 'faculty_code' => 'FOCS',
             'offering' => $this->offering($programme['academic_groups'])])->assertCreated();
         // This focused schema otherwise loads only core timetable tables.
         Schema::create('academic_holidays', function ($table) {
@@ -628,9 +995,19 @@ class AcademicSetupApiTest extends TestCase
         $this->getJson('/api/programme')->assertOk()->assertJsonPath('data.programmes', []);
         $faculty = Faculty::create(['code' => 'EMPTY', 'name' => 'Empty']);
         $this->getJson('/api/programme?faculty=EMPTY')->assertOk()->assertJsonPath('data.programmes', []);
-        Programme::create(['code' => 'BARE', 'name' => 'No academic structure yet', 'faculty_id' => $faculty->id]);
-        $this->getJson('/api/programme?faculty=EMPTY')->assertOk()
-            ->assertJsonPath('data.programmes.0.cohorts', [])->assertJsonPath('data.programmes.0.academic_levels', []);
+        $bare = Programme::create(['code' => 'BARE', 'name' => 'No academic structure yet', 'faculty_id' => $faculty->id]);
+        $bareResponse = $this->getJson('/api/programme?faculty=EMPTY')->assertOk();
+        $this->assertSame([[
+            'id' => $bare->id,
+            'code' => 'BARE',
+            'name' => 'No academic structure yet',
+            'faculty' => [
+                'code' => 'EMPTY',
+                'name' => 'Empty',
+            ],
+            'total_students' => 0,
+            'total_groups' => 0,
+        ]], $bareResponse->json('data.programmes'));
         foreach (['MISSING', '', '%5B%5D'] as $invalid) {
             $this->getJson('/api/programme?faculty='.$invalid)->assertUnprocessable();
         }

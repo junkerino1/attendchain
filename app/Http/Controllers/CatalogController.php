@@ -13,7 +13,6 @@ use App\Models\AcademicTerm;
 use App\Models\Faculty;
 use App\Models\Tutor;
 use App\Models\User;
-use App\Services\Timetable\CourseOfferingSetup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -100,7 +99,7 @@ class CatalogController extends Controller
         return response()->json(['message' => 'Tutors retrieved successfully.', 'tutors' => $query->get(['id', 'user_id', 'staff_number', 'faculty_id'])]);
     }
 
-    /** List courses, with the lecture tutor's name for an optional selected term. */
+    /** List courses with lecture tutor name and distinct enrolled student count (optionally scoped by term). */
     public function courses(Request $request): JsonResponse
     {
         $input = $request->validate([
@@ -112,39 +111,42 @@ class CatalogController extends Controller
             $query->whereHas('faculty', fn ($faculty) => $faculty->where('code', $input['faculty']));
         }
 
-        if (isset($input['term'])) {
-            // Load lecture assignments in batches; tutorials and practicals do not identify the lecturer.
-            // Count distinct members of the offering's class groups in this term.
-            // The same student can attend a lecture, tutorial and practical, but counts only once.
-            $studentCounts = DB::table('course_offerings as offerings')
-                ->join('academic_terms as terms', 'terms.id', '=', 'offerings.academic_term_id')
-                ->join('classes', 'classes.course_offering_id', '=', 'offerings.id')
-                ->join('class_groups', 'class_groups.class_id', '=', 'classes.id')
-                ->join('student_group as memberships', 'memberships.academic_group_id', '=', 'class_groups.academic_group_id')
-                ->whereColumn('memberships.academic_term_id', 'offerings.academic_term_id')
-                ->where('terms.code', $input['term'])
-                ->groupBy('offerings.course_id')
-                ->selectRaw('offerings.course_id, COUNT(DISTINCT memberships.student_id) as total_students');
-            $query->leftJoinSub($studentCounts, 'enrollment_counts', 'enrollment_counts.course_id', '=', 'courses.id')
-                ->select('courses.*')->selectRaw('COALESCE(enrollment_counts.total_students, 0) as total_students');
+        // Count distinct members of the offering's class groups (scoped to the requested term when provided).
+        // The same student can attend a lecture, tutorial and practical, but counts only once.
+        $studentCounts = DB::table('course_offerings as offerings')
+            ->join('academic_terms as terms', 'terms.id', '=', 'offerings.academic_term_id')
+            ->join('classes', 'classes.course_offering_id', '=', 'offerings.id')
+            ->join('class_groups', 'class_groups.class_id', '=', 'classes.id')
+            ->join('student_group as memberships', 'memberships.academic_group_id', '=', 'class_groups.academic_group_id')
+            ->whereColumn('memberships.academic_term_id', 'offerings.academic_term_id')
+            ->when(isset($input['term']), fn ($q) => $q->where('terms.code', $input['term']))
+            ->groupBy('offerings.course_id')
+            ->selectRaw('offerings.course_id, COUNT(DISTINCT memberships.student_id) as total_students');
+        $query->leftJoinSub($studentCounts, 'enrollment_counts', 'enrollment_counts.course_id', '=', 'courses.id')
+            ->select('courses.*')->selectRaw('COALESCE(enrollment_counts.total_students, 0) as total_students');
 
-            $query->with(['courseOfferings' => fn ($offerings) => $offerings
-                ->whereHas('academicTerm', fn ($term) => $term->where('code', $input['term']))
-                ->orderBy('id')
-                ->with(['classes' => fn ($classes) => $classes->where('class_type', 'lecture')
-                    ->orderBy('id')->with('tutor.user:id,name')])]);
-        }
+        $query->with(['courseOfferings' => function ($offerings) use ($input): void {
+            if (isset($input['term'])) {
+                $offerings->whereHas('academicTerm', fn ($term) => $term->where('code', $input['term']))
+                    ->orderBy('id');
+            } else {
+                $offerings->orderByDesc(
+                    AcademicTerm::select('start_date')->whereColumn('academic_terms.id', 'course_offerings.academic_term_id')
+                )->orderByDesc('id');
+            }
+            $offerings->with(['classes' => fn ($classes) => $classes->where('class_type', 'lecture')
+                ->orderBy('id')->with('tutor.user:id,name')]);
+        }]);
 
-        $courses = $query->get()->map(function (Course $course) use ($input): array {
-            // Without a term, leave the name empty rather than mixing assignments across semesters.
-            // Multiple offerings use the first assigned lecture in offering/class ID order.
-            $lecture = isset($input['term']) ? $course->courseOfferings
+        $courses = $query->get()->map(function (Course $course): array {
+            // Multiple offerings use the first assigned lecture in offering/class ID order (newest term first when unfiltered).
+            $lecture = $course->courseOfferings
                 ->flatMap(fn ($offering) => $offering->classes)
-                ->first(fn ($class) => $class->tutor !== null) : null;
+                ->first(fn ($class) => $class->tutor !== null);
             $data = $course->toArray();
             unset($data['course_offerings']);
             $data['lecturer'] = $lecture?->tutor?->name;
-            $data['total_students'] = isset($input['term']) ? (int) $course->total_students : null;
+            $data['total_students'] = (int) $course->total_students;
 
             return $data;
         });
@@ -155,6 +157,7 @@ class CatalogController extends Controller
     public function storeTutor(Request $request): JsonResponse
     {
         $input = $request->validate([
+            'term' => ['prohibited'], 'offering' => ['prohibited'],
             'staff_number' => ['required', 'string', 'max:30', 'unique:tutors,staff_number'],
             'faculty_code' => ['required', 'string', 'exists:faculties,code'],
             'user_id' => ['nullable', 'integer', 'unique:tutors,user_id', 'exists:users,id,role,tutor'],
@@ -164,9 +167,11 @@ class CatalogController extends Controller
         $tutor = DB::transaction(function () use ($input): Tutor {
             if (! isset($input['user_id'])) {
                 // Preserve the name for a tutor who has yet to receive a login.
-                $user = User::create([
+                $user = new User([
                     'name' => $input['name'],
                     'email' => 'tutor-'.bin2hex(random_bytes(16)).'@profiles.invalid',
+                    // Satisfy the account schema without providing a usable/shared default password.
+                    'password' => bin2hex(random_bytes(32)),
                 ]);
                 $user->forceFill(['role' => 'tutor', 'status' => 'pending'])->save();
                 $input['user_id'] = $user->id;
@@ -179,24 +184,4 @@ class CatalogController extends Controller
         return response()->json(['message' => 'Tutor created successfully.', 'tutor' => $tutor], 201);
     }
 
-    /** Create a course and its required, fully staffed term offering in one transaction. */
-    public function storeCourse(Request $request, CourseOfferingSetup $setup): JsonResponse
-    {
-        $input = $request->validate([
-            'code' => ['required', 'string', 'max:30', 'unique:courses,code'],
-            'faculty_code' => ['required', 'string', 'max:20', 'exists:faculties,code'],
-            'name' => ['required', 'string', 'max:255'],
-            'offering' => ['required', 'array'],
-        ]);
-        $data = DB::transaction(function () use ($input, $setup): array {
-            $course = Course::create(['code' => $input['code'], 'name' => $input['name'],
-                'faculty_id' => Faculty::where('code', $input['faculty_code'])->firstOrFail()->id]);
-            $offering = $setup->create($course, $input['offering'], true);
-
-            return ['course' => $course->load('faculty:id,code,name'),
-                'offering' => $setup->response($offering)];
-        });
-
-        return response()->json(['message' => 'Course created successfully.'] + $data, 201);
-    }
 }

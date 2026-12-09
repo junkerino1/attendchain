@@ -14,7 +14,11 @@ class HolidayValidation extends AbstractTimetableConstraint
     public function validate(TimetableContext $context): ?string
     {
         if (! $context instanceof DatedTimetableContext) return 'Holiday validation requires a dated context.';
-        return AcademicHoliday::where('academic_term_id', $context->termId)
-            ->whereDate('date', $context->start->toDateString())->exists() ? 'This date is a holiday.' : null;
+        $holiday = $context->holidays !== null
+            ? $context->holidays->contains(fn ($day) => $day->academic_term_id === $context->termId
+                && $day->date->toDateString() === $context->start->toDateString())
+            : AcademicHoliday::where('academic_term_id', $context->termId)
+                ->whereDate('date', $context->start->toDateString())->exists();
+        return $holiday ? 'This date is a holiday.' : null;
     }
 }
