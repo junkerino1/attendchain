@@ -18,7 +18,15 @@ class OpenAttendanceRequest extends FormRequest
 
     public function rules(): array
     {
-        return ['actor_user_id' => ['prohibited'], 'student_id' => ['prohibited'],
-            'opened_at' => ['prohibited'], 'late_deadline_at' => ['prohibited'], 'pin' => ['prohibited']];
+        return [
+            'actor_user_id' => ['prohibited'],
+            'student_id' => ['prohibited'],
+            'opened_at' => ['prohibited'],
+            'late_deadline_at' => ['prohibited'],
+            'pin' => ['prohibited'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'geofence_radius_meters' => ['nullable', 'integer', 'between:1,5000'],
+        ];
     }
 }

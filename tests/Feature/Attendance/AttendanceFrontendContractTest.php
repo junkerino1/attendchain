@@ -15,7 +15,11 @@ class AttendanceFrontendContractTest extends AttendanceTestCase
         $this->actingAs($this->tutor)->getJson($this->api('/'.$this->session->id))->assertOk()
             ->assertJsonPath('data.starts_at', '2026-12-06T02:00:00+00:00')
             ->assertJsonPath('data.course_name', 'Course')->assertJsonPath('data.venue_code', 'M2V')
-            ->assertJsonPath('data.capabilities.open', true)->assertJsonCount(1, 'data.eligible_students');
+            ->assertJsonPath('data.capabilities.open', true)
+            ->assertJsonPath('data.capabilities.cancel', true)
+            ->assertJsonPath('data.class_location.configured', false)
+            ->assertJsonPath('data.class_location.radius_meters', 50)
+            ->assertJsonCount(1, 'data.eligible_students');
         $this->assertSame(0, AttendanceWindow::count());
         $this->assertSame(0, AttendanceRecord::count());
     }
@@ -23,8 +27,11 @@ class AttendanceFrontendContractTest extends AttendanceTestCase
     public function test_student_never_receives_eligible_class_roster_or_tutor_write_permissions(): void
     {
         $response = $this->actingAs($this->student)->getJson($this->api('/'.$this->session->id))->assertOk()
-            ->assertJsonPath('data.capabilities.open', false)->assertJsonPath('data.capabilities.manual', false);
+            ->assertJsonPath('data.capabilities.open', false)
+            ->assertJsonPath('data.capabilities.manual', false)
+            ->assertJsonPath('data.capabilities.cancel', false);
         $this->assertArrayNotHasKey('eligible_students', $response->json('data'));
+        $this->assertArrayNotHasKey('class_location', $response->json('data'));
     }
 
     public function test_session_filters_and_dynamic_term_context_are_server_calculated(): void
@@ -44,8 +51,19 @@ class AttendanceFrontendContractTest extends AttendanceTestCase
         $this->open();
         $response = $this->actingAs($this->tutor)->getJson($this->api('/'.$this->session->id.'/credentials'))
             ->assertOk()->assertJsonPath('data.session_id', $this->session->id)
-            ->assertJsonPath('data.pin_expires_at', '2026-12-06T04:00:00+00:00');
+            ->assertJsonPath('data.pin_expires_at', '2026-12-06T04:00:00+00:00')
+            ->assertJsonPath('data.attendance_code_expires_at', '2026-12-06T04:00:00+00:00')
+            ->assertJsonPath('data.self_service_mode', 'qr_jwt_only')
+            ->assertJsonPath('data.qr.token_type', 'JWT')
+            ->assertJsonPath('data.qr.algorithm', 'HS256')
+            ->assertJsonPath('data.qr.ttl_seconds', 30)
+            ->assertJsonPath('data.qr.rotation_seconds', 30);
         $this->assertMatchesRegularExpression('/^[0-9]{6}$/', $response->json('data.pin'));
+        $this->assertSame($response->json('data.pin'), $response->json('data.attendance_code'));
+        $qrToken = $response->json('data.qr.token');
+        $this->assertIsString($qrToken);
+        $this->assertSame($qrToken, $response->json('data.qr.credential'));
+        $this->assertCount(3, explode('.', $qrToken));
         $this->actingAs($this->student)->getJson($this->api('/'.$this->session->id.'/credentials'))->assertForbidden();
         CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
         $this->actingAs($this->tutor)->getJson($this->api('/'.$this->session->id))->assertOk()

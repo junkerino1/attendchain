@@ -17,6 +17,8 @@ class AttendanceCheckInFailure extends HttpException
         'INVALID_PIN_FORMAT' => [422, 'Please enter a valid six-digit attendance PIN.'],
         'INVALID_OR_EXPIRED_PIN' => [422, 'Invalid or expired attendance PIN. Please check with your tutor.'],
         'INVALID_QR' => [422, 'Invalid attendance QR code. Please scan the QR code provided by your tutor.'],
+        'QR_JWT_REQUIRED' => [422, 'Attendance code-only check-in is disabled. Please scan the live attendance QR code with your phone.'],
+        'MOBILE_DEVICE_REQUIRED' => [403, 'Attendance check-in is only permitted from a mobile phone. Laptop and desktop devices are not allowed.'],
         'EXPIRED_CREDENTIAL' => [422, 'This QR code has expired. Please scan the latest QR code.'],
         'ALREADY_RECORDED' => [409, 'Your attendance for this class has already been recorded.'],
         'NOT_ELIGIBLE' => [403, 'You are not eligible to check in for this attendance session.'],

@@ -4,6 +4,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\DTOs\Attendance\CheckInContext;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Attendance\AttendanceActionRequest;
 use App\Http\Requests\Attendance\AttendanceReportRequest;
@@ -12,6 +13,7 @@ use App\Http\Resources\AttendanceWindowResource;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
+use App\Services\Attendance\AttendanceDeviceGuard;
 use App\Services\Attendance\AttendanceLifecycleService;
 use App\Services\Attendance\AttendanceReportingService;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +22,19 @@ use Illuminate\Support\Facades\Gate;
 
 class AttendanceRecordApiController extends Controller
 {
+    /** @var array<int, string> */
+    private const RESTRICTED_CHANGE_KEYS = [
+        'is_flagged',
+        'flag_reasons',
+        'flag_details',
+        'check_in_ip',
+        'check_in_user_agent',
+        'check_in_latitude',
+        'check_in_longitude',
+        'check_in_location_accuracy_meters',
+        'distance_from_class_meters',
+    ];
+
     public function __construct(private readonly AttendanceLifecycleService $lifecycle,
         private readonly AttendanceReportingService $reports) {}
 
@@ -45,10 +60,14 @@ class AttendanceRecordApiController extends Controller
 
     public function checkIn(AttendanceActionRequest $request, ClassSession $session): JsonResponse
     {
+        app(AttendanceDeviceGuard::class)->assertPhone($request);
         $data = $request->validated();
+        $context = CheckInContext::fromRequest($request, $data);
 
         return response()->json((new AttendanceRecordResource($this->lifecycle->checkIn(
-            $request->user(), $session, $data['method'], $data['credential'])))->resolve($request), 201);
+            $request->user(), $session, $data['method'], $data['credential'], $context)))->resolve($request), 201)
+            ->header('Cache-Control', 'no-store, private')
+            ->header('Accept-CH', 'Sec-CH-UA-Mobile, Sec-CH-UA-Platform');
     }
 
     public function close(AttendanceActionRequest $request, ClassSession $session): JsonResponse
@@ -80,6 +99,22 @@ class AttendanceRecordApiController extends Controller
             $request->user(), $record, $data['outcome'], $data['reason'], $data['version'])))->resolve($request));
     }
 
+    public function cancel(AttendanceActionRequest $request, AttendanceRecord $record): JsonResponse
+    {
+        Gate::forUser($request->user())->authorize('update', $record);
+        $data = $request->validated();
+        $updated = $this->lifecycle->cancel(
+            $request->user(),
+            $record,
+            $data['reason'],
+            (int) $data['version'],
+            (bool) ($data['mark_absent'] ?? false),
+        );
+        $updated->load('student');
+
+        return response()->json((new AttendanceRecordResource($updated))->resolve($request));
+    }
+
     public function verify(Request $request, AttendanceRecord $record): JsonResponse
     {
         Gate::forUser($request->user())->authorize('verify', $record);
@@ -97,12 +132,18 @@ class AttendanceRecordApiController extends Controller
     public function changes(AttendanceReportRequest $request, AttendanceRecord $record): JsonResponse
     {
         Gate::forUser($request->user())->authorize('view', $record);
+        $canSeeFlags = in_array($request->user()?->getRawOriginal('role'), ['tutor', 'admin'], true);
+        $strip = static fn (?array $values): ?array => ($values === null || $canSeeFlags)
+            ? $values
+            : array_diff_key($values, array_flip(self::RESTRICTED_CHANGE_KEYS));
         $page = $record->changes()->orderByDesc('id')->paginate($request->integer('per_page', 20));
 
         return response()->json(['changes' => $page->getCollection()->map(fn ($event) => [
             'event_id' => $event->event_id, 'operation_id' => $event->operation_id, 'event_type' => $event->event_type,
             'actor_type' => $event->actor_type, 'actor_user_id' => $event->actor_user_id,
-            'before_values' => $event->before_values, 'after_values' => $event->after_values, 'reason' => $event->reason,
+            'before_values' => $strip(is_array($event->before_values) ? $event->before_values : null),
+            'after_values' => $strip(is_array($event->after_values) ? $event->after_values : null),
+            'reason' => $event->reason,
             'occurred_at' => $event->occurred_at->toIso8601String(), 'audit_delivery_status' => $event->audit_delivery_status,
         ]), 'pagination' => ['total' => $page->total(), 'current_page' => $page->currentPage(), 'last_page' => $page->lastPage()]]);
     }
@@ -110,6 +151,7 @@ class AttendanceRecordApiController extends Controller
     public function mine(AttendanceReportRequest $request): JsonResponse
     {
         abort_unless($request->user()->getRawOriginal('role') === 'student', 403);
+        abort_if($request->has('flagged'), 403, 'You are not permitted to filter by attendance flags.');
         $filters = $request->validated();
         abort_if(isset($filters['student_id']) && (int) $filters['student_id'] !== (int) $request->user()->student?->id, 403);
         $query = $this->reports->orderedRecords($request->user(), false, $filters);

@@ -11,7 +11,27 @@ class AttendanceReportRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        if (array_key_exists('flagged', $this->all()) || array_key_exists('flagged', $this->query())) {
+            $isInternal = $this->attributes->get('attendchain_internal_service') === true;
+            $role = $this->user()?->getRawOriginal('role');
+            if (! $isInternal && ! in_array($role, ['tutor', 'admin'], true)) {
+                return false;
+            }
+        }
+
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('flagged') && is_string($this->input('flagged'))) {
+            $normalized = strtolower(trim($this->input('flagged')));
+            if ($normalized === 'true') {
+                $this->merge(['flagged' => true]);
+            } elseif ($normalized === 'false') {
+                $this->merge(['flagged' => false]);
+            }
+        }
     }
 
     public function rules(): array
@@ -28,6 +48,7 @@ class AttendanceReportRequest extends FormRequest
             'date_to' => ['nullable', 'date_format:Y-m-d', ...($this->filled('date_from') ? ['after_or_equal:date_from'] : [])],
             'outcome' => ['nullable', Rule::in(['present', 'late', 'absent', 'excused', 'unresolved'])],
             'verification_status' => ['nullable', Rule::in(['pending', 'verified'])],
+            'flagged' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'between:1,100'],
             'limit' => ['nullable', 'integer', 'between:1,500'], 'threshold' => ['nullable', 'numeric', 'between:0,100'],
             'actor_user_id' => 'prohibited', 'role' => 'prohibited',

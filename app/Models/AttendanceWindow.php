@@ -32,6 +32,9 @@ class AttendanceWindow extends Model
             'suspended_at' => 'immutable_datetime',
             'pin_version' => 'integer',
             'credential_version' => 'integer',
+            'class_latitude' => 'float',
+            'class_longitude' => 'float',
+            'geofence_radius_meters' => 'integer',
         ];
     }
 
