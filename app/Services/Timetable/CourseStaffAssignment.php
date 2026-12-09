@@ -25,6 +25,7 @@ class CourseStaffAssignment
         return DB::transaction(function () use ($offering, $lecturerId, $tutorIds, $groupTutors): CourseOffering {
             // Generation and staffing edits use the same term lock.
             AcademicTerm::whereKey($offering->academic_term_id)->lockForUpdate()->firstOrFail();
+            DB::table('courses')->where('id', $offering->course_id)->lockForUpdate()->firstOrFail();
             $offering = CourseOffering::with('course.eligibletutors')->findOrFail($offering->id);
             $classes = $offering->classes()->with('academicGroups')->orderBy('id')->get();
             if ($classes->isEmpty()) {
@@ -114,6 +115,7 @@ class CourseStaffAssignment
         return DB::transaction(function () use ($target, $tutorId): array {
             $offering = $target->courseOffering;
             AcademicTerm::whereKey($offering->academic_term_id)->lockForUpdate()->firstOrFail();
+            DB::table('courses')->where('id', $offering->course_id)->lockForUpdate()->firstOrFail();
             if (! $offering->course->eligibletutors()->whereKey($tutorId)->exists()) {
                 throw ValidationException::withMessages(['tutor_id' => 'This tutor is not eligible to teach the course.']);
             }

@@ -20,8 +20,17 @@ class DatedTimetableContext extends TimetableContext
         Venue $venue,
         public readonly CarbonImmutable $start,
         private readonly Collection $bookings,
+        ?int $durationMinutes = null,
+        public readonly ?Collection $holidays = null,
+        public readonly ?Collection $venueClosures = null,
     ) {
         $class = $original->timetableSlot->class;
+        // Search may replace a dated occurrence whose duration differs from its weekly template.
+        // Adapt a clone for all shared rules without changing or saving the original class.
+        if ($durationMinutes !== null) {
+            $class = clone $class;
+            $class->duration_minutes = $durationMinutes;
+        }
         $term = $original->timetableSlot->timetable->academicTerm;
         parent::__construct($class, $venue, $term->id, $start->dayOfWeekIso, $start->hour * 60 + $start->minute);
         $this->end = $start->addMinutes($class->duration_minutes);

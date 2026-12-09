@@ -14,9 +14,12 @@ class VenueClosureValidation extends AbstractTimetableConstraint
     public function validate(TimetableContext $context): ?string
     {
         if (! $context instanceof DatedTimetableContext) return 'Venue closure validation requires a dated context.';
-        return VenueUnavailability::where('venue_id', $context->venue->id)
+        $closed = $context->venueClosures !== null
+            ? $context->venueClosures->contains(fn ($closure) => $closure->venue_id === $context->venue->id
+                && $closure->starts_at->lt($context->end) && $closure->ends_at->gt($context->start))
+            : VenueUnavailability::where('venue_id', $context->venue->id)
             ->where('starts_at', '<', $context->end->format('Y-m-d H:i:s'))
-            ->where('ends_at', '>', $context->start->format('Y-m-d H:i:s'))->exists()
-            ? 'The venue is closed during this time.' : null;
+            ->where('ends_at', '>', $context->start->format('Y-m-d H:i:s'))->exists();
+        return $closed ? 'The venue is closed during this time.' : null;
     }
 }
