@@ -11,8 +11,8 @@ use App\Models\AttendanceWindow;
 use App\Models\ClassSession;
 use App\Models\LeaveRequest;
 use App\Models\User;
-use App\Patterns\Facade\AuditManagementFacade;
 use App\Services\Attendance\AttendanceAuditDeliveryService;
+use App\Services\Attendance\AttendanceAuditHttpClient;
 use App\Services\Attendance\AttendanceLeaveService;
 use App\Services\Attendance\AttendanceLifecycleService;
 use App\Services\Attendance\Strategies\QrCheckInStrategy;
@@ -563,10 +563,10 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $database = \Mockery::mock($originalDatabaseManager)->makePartial();
         $database->shouldReceive('transactionLevel')->andReturn(0);
         DB::swap($database);
-        $facade = \Mockery::mock(AuditManagementFacade::class);
-        $facade->shouldReceive('recordAuditEvent')->once()->andThrow(new \RuntimeException('Simulated provider failure with private details.'));
-        $this->app->instance(AuditManagementFacade::class, $facade);
-        config(['attendance.audit_delivery_enabled' => true]);
+        $http = \Mockery::mock(AttendanceAuditHttpClient::class);
+        $http->shouldReceive('send')->once()->andReturn(['result' => 'unavailable']);
+        $this->app->instance(AttendanceAuditHttpClient::class, $http);
+        config(['attendance.audit_delivery_enabled' => true, 'audit_user.auto_audit.enabled' => false]);
         try {
             $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($event));
         } finally {
