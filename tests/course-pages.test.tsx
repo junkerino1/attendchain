@@ -9,6 +9,7 @@ import { ToastProvider } from '../src/context/ToastContext';
 
 const mocks = vi.hoisted(() => ({
   getCourseTutorAssignments: vi.fn(),
+  getAttendanceRecords: vi.fn(),
   createCourse: vi.fn(),
   isExternalBackendEnabled: vi.fn(),
 }));
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/services/api', () => ({
   api: {
     getCourseTutorAssignments: mocks.getCourseTutorAssignments,
+    attendance: { records: mocks.getAttendanceRecords },
     isExternalBackendEnabled: mocks.isExternalBackendEnabled,
     catalogue: { createCourse: mocks.createCourse },
   },
@@ -63,6 +65,10 @@ beforeEach(() => {
     disconnect() {}
   });
   mocks.isExternalBackendEnabled.mockReturnValue(true);
+  mocks.getAttendanceRecords.mockResolvedValue({
+    records: [],
+    pagination: { total: 0, per_page: 100, current_page: 1, last_page: 1 },
+  });
 });
 
 afterEach(() => {
@@ -111,6 +117,184 @@ describe('CourseDetailsPage & CreateCoursePage', () => {
     expect(screen.getByText('Teaching staff')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Assign staff' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Class attendance')).toBeTruthy();
+  });
+
+  it('computes real class attendance rates from /attendance/records and removes demo data badge', async () => {
+    mocks.getCourseTutorAssignments.mockResolvedValue({
+      course: { code: 'COURSE101', name: 'Example Course' },
+      term: '202612',
+      offerings: [
+        {
+          offering_code: 'COURSE101-202612',
+          lecturers: [{ tutor_number: 'T001', name: 'Dr. Lim' }],
+          tutors: [{ tutor_number: 'T002', name: 'Ms. Tan' }],
+          classes: [
+            {
+              class_id: 10,
+              class_code: 'T1',
+              class_type: 'tutorial',
+              tutor_number: 'T002',
+              tutor_name: 'Ms. Tan',
+              academic_groups: ['RSW2S1G1'],
+            },
+            {
+              class_id: 11,
+              class_code: 'L1',
+              class_type: 'lecture',
+              tutor_number: 'T001',
+              tutor_name: 'Dr. Lim',
+              academic_groups: ['RSW2S1G1'],
+            },
+            {
+              class_id: 12,
+              class_code: 'P1',
+              class_type: 'practical',
+              tutor_number: 'T002',
+              tutor_name: 'Ms. Tan',
+              academic_groups: ['RSW2S1G1'],
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getAttendanceRecords
+      .mockResolvedValueOnce({
+        records: [
+          {
+            student_id: 1,
+            session_id: 101,
+            course_code: 'COURSE101',
+            course_name: 'Example Course',
+            class_code: 'T1',
+            class_type: 'tutorial',
+            session_date: '2026-12-06',
+            attendance_status: 'present',
+            verification_status: 'verified',
+            checked_in_at: '2026-12-06T02:03:00+00:00',
+          },
+          {
+            student_id: 2,
+            session_id: 101,
+            course_code: 'COURSE101',
+            course_name: 'Example Course',
+            class_code: 'T1',
+            class_type: 'tutorial',
+            session_date: '2026-12-06',
+            attendance_status: 'late',
+            verification_status: 'pending',
+            checked_in_at: '2026-12-06T02:20:00+00:00',
+          },
+          {
+            student_id: 3,
+            session_id: 102,
+            course_code: 'OTHER999',
+            course_name: 'Other Course',
+            class_code: 'T1',
+            class_type: 'tutorial',
+            session_date: '2026-12-06',
+            attendance_status: 'absent',
+            verification_status: 'verified',
+            checked_in_at: null,
+          },
+        ],
+        pagination: { total: 4, per_page: 100, current_page: 1, last_page: 2 },
+      })
+      .mockResolvedValueOnce({
+        records: [
+          {
+            student_id: 4,
+            session_id: 103,
+            course_code: 'COURSE101',
+            course_name: 'Example Course',
+            class_code: 'L1',
+            class_type: 'lecture',
+            session_date: '2026-12-07',
+            attendance_status: 'absent',
+            verification_status: 'verified',
+            checked_in_at: null,
+          },
+          {
+            student_id: 5,
+            session_id: 103,
+            course_code: 'COURSE101',
+            course_name: 'Example Course',
+            class_code: 'L1',
+            class_type: 'lecture',
+            session_date: '2026-12-07',
+            attendance_status: 'present',
+            verification_status: 'verified',
+            checked_in_at: '2026-12-07T02:01:00+00:00',
+          },
+        ],
+        pagination: { total: 4, per_page: 100, current_page: 2, last_page: 2 },
+      });
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/admin/courses/COURSE101']}>
+          <Routes>
+            <Route path="/admin/courses/:courseCode" element={<CourseDetailsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    await screen.findByText('Class attendance');
+    expect(screen.queryByText('Demo data')).toBeNull();
+    expect(mocks.getAttendanceRecords).toHaveBeenNthCalledWith(
+      1,
+      { page: 1, per_page: 100 },
+      expect.any(AbortSignal),
+    );
+    expect(mocks.getAttendanceRecords).toHaveBeenNthCalledWith(
+      2,
+      { page: 2, per_page: 100 },
+      expect.any(AbortSignal),
+    );
+    expect(screen.getAllByText('100.0%').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('2/2').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('50.0%').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('1/2').length).toBeGreaterThan(0);
+    expect(screen.getByText('4 records')).toBeTruthy();
+  });
+
+  it('shows a warning and dashes when /attendance/records fails without hiding classes', async () => {
+    mocks.getCourseTutorAssignments.mockResolvedValue({
+      course: { code: 'COURSE101', name: 'Example Course' },
+      term: '202612',
+      offerings: [
+        {
+          offering_code: 'COURSE101-202612',
+          lecturers: [],
+          tutors: [{ tutor_number: 'T002', name: 'Ms. Tan' }],
+          classes: [
+            {
+              class_id: 10,
+              class_code: 'T1',
+              class_type: 'tutorial',
+              tutor_number: 'T002',
+              tutor_name: 'Ms. Tan',
+              academic_groups: ['RSW2S1G1'],
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getAttendanceRecords.mockRejectedValue(new Error('Attendance records service unavailable.'));
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/admin/courses/COURSE101']}>
+          <Routes>
+            <Route path="/admin/courses/:courseCode" element={<CourseDetailsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    await screen.findByText('Could not load class attendance');
+    expect(screen.getByText('Attendance records service unavailable.')).toBeTruthy();
+    expect(screen.getAllByText('T1').length).toBeGreaterThan(0);
   });
 
   it('creates a course in live mode even when the backend returns 204 (null)', async () => {

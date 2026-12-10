@@ -81,6 +81,7 @@ export interface AttendanceRecordStudent {
   checked_in_at: string | null; recorded_at: string | null; verified_at: string | null; version: number;
   demonstration: Demo | null; course_code?: string; course_name?: string; class_code?: string;
   starts_at?: string; ends_at?: string; session_date?: string; official_reportable?: boolean;
+  session_id?: number; class_type?: string; attendance_status?: Outcome | 'unresolved' | null;
 }
 export interface AttendanceRecordStaff extends AttendanceRecordStudent {
   is_flagged?: boolean;

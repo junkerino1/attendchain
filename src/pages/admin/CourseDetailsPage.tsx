@@ -11,8 +11,13 @@ import { CourseStaffModal } from '../../components/common/CourseStaffModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
+import type { AttendanceRecordStaff } from '../../services/attendance';
 import type { CourseStaff, CourseTutorAssignments, CourseOfferingAssignments, CourseClass } from '../../services/courseAssignments';
-import { demoClassAttendanceRate } from '../../data/demoCourseAttendance';
+import {
+  fetchAllAttendanceRecords,
+  summarizeClassAttendance,
+  type ClassAttendanceSummary,
+} from '../../services/courseAttendance';
 
 const courseTitle = (name: string) =>
   name === name.toUpperCase()
@@ -44,7 +49,7 @@ const StaffList: React.FC<{ people: CourseStaff[]; emptyLabel: string }> = ({ pe
     </Typography.Text>
   );
 
-type ClassRow = CourseClass & { key: string; offering_code: string; rate: number };
+type ClassRow = CourseClass & { key: string; offering_code: string; attendanceStats: ClassAttendanceSummary };
 const groupTags = (groups: string[]) =>
   groups.length ? (
     <div className="flex flex-wrap gap-1.5">
@@ -58,17 +63,41 @@ const groupTags = (groups: string[]) =>
     <Typography.Text type="secondary">—</Typography.Text>
   );
 
-const attendance = (rate: number) => (
-  <div className="min-w-28 max-w-40">
-    <Typography.Text className="!font-semibold !text-[14px] tabular-nums">{rate.toFixed(1)}%</Typography.Text>
-    <Progress
-      percent={rate}
-      showInfo={false}
-      size="small"
-      strokeColor={rate < 80 ? 'var(--attention)' : 'var(--present)'}
-    />
-  </div>
-);
+const attendance = (stats: ClassAttendanceSummary) => {
+  if (stats.rate === null) {
+    return <Typography.Text type="secondary">—</Typography.Text>;
+  }
+  const rounded = Number(stats.rate.toFixed(1));
+  const detailParts = [
+    `${stats.present} present`,
+    `${stats.late} late`,
+    `${stats.excused} excused`,
+    `${stats.absent} absent`,
+  ];
+  if (stats.pending > 0) {
+    detailParts.push(`${stats.pending} pending verification`);
+  }
+  return (
+    <Tooltip title={detailParts.join(' · ')}>
+      <div className="min-w-28 max-w-40">
+        <div className="flex items-baseline justify-between gap-2">
+          <Typography.Text className="!font-semibold !text-[14px] font-mono tabular-nums">
+            {stats.rate.toFixed(1)}%
+          </Typography.Text>
+          <Typography.Text type="secondary" className="!text-[12px] font-mono tabular-nums">
+            {stats.attended}/{stats.total}
+          </Typography.Text>
+        </div>
+        <Progress
+          percent={rounded}
+          showInfo={false}
+          size="small"
+          strokeColor={stats.rate < 80 ? 'var(--attention)' : 'var(--present)'}
+        />
+      </div>
+    </Tooltip>
+  );
+};
 
 const columns: TableColumnsType<ClassRow> = [
   {
@@ -91,7 +120,7 @@ const columns: TableColumnsType<ClassRow> = [
     width: '27%',
     render: (name) => name ?? <Typography.Text type="secondary">—</Typography.Text>,
   },
-  { title: 'Attendance', dataIndex: 'rate', width: '20%', render: attendance },
+  { title: 'Attendance', dataIndex: 'attendanceStats', width: '20%', render: attendance },
 ];
 
 export const CourseDetailsPage: React.FC = () => {
@@ -99,8 +128,10 @@ export const CourseDetailsPage: React.FC = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
   const [data, setData] = useState<CourseTutorAssignments | null>(null);
+  const [records, setRecords] = useState<AttendanceRecordStaff[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState<CourseOfferingAssignments | null>(null);
 
@@ -108,33 +139,50 @@ export const CourseDetailsPage: React.FC = () => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setAttendanceError(null);
     setData(null);
+    setRecords([]);
     setEditing(null);
-    api
-      .getCourseTutorAssignments(courseCode, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setData(result);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
+
+    Promise.allSettled([
+      api.getCourseTutorAssignments(courseCode, controller.signal),
+      fetchAllAttendanceRecords((filters, signal) => api.attendance.records(filters, signal), controller.signal),
+    ])
+      .then(([assignmentsResult, recordsResult]) => {
+        if (controller.signal.aborted) return;
+
+        if (assignmentsResult.status === 'fulfilled') {
+          setData(assignmentsResult.value);
+        } else {
+          const err = assignmentsResult.reason;
           setError(err instanceof Error ? err.message : 'Could not load course assignments.');
+        }
+
+        if (recordsResult.status === 'fulfilled') {
+          setRecords(recordsResult.value);
+        } else {
+          const err = recordsResult.reason;
+          setAttendanceError(err instanceof Error ? err.message : 'Could not load class attendance records.');
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
+
     return () => controller.abort();
   }, [courseCode, user?.email, refresh]);
 
+  const resolvedCourseCode = data?.course.code ?? courseCode;
   const offerings = data?.offerings ?? [];
   const classes: ClassRow[] = offerings.flatMap((offering) =>
     offering.classes.map((item) => ({
       ...item,
       key: `${offering.offering_code}-${item.class_id}`,
       offering_code: offering.offering_code,
-      rate: demoClassAttendanceRate(data?.term ?? '', item.class_code),
+      attendanceStats: summarizeClassAttendance(records, resolvedCourseCode, item),
     })),
   );
+  const totalAttendanceRecords = classes.reduce((sum, item) => sum + item.attendanceStats.total, 0);
 
   const pageTitle = data
     ? `${data.course.code} ${courseTitle(data.course.name)}${data.term ? ` (Term ${data.term})` : ''}`
@@ -266,12 +314,24 @@ export const CourseDetailsPage: React.FC = () => {
                   className="course-directory-card"
                   title="Class attendance"
                   extra={
-                    <Tag color="gold" style={{ margin: 0 }}>
-                      Demo data
-                    </Tag>
+                    totalAttendanceRecords > 0 ? (
+                      <Typography.Text type="secondary" className="!text-[13px] font-mono tabular-nums">
+                        {totalAttendanceRecords} {totalAttendanceRecords === 1 ? 'record' : 'records'}
+                      </Typography.Text>
+                    ) : undefined
                   }
                   styles={{ body: { padding: 0 } }}
                 >
+                  {attendanceError && (
+                    <div className="p-4 border-b border-line">
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title="Could not load class attendance"
+                        description={attendanceError}
+                      />
+                    </div>
+                  )}
                   <div className="hidden md:block">
                     <Table<ClassRow>
                       columns={columns}
@@ -294,7 +354,7 @@ export const CourseDetailsPage: React.FC = () => {
                                 {item.class_type}
                               </Tag>
                             </div>
-                            {attendance(item.rate)}
+                            {attendance(item.attendanceStats)}
                           </div>
                           {groupTags(item.academic_groups)}
                           <Typography.Text type="secondary" className="block">
