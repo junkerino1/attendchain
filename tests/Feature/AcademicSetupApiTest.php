@@ -456,10 +456,7 @@ class AcademicSetupApiTest extends TestCase
     {
         $this->distributionFixture();
         $this->postJson('/api/academic-groups/distribute', $this->distributionInput(1, 20))->assertOk();
-        app(\App\Services\Timetable\CourseOfferingSetup::class)->createUnassigned(
-            Course::where('code', 'BAL101')->sole(),
-            ['term' => '202701', 'academic_level' => ['RSD2S3']]
-        );
+        $this->postJson('/api/offerings', ['term' => '202701'])->assertCreated();
         $term = AcademicTerm::where('code', '202701')->sole();
         $draft = DB::table('timetables')->insertGetId(['academic_term_id' => $term->id, 'version' => 1, 'status' => 'draft']);
         $venue = DB::table('venues')->insertGetId(['faculty_id' => Faculty::first()->id, 'code' => 'HALL', 'venue_type' => 'hall', 'capacity' => 100, 'access_type' => 'all']);
@@ -534,15 +531,14 @@ class AcademicSetupApiTest extends TestCase
         $first = $this->postJson('/api/term-setup/groups', $groups)->assertCreated()->json('data.academic_groups.0.id');
         $this->postJson('/api/term-setup/groups', $groups)->assertConflict();
         $this->postJson('/api/academic-groups/students', ['academic_group_id' => $first, 'student_numbers' => ['270001']])->assertOk();
-        $offering = ['code' => 'NEW101', 'term' => '202701', 'academic_level' => ['RSD2S3']];
-        $this->postJson('/api/course/offering', $offering)->assertMethodNotAllowed();
-        $setup = app(\App\Services\Timetable\CourseOfferingSetup::class);
-        $createdOffering = $setup->createUnassigned(Course::where('code', 'NEW101')->sole(), ['term' => '202701', 'academic_level' => ['RSD2S3']]);
-        $offeringData = $setup->response($createdOffering);
-        $this->assertCount(5, $offeringData['classes']);
-        $this->assertFalse($offeringData['staff_assigned']);
-        $this->assertNull($offeringData['classes'][0]['tutor_number']);
+        $this->postJson('/api/offerings', ['term' => '202701', 'code' => 'NEW101'])->assertUnprocessable();
+        $this->postJson('/api/offerings', ['term' => '202701'])->assertCreated()
+            ->assertJsonPath('data.created_count', 1)
+            ->assertJsonCount(5, 'data.offerings.0.classes')
+            ->assertJsonPath('data.offerings.0.staff_assigned', false)
+            ->assertJsonPath('data.offerings.0.classes.0.tutor_number', null);
         $this->assertSame(0, DB::table('course_tutor')->count());
+        $this->postJson('/api/offerings', ['term' => '202701'])->assertOk()->assertJsonPath('data.created_count', 0);
         $this->postJson('/api/timetables/generate', ['term_code' => '202701'])->assertUnprocessable();
         $this->getJson('/api/term-setup/current')->assertOk()->assertJsonPath('data.current_term', '202701');
         $this->getJson('/api/term-setup?term=202701&programme=RSD')->assertOk()->assertJsonCount(2, 'data.academic_groups')
@@ -564,6 +560,7 @@ class AcademicSetupApiTest extends TestCase
         $this->putJson('/api/academic-level/RSD2S3/courses', ['course_codes' => []])->assertOk();
         $this->assertSame($originalClasses, DB::table('classes')->orderBy('id')->get()->toJson());
         $this->assertSame(1, CourseOffering::sole()->courseOfferingLevels()->count());
+        $this->postJson('/api/offerings', ['term' => '202705'])->assertUnprocessable();
     }
 
     public function test_new_setup_validation_and_admin_scope(): void
@@ -602,7 +599,7 @@ class AcademicSetupApiTest extends TestCase
         $this->putJson('/api/academic-level/RSD1S1/courses', ['course_codes' => ['MISSING']])->assertUnprocessable();
         $this->postJson('/api/term-setup/groups', ['academic_level' => 'RSD1S1', 'intake_code' => '202601', 'group_count' => 1])->assertUnprocessable();
         DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'student']);
-        foreach (['/api/programme', '/api/course', '/api/term-setup/groups', '/api/course/assign', '/api/course/eligibility', '/api/academic-groups/students'] as $url) {
+        foreach (['/api/programme', '/api/course', '/api/term-setup/groups', '/api/offerings', '/api/course/assign', '/api/course/eligibility', '/api/academic-groups/students'] as $url) {
             $this->postJson($url, [])->assertForbidden();
         }
         $this->putJson('/api/academic-level/RSD1S1/courses', ['course_codes' => []])->assertForbidden();
@@ -864,7 +861,7 @@ class AcademicSetupApiTest extends TestCase
         $this->assertSame(2, DB::table('timetables')->count());
     }
 
-    public function test_timetable_generation_auto_creates_missing_offerings_with_shared_lecture_and_group_class_codes(): void
+    public function test_manual_course_offering_creates_levels_classes_and_class_groups_for_generation(): void
     {
         $this->postJson('/api/course', [
             'code' => 'BMCS2053', 'name' => 'OOAD', 'faculty_code' => 'FOCS',
@@ -888,15 +885,18 @@ class AcademicSetupApiTest extends TestCase
                 'venue_type' => $type, 'capacity' => 100, 'access_type' => 'all']);
         }
 
-        $this->assertSame(0, CourseOffering::count());
-        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])
+        // Without course offerings, generation refuses cleanly.
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])->assertUnprocessable();
+
+        $this->postJson('/api/offerings', ['term' => '202701'])
             ->assertCreated()
-            ->assertJsonPath('data.scheduled_sessions', 8);
+            ->assertJsonPath('data.term', '202701')
+            ->assertJsonPath('data.created_count', 2)
+            ->assertJsonCount(2, 'data.offerings');
 
         $shared = CourseOffering::with(['academicLevels', 'classes.academicGroups'])->where('offering_code', '202701-BMCS2053')->sole();
         $this->assertCount(2, $shared->academicLevels);
         $this->assertNotNull($shared->staff_assigned_at);
-        $sharedCodes = $shared->classes->pluck('class_code')->sort()->values()->all();
         $this->assertSame([
             'BMCS2053-L01',
             'BMCS2053-P-RIS3S2G1',
@@ -905,17 +905,18 @@ class AcademicSetupApiTest extends TestCase
             'BMCS2053-T-RIS3S2G1',
             'BMCS2053-T-RSD3S2G1',
             'BMCS2053-T-RSD3S2G2',
-        ], $sharedCodes);
+        ], $shared->classes->pluck('class_code')->sort()->values()->all());
         $this->assertCount(3, $shared->classes->where('class_type', 'lecture')->sole()->academicGroups);
 
-        $single = CourseOffering::with('classes')->where('offering_code', '202701-BMCS2063')->sole();
+        $single = CourseOffering::with('classes.academicGroups')->where('offering_code', '202701-BMCS2063')->sole();
+        $this->assertNotNull($single->staff_assigned_at);
         $this->assertSame(['BMCS2063-L01', 'BMCS2063-T-RSD3S2G1', 'BMCS2063-T-RSD3S2G2'],
             $single->classes->pluck('class_code')->sort()->values()->all());
+        $this->assertSame(13, DB::table('class_groups')->count());
 
-        // Regenerating reuses the auto-created offerings instead of duplicating them.
-        \Illuminate\Support\Facades\Cache::store('array')->flush();
-        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])->assertCreated();
-        $this->assertSame(2, CourseOffering::count());
+        $this->postJson('/api/timetables/generate', ['term_code' => '202701', 'academic_level' => 'RSD3S2'])
+            ->assertCreated()
+            ->assertJsonPath('data.scheduled_sessions', 8);
     }
 
     public function test_generation_does_not_persist_a_partial_draft_when_no_venue_fits(): void

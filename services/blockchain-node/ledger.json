@@ -101,5 +101,23 @@
       "emitted_at": "2026-12-09T11:48:20Z"
     },
     "mined_at": "2026-12-09T11:48:20.983Z"
+  },
+  {
+    "block_index": 6,
+    "block_hash": "a4c0a85874e66297ae7ea4f88e1a97a10cbbc6452c6eabb753086ca4415be5ea",
+    "previous_block_hash": "bffb3ce02248cf37e5f506bbe05cfe21598eb0d83771480efc1d2d10f7e16623",
+    "record_digest": "c0ccbb92f6fd9046e55a30d6b76a08fb7e67a2e1e635e15717d828770f9a05d4",
+    "prev_ref": "16d1ba1aab5e2642bc3f79826f323a5cbf4b79553e5640aa77856de52c49b247",
+    "origin_service": "attendchain-audit-module6",
+    "record_meta": {
+      "module": "timetables",
+      "event_type": "course.created",
+      "actor_id": 60,
+      "actor_role": "faculty_admin",
+      "previous_hash": "16d1ba1aab5e2642bc3f79826f323a5cbf4b79553e5640aa77856de52c49b247",
+      "request_id": "61af9e49-0c20-4e1f-bab2-04f2ddad1dac",
+      "emitted_at": "2026-12-09T14:30:06Z"
+    },
+    "mined_at": "2026-12-09T14:30:09.677Z"
   }
 ]

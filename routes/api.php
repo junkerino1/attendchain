@@ -350,6 +350,7 @@ Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function
         Route::post('/course/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'append']);
         Route::put('/course/{code}/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'replace']);
         Route::put('/tutor/eligibility', [\App\Http\Controllers\CourseEligibilityController::class, 'tutor']);
+        Route::post('/offerings', [\App\Http\Controllers\TermSetupController::class, 'offering']);
         Route::post('/timetable-slots/lock', [TimetableApiController::class, 'lock']);
         Route::post('/timetable-slots/unlock', [TimetableApiController::class, 'unlock']);
         Route::post('/timetables/status', [TimetableApiController::class, 'status']);
