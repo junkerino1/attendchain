@@ -10,6 +10,7 @@ use App\Models\AcademicTerm;
 use App\Models\CourseOffering;
 use App\Models\Programme;
 use App\Services\Timetable\CourseOfferingSetup;
+use App\Services\Timetable\CourseStaffAssignment;
 use App\Support\AcademicCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -50,6 +51,31 @@ class TermSetupController extends Controller
                 'cohort' => ['id' => $cohort->id, 'intake_code' => $cohort->intake_code], 'academic_groups' => $groups];
         });
         return response()->json(['message' => 'Term groups created successfully.'] + $data, 201);
+    }
+
+    /** Prepare offerings, course_offering_levels, classes, class_groups, and eligible staff for all levels in one term. */
+    public function offering(Request $request, CourseOfferingSetup $setup, CourseStaffAssignment $staff): JsonResponse
+    {
+        $input = $request->validate([
+            'term' => ['required', 'string', 'exists:academic_terms,code'],
+            'code' => ['prohibited'],
+            'academic_level' => ['prohibited'],
+            'offering_code' => ['prohibited'],
+            'lecturer' => ['prohibited'],
+            'tutors' => ['prohibited'],
+            'lecture_hours' => ['prohibited'],
+            'tutorial_hours' => ['prohibited'],
+            'practical_hours' => ['prohibited'],
+        ]);
+        $term = AcademicTerm::where('code', $input['term'])->firstOrFail();
+        $offerings = $setup->prepareForTerm($term, $staff);
+
+        return response()->json([
+            'message' => $offerings !== [] ? 'Course offerings created successfully.' : 'Course offerings for this term already exist.',
+            'term' => $term->code,
+            'created_count' => count($offerings),
+            'offerings' => $offerings,
+        ], $offerings !== [] ? 201 : 200);
     }
 
     /** Return preparation data for the term screen, without mixing it into catalogue creation. */

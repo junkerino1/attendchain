@@ -83,80 +83,83 @@ class CourseOfferingSetup
         });
     }
 
-    /** Ensure every compulsory curriculum course in the target term/level scope has an offering, classes, and eligible staff. */
-    public function ensureForTerm(AcademicTerm $term, ?int $levelId, CourseStaffAssignment $staff): void
+    /** Prepare offerings, course_offering_levels, classes, class_groups, and eligible staff for all levels with groups in a term. */
+    public function prepareForTerm(AcademicTerm $term, CourseStaffAssignment $staff): array
     {
-        $levelsWithGroups = AcademicLevel::with([
-            'programme',
-            'courses' => fn ($q) => $q->wherePivot('requirement_type', 'compulsory')->orderBy('courses.id'),
-        ])
-            ->whereHas('academicGroups', fn ($q) => $q->where('academic_term_id', $term->id))
-            ->orderBy('id')
-            ->get()
-            ->keyBy('id');
+        return DB::transaction(function () use ($term, $staff): array {
+            $term = AcademicTerm::whereKey($term->id)->lockForUpdate()->firstOrFail();
+            $levelsWithGroups = AcademicLevel::with([
+                'programme',
+                'courses' => fn ($q) => $q->wherePivot('requirement_type', 'compulsory')->orderBy('courses.id'),
+            ])
+                ->whereHas('academicGroups', fn ($q) => $q->where('academic_term_id', $term->id))
+                ->orderBy('id')
+                ->get()
+                ->keyBy('id');
 
-        if ($levelsWithGroups->isEmpty()) {
-            return;
-        }
+            if ($levelsWithGroups->isEmpty()) {
+                throw ValidationException::withMessages(['term' => ['Prepare academic groups for this term before creating offerings.']]);
+            }
 
-        $targetLevels = $levelId === null
-            ? $levelsWithGroups
-            : $levelsWithGroups->only([$levelId]);
+            if ($levelsWithGroups->every(fn (AcademicLevel $level) => $level->courses->isEmpty())) {
+                throw ValidationException::withMessages(['term' => ['Assign compulsory courses to at least one academic level curriculum first.']]);
+            }
 
-        if ($targetLevels->isEmpty()) {
-            return;
-        }
+            $existingLinks = DB::table('course_offering_levels as col')
+                ->join('course_offerings as co', 'co.id', '=', 'col.course_offering_id')
+                ->where('co.academic_term_id', $term->id)
+                ->select('co.course_id', 'col.academic_level_id')
+                ->get()
+                ->groupBy('course_id')
+                ->map(fn ($rows) => $rows->pluck('academic_level_id')->all());
 
-        $existingLinks = DB::table('course_offering_levels as col')
-            ->join('course_offerings as co', 'co.id', '=', 'col.course_offering_id')
-            ->where('co.academic_term_id', $term->id)
-            ->select('co.course_id', 'col.academic_level_id')
-            ->get()
-            ->groupBy('course_id')
-            ->map(fn ($rows) => $rows->pluck('academic_level_id')->all());
-
-        $missingCourses = [];
-        foreach ($targetLevels as $level) {
-            foreach ($level->courses as $course) {
-                $coveredLevels = $existingLinks->get($course->id, []);
-                if (! in_array($level->id, $coveredLevels, true)) {
-                    $missingCourses[$course->id] = $course;
+            $missingCourses = [];
+            foreach ($levelsWithGroups as $level) {
+                foreach ($level->courses as $course) {
+                    $covered = $existingLinks->get($course->id, []);
+                    if (! in_array($level->id, $covered, true)) {
+                        $missingCourses[$course->id] = $course;
+                    }
                 }
             }
-        }
 
-        foreach ($missingCourses as $course) {
-            $coveredLevels = $existingLinks->get($course->id, []);
-            // Share one offering and lecture across all levels in this term that require this course and aren't covered yet.
-            $participatingLevels = $levelsWithGroups->filter(function (AcademicLevel $level) use ($course, $coveredLevels): bool {
-                if (in_array($level->id, $coveredLevels, true)) {
-                    return false;
+            $created = [];
+            foreach ($missingCourses as $course) {
+                $covered = $existingLinks->get($course->id, []);
+                $participatingLevels = $levelsWithGroups->filter(function (AcademicLevel $level) use ($course, $covered): bool {
+                    if (in_array($level->id, $covered, true)) {
+                        return false;
+                    }
+
+                    return $level->courses->contains('id', $course->id);
+                });
+
+                if ($participatingLevels->isEmpty()) {
+                    continue;
                 }
 
-                return $level->courses->contains('id', $course->id);
-            });
+                $levelCodes = $participatingLevels->map(fn (AcademicLevel $level) => AcademicCode::forLevel($level))->values()->all();
+                $offeringCode = $term->code.'-'.$course->code;
+                if (CourseOffering::where('offering_code', $offeringCode)->exists()) {
+                    $offeringCode .= '-'.$levelCodes[0];
+                }
 
-            if ($participatingLevels->isEmpty()) {
-                continue;
+                $offering = $this->createUnassigned($course, [
+                    'term' => $term->code,
+                    'academic_level' => $levelCodes,
+                    'offering_code' => $offeringCode,
+                ]);
+
+                $eligible = $course->eligibletutors()->orderBy('tutors.id')->pluck('tutors.id')->all();
+                if ($eligible !== []) {
+                    $offering = $staff->assign($offering, $course->lecture_hours > 0 ? $eligible[0] : null, []);
+                }
+
+                $created[] = $this->response($offering);
             }
 
-            $levelCodes = $participatingLevels->map(fn (AcademicLevel $level) => AcademicCode::forLevel($level))->values()->all();
-            $offeringCode = $term->code.'-'.$course->code;
-            if (CourseOffering::where('offering_code', $offeringCode)->exists()) {
-                $offeringCode .= '-'.$levelCodes[0];
-            }
-
-            $offering = $this->createUnassigned($course, [
-                'term' => $term->code,
-                'academic_level' => $levelCodes,
-                'offering_code' => $offeringCode,
-            ]);
-
-            $eligible = $course->eligibletutors()->orderBy('tutors.id')->pluck('tutors.id')->all();
-            if ($eligible !== []) {
-                $staff->assign($offering, $course->lecture_hours > 0 ? $eligible[0] : null, []);
-            }
-        }
+            return $created;
+        });
     }
 
     private function addClass(CourseOffering $offering, string $code, string $type, float $hours, string $venue, array $groups): void

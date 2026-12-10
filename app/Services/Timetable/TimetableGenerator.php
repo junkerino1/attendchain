@@ -19,14 +19,11 @@ use App\Services\Timetable\Constraints\TutorValidation;
 use App\Services\Timetable\Constraints\VenueValidation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class TimetableGenerator
 {
     public function __construct(
         private readonly CourseStaffAssignment $staff,
-        private readonly CourseOfferingSetup $offeringSetup,
         private readonly GenerateTimetablePipeline $pipeline,
         private readonly ClassValidation $classValidation,
         private readonly TutorValidation $tutorValidation,
@@ -68,16 +65,6 @@ class TimetableGenerator
             throw new TimetableGenerationException('invalid_input', 'Academic term was not found.');
         }
 
-        $levelId = $academicLevel === null ? null : $this->resolveLevel($academicLevel);
-
-        try {
-            $this->offeringSetup->ensureForTerm($term, $levelId, $this->staff);
-        } catch (ValidationException $exception) {
-            throw new TimetableGenerationException('invalid_input', $exception->getMessage());
-        } catch (HttpExceptionInterface $exception) {
-            throw new TimetableGenerationException($exception->getStatusCode() === 409 ? 'conflict' : 'invalid_input', $exception->getMessage());
-        }
-
         // join class, group, level, programme, and course tables to get all classes for the term
         // prevent N+1 queries by eager loading related models
         $classes = TeachingClass::with([
@@ -88,6 +75,8 @@ class TimetableGenerator
         if ($classes->isEmpty()) {
             throw new TimetableGenerationException('invalid_input', 'This academic term has no classes.');
         }
+
+        $levelId = $academicLevel === null ? null : $this->resolveLevel($academicLevel);
 
         // Scope by actual class groups. A shared lecture is selected by either participating level.
         $selected = $levelId === null ? $classes : $classes->filter(fn ($class) =>
