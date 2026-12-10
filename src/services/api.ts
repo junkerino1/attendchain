@@ -48,7 +48,7 @@ import { parseProgramme, parseProgrammes, prepareProgrammeInput, type Programme,
 import { parseFacultyCourses, type FacultyCourse } from './courses';
 import { createTimetableApi } from './timetableApi';
 import type { TimetableResult } from './timetable';
-import { parseTimetableOptions, type TimetableDraftResult } from './timetableOptions';
+import { parseConfirmOfferings, parseTimetableOptions, type ConfirmOfferingsResult, type TimetableDraftResult } from './timetableOptions';
 import { clearSession, isUserRole, readSession, TOKEN_KEY } from './session';
 
 const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000/api' : '/api')).trim().replace(/\/+$/, '');
@@ -1083,6 +1083,19 @@ export const api = {
     if (!faculty) throw new Error('Your faculty is missing. Please sign out and sign in again.');
     const response = await apiRequest(`/academic-level?${new URLSearchParams({ faculty })}`, { signal });
     return parseTimetableOptions(await response.json(), 'academic_levels');
+  },
+
+  async confirmOfferings(term: string, signal?: AbortSignal): Promise<ConfirmOfferingsResult> {
+    if (readSession()?.role !== 'admin') throw new Error('Please sign in as an admin to confirm offerings.');
+    const trimmed = term.trim();
+    if (!trimmed) throw new Error('Choose a term from the list.');
+    const response = await apiRequest('/offerings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ term: trimmed }),
+      signal,
+    });
+    return parseConfirmOfferings(await response.json());
   },
 
   async generateTimetableDraft(input: { term_code: string; academic_level?: string }, signal?: AbortSignal): Promise<TimetableDraftResult> {
