@@ -1,17 +1,11 @@
 import React from 'react';
 import { Button, Card, Tag, Typography } from 'antd';
-import { ApartmentOutlined, ArrowRightOutlined, TeamOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { Programme } from '../../services/programmes';
 
 export const ProgrammeCard: React.FC<{ programme: Programme }> = ({ programme }) => {
   const navigate = useNavigate();
-  const cohortStudents = programme.cohorts.reduce((sum, cohort) => sum + cohort.total_students, 0);
-  const groupStudents = programme.academic_levels.reduce(
-    (sum, level) => sum + level.academic_groups.reduce((groupSum, group) => groupSum + group.total_students, 0),
-    0,
-  );
-  const students = programme.total_students ?? (programme.cohorts.length > 0 ? cohortStudents : groupStudents);
   const levels = programme.academic_levels.length;
   const groups = programme.total_groups ?? programme.academic_levels.reduce((sum, level) => sum + level.academic_groups.length, 0);
   return (
@@ -31,13 +25,9 @@ export const ProgrammeCard: React.FC<{ programme: Programme }> = ({ programme })
               {levels > 0 ? `${levels} ${levels === 1 ? 'level' : 'levels'}` : programme.faculty.code}
             </Tag>
           </div>
-          <Typography.Title level={4} className="!mt-0 !mb-4 !text-[19px] !leading-snug !font-semibold min-h-[3.3rem] break-words">
+          <Typography.Title level={4} className="!mt-0 !mb-0 !text-[19px] !leading-snug !font-semibold min-h-[3.3rem] break-words">
             {programme.name}
           </Typography.Title>
-          <Typography.Text type="secondary" className="inline-flex items-center gap-2 !text-[14px]">
-            <TeamOutlined aria-hidden />
-            <span className="tabular-nums">{students.toLocaleString()}</span> {students === 1 ? 'student enrolled' : 'students enrolled'}
-          </Typography.Text>
         </div>
         <div className="course-directory-card-footer flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
           <Typography.Text type="secondary" className="!text-[13px] tabular-nums">

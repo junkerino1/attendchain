@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Card, Form, Result, Select, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Form, Modal, Result, Select, Tag, Typography } from 'antd';
 import { CalendarOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -270,20 +270,32 @@ export const GenerateTimetablePage: React.FC = () => {
           )}
           {saving && <LoadingIndicator label="Generating timetable draft" />}
           {error && <Alert type="error" showIcon title="Draft could not be generated" description={error} />}
-          {result && (
-            <Card className="course-directory-card">
+          <Modal
+            open={Boolean(result)}
+            onCancel={() => setResult(null)}
+            footer={null}
+            centered
+          >
+            {result && (
               <Result
                 status="success"
                 title={`Draft version ${result.version} generated`}
                 subTitle={`Term ${term}${level ? ` · ${level}` : ''}`}
-                extra={
-                  <Button type="primary" onClick={() => navigate(`/admin/timetable/${result.draft_id}`)}>
+                extra={[
+                  <Button key="close" onClick={() => setResult(null)}>
+                    Close
+                  </Button>,
+                  <Button
+                    key="view"
+                    type="primary"
+                    onClick={() => navigate(`/admin/timetable/${result.draft_id}`)}
+                  >
                     View draft timetable
-                  </Button>
-                }
+                  </Button>,
+                ]}
               />
-            </Card>
-          )}
+            )}
+          </Modal>
         </Page>
       </AcademicSurface>
     </AppLayout>

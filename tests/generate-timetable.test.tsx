@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GenerateTimetablePage } from '../src/pages/admin/GenerateTimetablePage';
@@ -216,6 +216,8 @@ describe('GenerateTimetablePage Confirm offering gate', () => {
     await waitFor(() =>
       expect(mocks.generateTimetableDraft).toHaveBeenCalledWith({ term_code: '202702' }, expect.any(AbortSignal)),
     );
-    await screen.findByText('Draft version 3 generated');
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Draft version 3 generated')).toBeTruthy();
+    expect(within(modal).getByRole('button', { name: 'View draft timetable' })).toBeTruthy();
   });
 });

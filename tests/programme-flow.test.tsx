@@ -159,8 +159,7 @@ describe('programme navigation and enrolment UI', () => {
     renderFlow('/admin/programmes');
     const card = await screen.findByRole('article', { name: 'RIS' });
     expect(within(card).getByText('FOCS')).toBeTruthy();
-    expect(within(card).getByText('25')).toBeTruthy();
-    expect(within(card).getByText(/students enrolled/)).toBeTruthy();
+    expect(within(card).queryByText(/students enrolled/)).toBeNull();
     expect(within(card).getByText('5 groups')).toBeTruthy();
   });
   it('parses GET /programme/{code} detail response with levels, courses and groups', () => {
