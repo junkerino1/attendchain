@@ -186,7 +186,23 @@ class AttendanceLifecycleService
     /** Explicit early tutor close is allowed. Scheduled close uses persisted end and never creates unopened windows. */
     public function close(?User $actor, ClassSession $session, string $reason, bool $manualFinalization = false): AttendanceWindow
     {
-        $result = $this->locked($session, function ($current, $window) use ($actor, $reason, $manualFinalization) {
+        $existing = AttendanceWindow::where('class_session_id', $session->id)->first();
+        $approved = null;
+        if ($existing !== null && $existing->finalized_at === null) {
+            // Authorise before remote reads, then revalidate authorisation and lifecycle under the existing locks.
+            if ($actor !== null) {
+                $this->assertTutor($actor, $session, $existing, true);
+            } else {
+                abort_unless($existing->first_opened_at !== null && CarbonImmutable::now('UTC')->gte($existing->scheduled_ends_at), 409);
+            }
+            $ready = $manualFinalization
+                ? ($existing->first_opened_at === null && CarbonImmutable::now('UTC')->gte($existing->scheduled_ends_at) && $session->status !== 'cancelled')
+                : in_array($this->attendance->availability($session, $existing), ['open', 'expired'], true);
+            if ($ready) {
+                $approved = $this->leaves->prefetch($existing->records()->whereNull('outcome')->orderBy('id')->get());
+            }
+        }
+        $result = $this->locked($session, function ($current, $window) use ($actor, $reason, $manualFinalization, $approved) {
             if ($actor !== null) {
                 $this->assertTutor($actor, $current, $window, true);
             } else {
@@ -212,7 +228,7 @@ class AttendanceLifecycleService
                     continue;
                 }
                 $before = $this->history->snapshot($record);
-                $leave = $this->leaves->applicable($record);
+                $leave = $approved === null ? $this->leaves->applicable($record) : $this->leaves->fromSnapshot($record, $approved);
                 $record->forceFill(['outcome' => $leave ? 'excused' : 'absent', 'recording_method' => $leave ? 'leave' : 'automatic',
                     'leave_request_id' => $leave?->id, 'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor?->id,
                     'verification_status' => 'pending', 'version' => $record->version + 1])->save();

@@ -4,11 +4,15 @@
 
 namespace App\Providers;
 
+use App\Contracts\Integration\AnalyticsPolicyGatewayInterface;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Policies\AttendanceRecordPolicy;
 use App\Policies\AttendanceWindowPolicy;
 use App\Services\Attendance\AttendanceCheckInGuard;
+use App\Services\Attendance\AttendancePolicyHttpProxy;
+use App\Services\Attendance\AttendanceReportingService;
+use App\Services\Integration\Gateways\CompositeAnalyticsPolicyGateway;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -23,6 +27,12 @@ class AttendanceServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(AttendanceCheckInGuard::class);
+        // A contextual instance keeps M2's HTTP opt-in independent of M4/M5 shared flags.
+        $this->app->when(AttendanceReportingService::class)
+            ->needs(AnalyticsPolicyGatewayInterface::class)
+            ->give(fn ($app) => new CompositeAnalyticsPolicyGateway(
+                $app->make(AttendancePolicyHttpProxy::class)));
+
     }
 
     public function boot(): void

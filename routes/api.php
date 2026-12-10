@@ -39,6 +39,11 @@ use App\Http\Middleware\RequireApiTeachingStaff;
 use App\Http\Middleware\AuthenticateApiUser;
 use App\Http\Middleware\RequireApiAdmin;
 
+// Additive M3 approved-leave retrieval for M2; existing M3 routes remain unchanged.
+Route::middleware(['attendchain.api:allow_internal_service', 'throttle:60,1'])
+    ->get('/leaves/student/{student}/approved', [\App\Http\Controllers\ApprovedStudentLeaveController::class, 'index'])
+    ->whereNumber('student');
+
 // Module 3: Leave Application & Quota Management (Chen Zhi Yi - 2509817)
 Route::middleware(['attendchain.api:allow_internal_service', 'attendchain.role:faculty_admin,internal_service'])
     ->get('/leaves/analytics-trends', [LeaveRequestApiController::class, 'analyticsTrends']);
