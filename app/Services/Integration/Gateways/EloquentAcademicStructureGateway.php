@@ -230,12 +230,13 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
                 }
 
                 foreach ($teachingClass->timetableSlots as $slot) {
-                    if ($slot->timetable !== null && $slot->timetable->status === 'archived') {
+                    if ($slot->timetable?->status !== 'published' || $slot->timetable->academic_term_id !== $group->academic_term_id) {
                         continue;
                     }
 
                     $weeklySlots->push([
                         'slot_id' => $slot->id,
+                        'academic_term_code' => $group->academicTerm?->code ?? '',
                         'course_code' => $course?->code ?? '',
                         'course_name' => $course?->name ?? '',
                         'class_code' => $teachingClass->class_code,

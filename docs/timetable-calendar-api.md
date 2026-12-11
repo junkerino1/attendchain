@@ -12,8 +12,11 @@ All requests use `Accept: application/json` and `Authorization: Bearer <token>`.
 | `GET /api/timetables/5?view=calendar&week=2` | admin | Draft: read-only dated preview; active/archived: saved actual sessions |
 | `GET /api/tutor/timetable?term=202701&week=2` | tutor | `data.timetables`: own active dated sessions |
 | `GET /api/student/timetable?term=202701&week=2` | student | `data.timetables`: own group's active dated sessions |
+| `GET /api/parent/students/5/timetable?term=202701&week=2` | linked parent | `data.timetables`: the linked student's active dated sessions |
 
 Personal endpoints require both term and week. Their optional `view` may only be `calendar`; identity overrides are rejected. Admin detail obtains the term from its timetable ID, so a redundant term parameter is unnecessary. Existing group, tutor and state scope checks remain. A tutor filter on admin detail still requires term. Calendar requires week; supplying week with the weekly detail view returns 422. The list remains metadata-only.
+
+Personal calendar responses also include `data.calendar.current_week`, `data.calendar.total_weeks`, and `data.academic_group`. The parent endpoint checks the active parent–student link before querying that student's group. The parent and student pages use the same calendar grid and week navigation.
 
 ## Calendar response
 

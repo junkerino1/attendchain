@@ -69,13 +69,14 @@ For Google sign-in, configure the same OAuth web client ID in Laravel's `GOOGLE_
 | Tutor replacement requests and faculty decisions | Tutor → Replacements or Admin → Approvals → Replacement classes |
 | Analytics, risk policies, alerts and CSV export | Admin → Analytics (open **Filters** as needed) or At risk (open **Threshold policy** to adjust thresholds). Tutors have scoped analytics |
 | Parent linking | Student → Parent access → Invite. The parent opens Link student and redeems the single-use code. The student can revoke invitations or access from Parent access |
-| Child monitoring and notifications | Parent → Overview, Attendance or Alerts. The notifications inbox supports read actions |
+| Child monitoring and notifications | Parent → Overview, Attendance, Timetable or Alerts. Timetable shows published weekly classes for the selected linked student. The notifications inbox supports read actions |
+| Student–tutor conversations | Student → Contact tutor selects an assigned class. Tutor → Student messages opens the conversation and sends a reply |
 | Activity inspection, integrity verification, summary and export | Admin → Activity log. Run **Verify integrity**, toggle **View summary**, or open a record to inspect and verify it |
 | User administration and remaining operational tasks | Actions → Accounts & Parent Access, or search Actions by task name or category |
 
 The backend has separate APIs for dated timetable session changes (`/class/replacement/*`) and the leave-management replacement workflow (`/replacements/*`). Use IDs returned by the same workflow.
 
-Student QR check-in, attendance receipts, manual roster marking and direct tutor messaging have no corresponding routes in this backend. Their live screens report availability. Attendance reports can return an empty or unavailable state until an attendance source supplies records.
+Student QR check-in, attendance receipts and manual roster marking have no corresponding routes in this backend. Their live screens report availability. Attendance reports can return an empty or unavailable state until an attendance source supplies records.
 
 ## Swagger and response handling
 

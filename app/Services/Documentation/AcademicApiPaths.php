@@ -77,7 +77,7 @@ final class AcademicApiPaths
             ['year', 'semester', 'term', 'intake_code', 'group_count'], 201, ['programmeCode' => $text]);
         $add('get', '/academic-groups', 'List academic groups', $catalog,
             ['term' => $text, 'faculty' => $text, 'academic_group' => $text]);
-        $add('post', '/programme/students', 'Enrol students in a group', $catalog,
+        $add('post', '/academic-groups/students', 'Enrol students in a group', $catalog,
             ['academic_group_id' => $number, 'student_numbers' => $strings], ['academic_group_id', 'student_numbers']);
         $add('post', '/student/academic-group', 'Find student group', $catalog,
             ['role' => $text + ['enum' => ['student']], 'id_number' => $text, 'term' => $text], ['role', 'id_number']);

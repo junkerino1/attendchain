@@ -46,11 +46,18 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
         $enrollmentRows = $this->structureGateway->getEnrollmentRows($filter);
         $attendanceData = $this->attendanceGateway->getAttendanceSummaries($filter, $enrollmentRows);
         $records = collect($attendanceData['records']);
+        $policiesByTerm = $filter->academicTermId !== null
+            ? [$filter->academicTermId => $policy]
+            : $records->pluck('academic_term_id')->unique()->mapWithKeys(
+                fn ($termId) => [$termId => AnalyticsAlertPolicy::resolveEffectivePolicy((int) $termId)]
+            )->all();
 
         $evaluated = $records
             ->groupBy(fn (array $row) => $row['student_id'].':'.$row['course_offering_id'])
-            ->map(function (Collection $items) use ($minAttendancePct, $lateThreshold, $cooldownDays): array {
+            ->map(function (Collection $items) use ($policiesByTerm, $policy, $filter): array {
                 $first = $items->first();
+                $termPolicy = $policiesByTerm[$first['academic_term_id']] ?? $policy;
+                $minimum = $filter->thresholdOverride ?? $termPolicy['min_attendance_percentage'];
                 $totalSessions = (int) $items->sum('total_sessions');
                 $present = (int) $items->sum('present_count');
                 $late = (int) $items->sum('late_count');
@@ -60,8 +67,8 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                 $attended = $present + $late + $excused;
                 $percentage = $totalSessions > 0 ? round(($attended / $totalSessions) * 100, 2) : 100.0;
 
-                $isLowAttendance = $percentage < $minAttendancePct;
-                $isLateConcern = $late >= $lateThreshold;
+                $isLowAttendance = $percentage < $minimum;
+                $isLateConcern = $late >= $termPolicy['late_warning_threshold'];
                 $isAtRisk = $isLowAttendance || $isLateConcern;
 
                 $riskLevel = 'compliant';
@@ -78,7 +85,7 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                         (int) $first['student_id'],
                         (int) $first['course_offering_id'],
                         (int) $first['academic_term_id'],
-                        $cooldownDays
+                        $termPolicy['alert_cooldown_days']
                     )
                     ->orderByDesc('triggered_at')
                     ->first();
@@ -98,12 +105,15 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                     'offering_code' => $first['offering_code'],
                     'course_code' => $first['course_code'],
                     'course_name' => $first['course_name'],
+                    'teacher_name' => $items->pluck('teacher_name')->filter()->unique()->implode(', '),
                     'total_sessions' => $totalSessions,
                     'present_count' => $present,
                     'late_count' => $late,
                     'absent_count' => $absent,
                     'excused_count' => $excused,
                     'attendance_percentage' => $percentage,
+                    'threshold_percentage' => $minimum,
+                    'late_warning_threshold' => $termPolicy['late_warning_threshold'],
                     'is_low_attendance' => $isLowAttendance,
                     'is_late_concern' => $isLateConcern,
                     'is_at_risk' => $isAtRisk,
@@ -124,8 +134,8 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
 
         $buckets = [
             'critical_under_70' => $evaluated->filter(fn ($r) => $r['is_low_attendance'] && $r['attendance_percentage'] < 70)->count(),
-            'at_risk_70_to_threshold' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= 70 && $r['attendance_percentage'] < $minAttendancePct)->count(),
-            'watchlist_threshold_to_90' => $evaluated->filter(fn ($r) => $r['attendance_percentage'] >= $minAttendancePct && $r['attendance_percentage'] < 90)->count(),
+            'at_risk_70_to_threshold' => $evaluated->filter(fn ($r) => $r['is_low_attendance'] && $r['attendance_percentage'] >= 70)->count(),
+            'watchlist_threshold_to_90' => $evaluated->filter(fn ($r) => ! $r['is_low_attendance'] && $r['attendance_percentage'] < 90)->count(),
             'healthy_90_plus' => $evaluated->filter(fn ($r) => ! $r['is_low_attendance'] && $r['attendance_percentage'] >= 90)->count(),
         ];
 
