@@ -49,6 +49,7 @@ import { parseFacultyCourses, type FacultyCourse } from './courses';
 import { createTimetableApi } from './timetableApi';
 import type { TimetableResult } from './timetable';
 import { parseConfirmOfferings, parseTimetableOptions, type ConfirmOfferingsResult, type TimetableDraftResult } from './timetableOptions';
+import { parseTutorAvailability, prepareTutorAvailability, type TutorAvailability, type TutorAvailabilityWindow } from './tutorAvailability';
 import { clearSession, isUserRole, readSession, TOKEN_KEY } from './session';
 
 const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000/api' : '/api')).trim().replace(/\/+$/, '');
@@ -1071,6 +1072,23 @@ export const api = {
   async getTutorTimetables(term: string, week: number, signal?: AbortSignal): Promise<TimetableResult[]> {
     if (readSession()?.role !== 'tutor') throw new Error('Please sign in as a tutor to view your timetable.');
     return createTimetableApi(apiRequest).getPersonalTimetables('tutor', term, week, signal);
+  },
+
+  async getTutorAvailability(signal?: AbortSignal): Promise<TutorAvailability> {
+    if (readSession()?.role !== 'tutor') throw new Error('Please sign in as a tutor to view availability preferences.');
+    const response = await apiRequest('/tutor/availability', { signal });
+    return parseTutorAvailability(await response.json());
+  },
+
+  async updateTutorAvailability(availability: TutorAvailabilityWindow[]): Promise<TutorAvailability> {
+    if (readSession()?.role !== 'tutor') throw new Error('Please sign in as a tutor to update availability preferences.');
+    const prepared = prepareTutorAvailability(availability);
+    const response = await apiRequest('/tutor/availability', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ availability: prepared }),
+    });
+    return parseTutorAvailability(await response.json());
   },
 
   async getTermCodes(signal?: AbortSignal): Promise<string[]> {

@@ -55,6 +55,7 @@ import { TutorReplacementPage } from './pages/tutor/TutorReplacementPage';
 import { TutorNewReplacementPage } from './pages/tutor/TutorNewReplacementPage';
 import { TutorAnalyticsPage } from './pages/tutor/TutorAnalyticsPage';
 import { TutorAtRiskPage } from './pages/tutor/TutorAtRiskPage';
+import { TutorPreferencesPage } from './pages/tutor/TutorPreferencesPage';
 
 // Student Pages
 import { StudentDashboard } from './pages/student/StudentDashboard';
@@ -144,6 +145,7 @@ export const App: React.FC = () => {
       <Route path="/tutor/timetable" element={guard(<TutorTimetablePage />)} />
       <Route path="/tutor/replacements" element={guard(<TutorReplacementPage />)} />
       <Route path="/tutor/replacements/new" element={guard(<TutorNewReplacementPage />)} />
+      <Route path="/tutor/preferences" element={guard(<TutorPreferencesPage />)} />
       <Route path="/tutor/analytics" element={guard(<TutorAnalyticsPage />)} />
       <Route path="/tutor/analytics/at-risk" element={guard(<TutorAtRiskPage />)} />
 

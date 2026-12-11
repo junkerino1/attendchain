@@ -45,6 +45,7 @@ const COMMANDS: CommandItem[] = [
   { id: 'tut-tt', title: 'Teaching schedule', category: 'Tutor', url: '/tutor/timetable', roleLabel: 'Tutor' },
   { id: 'tut-rep', title: 'Replacement class requests', category: 'Tutor', url: '/tutor/replacements', roleLabel: 'Tutor' },
   { id: 'tut-rep-new', title: 'Propose replacement class', category: 'Tutor', url: '/tutor/replacements/new', roleLabel: 'Tutor' },
+  { id: 'tut-pref', title: 'Teaching availability preferences', category: 'Tutor', url: '/tutor/preferences', roleLabel: 'Tutor' },
   { id: 'tut-ana', title: 'Tutor attendance trend', category: 'Analytics', url: '/tutor/analytics', roleLabel: 'Tutor' },
   { id: 'tut-risk', title: 'Tutor students at risk', category: 'Analytics', url: '/tutor/analytics/at-risk', roleLabel: 'Tutor' },
 

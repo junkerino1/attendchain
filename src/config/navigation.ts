@@ -23,6 +23,7 @@ import {
   QrCode,
   Repeat,
   ScanLine,
+  Settings,
   ShieldCheck,
   TriangleAlert,
   UserCog,
@@ -139,6 +140,7 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
         },
         { label: 'Timetable', to: '/tutor/timetable', icon: CalendarDays },
         { label: 'Replacements', to: '/tutor/replacements', icon: Repeat },
+        { label: 'Preferences', to: '/tutor/preferences', icon: Settings },
         {
           label: 'Analytics',
           to: '/tutor/analytics',

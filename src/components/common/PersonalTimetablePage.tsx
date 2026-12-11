@@ -19,8 +19,8 @@ export const PersonalTimetablePage: React.FC<{ role: 'student' | 'tutor' }> = ({
   const { user } = useAuth();
   const { showToast } = useToast();
   const [printing, setPrinting] = useState(false);
-  const [term, setTerm] = useState(CURRENT_TERM || '202701');
-  const [terms, setTerms] = useState<string[]>([CURRENT_TERM || '202701']);
+  const [term, setTerm] = useState(CURRENT_TERM || '202611');
+  const [terms, setTerms] = useState<string[]>([CURRENT_TERM || '202611']);
   const [loadingTerms, setLoadingTerms] = useState(true);
   const [viewedTerm, setViewedTerm] = useState('');
   const [week, setWeek] = useState(1);
@@ -50,7 +50,7 @@ export const PersonalTimetablePage: React.FC<{ role: 'student' | 'tutor' }> = ({
     setLoadingTerms(true);
     api.getTermCodes(controller.signal)
       .then((values) => {
-        if (!controller.signal.aborted) setTerms([...new Set([CURRENT_TERM || '202701', ...values])]);
+        if (!controller.signal.aborted) setTerms([...new Set([CURRENT_TERM || '202611', ...values])]);
       })
       .catch((err) => {
         if (!controller.signal.aborted) showToast(err instanceof Error ? err.message : 'Could not load terms.', 'error');
