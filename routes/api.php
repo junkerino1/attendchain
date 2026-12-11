@@ -22,6 +22,7 @@ use App\Http\Controllers\DeleteTimetableDraftController;
 use App\Http\Controllers\GenerateTimetableController;
 use App\Http\Controllers\Api\NotificationApiController;
 use App\Http\Controllers\Api\ParentPortalApiController;
+use App\Http\Controllers\Api\TutorContactApiController;
 use App\Http\Controllers\VenueController;
 use App\Http\Controllers\ClassReplacementApiController;
 use App\Http\Controllers\LeaveQuotaApiController;
@@ -137,7 +138,21 @@ Route::middleware(['attendchain.api', 'attendchain.role:parent', 'throttle:modul
     ->group(function (): void {
         Route::get('/students', [ParentPortalApiController::class, 'students']);
         Route::get('/students/{student}/overview', [ParentPortalApiController::class, 'studentOverview']);
+        Route::get('/students/{student}/timetable', [TimetableApiController::class, 'parentTimetable'])->whereNumber('student');
     });
+
+// Student conversations with their assigned tutors
+Route::middleware(['attendchain.api', 'attendchain.role:student,tutor'])->prefix('tutor-contact')->group(function (): void {
+    Route::middleware('throttle:module5-portal-read')->group(function (): void {
+        Route::get('/options', [TutorContactApiController::class, 'options'])->middleware('attendchain.role:student');
+        Route::get('/conversations', [TutorContactApiController::class, 'index']);
+        Route::get('/conversations/{conversation}/messages', [TutorContactApiController::class, 'show'])->whereNumber('conversation');
+    });
+    Route::middleware('throttle:module5-notification-write')->group(function (): void {
+        Route::post('/conversations', [TutorContactApiController::class, 'store'])->middleware('attendchain.role:student');
+        Route::post('/conversations/{conversation}/messages', [TutorContactApiController::class, 'reply'])->whereNumber('conversation');
+    });
+});
 
 // Module 5: Notifications (User inbox + Admin/Service dispatch & retry)
 Route::prefix('notifications')

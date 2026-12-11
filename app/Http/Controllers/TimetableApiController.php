@@ -9,14 +9,17 @@ use App\Support\AcademicCode;
 use App\Enums\UserRole;
 use App\Models\AcademicGroup;
 use App\Models\AcademicTerm;
+use App\Models\Student;
 use App\Models\Timetable;
 use App\Models\TimetableSlot;
 use App\Models\Tutor;
 use App\Services\ClassSessionMaterializer;
 use App\Services\Timetable\TimetableCalendarView;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class TimetableApiController extends Controller
 {
@@ -48,6 +51,14 @@ class TimetableApiController extends Controller
         return $this->retrieve($request, true);
     }
 
+    public function parentTimetable(Request $request, Student $student): JsonResponse
+    {
+        Gate::authorize('viewChild', $student);
+        $this->validatePersonalRequest($request);
+
+        return $this->retrieve($request, true, child: $student);
+    }
+
     /** Personal views require a term and reject attempts to select another identity. */
     private function validatePersonalRequest(Request $request): void
     {
@@ -61,7 +72,7 @@ class TimetableApiController extends Controller
     }
 
     /** Share filtering and serialization while loading slot relationships only for detail views. */
-    private function retrieve(Request $request, bool $includeSlots = false, ?Timetable $selected = null): JsonResponse
+    private function retrieve(Request $request, bool $includeSlots = false, ?Timetable $selected = null, ?Student $child = null): JsonResponse
     {
         $input = $request->validate([
             'term' => ['required_with:tutor', 'filled', 'string', 'max:30', 'exists:academic_terms,code'],
@@ -74,17 +85,24 @@ class TimetableApiController extends Controller
         $user = $request->user();
         $admin = $user->role === UserRole::Admin;
         $view = $admin ? ($input['view'] ?? 'weekly') : 'calendar';
+        $calendar = [];
         if ($includeSlots && $view === 'calendar') {
             $request->validate(['week' => ['required', 'integer', 'min:1']]);
             // Validate even when the account has no matching timetable in this term.
             $calendarTerm = $selected?->academicTerm ?? AcademicTerm::where('code', $input['term'] ?? '')->first();
             if ($calendarTerm) {
-                app(TimetableCalendarView::class)->week($calendarTerm, (int) $input['week']);
+                [, , $totalWeeks] = app(TimetableCalendarView::class)->week($calendarTerm, (int) $input['week']);
+                $today = CarbonImmutable::parse(CarbonImmutable::today('Asia/Kuala_Lumpur')->toDateString());
+                $termStart = CarbonImmutable::parse($calendarTerm->start_date->toDateString());
+                $calendar = [
+                    'total_weeks' => $totalWeeks,
+                    'current_week' => max(1, min($totalWeeks, 1 + intdiv((int) $termStart->diffInDays($today), 7))),
+                ];
             }
         }
         abort_if($includeSlots && $view === 'weekly' && isset($input['week']), 422,
             'Use view=calendar to select a teaching week.');
-        abort_unless($admin || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403, 'You do not have permission to view this content.');
+        abort_unless($admin || $child !== null || in_array($user->role, [UserRole::Student, UserRole::Tutor], true), 403, 'You do not have permission to view this content.');
         abort_if(! $admin && isset($input['state']) && $input['state'] !== 'active', 403, 'You do not have permission to view this content.');
         $query = Timetable::query()->with('academicTerm');
         if ($selected !== null) {
@@ -100,6 +118,7 @@ class TimetableApiController extends Controller
 
         $tutorId = null;
         $groupIds = null;
+        $groupLabel = null;
         if ($user->role === UserRole::Tutor) {
             $tutor = $user->tutor;
             abort_unless($tutor && ! isset($input['academic_group'])
@@ -110,10 +129,10 @@ class TimetableApiController extends Controller
             $tutorId = Tutor::where('staff_number', $input['tutor'])->firstOrFail()->id;
         }
 
-        if ($user->role === UserRole::Student || isset($input['academic_group'])) {
+        if ($child !== null || $user->role === UserRole::Student || isset($input['academic_group'])) {
             $groups = AcademicGroup::with('academicLevel.programme');
             if (! $admin) {
-                $student = $user->student;
+                $student = $child ?? $user->student;
                 abort_unless($student, 403, 'Your account is not a student account.');
                 $groups->whereHas('students', fn ($students) => $students->whereKey($student->id));
             }
@@ -131,6 +150,7 @@ class TimetableApiController extends Controller
                 abort_if($matches->isEmpty(), $admin ? 404 : 403, 'Academic group is unavailable to this account.');
             }
             $groupIds = $matches->modelKeys();
+            $groupLabel = $matches->map(fn (AcademicGroup $group) => AcademicCode::forGroup($group))->join(', ');
         }
 
         // Constrain both the timetable list and its nested slots to the same scope.
@@ -179,6 +199,7 @@ class TimetableApiController extends Controller
         });
 
         return response()->json(['message' => 'Timetables retrieved successfully.',
+            ...($calendar !== [] ? ['calendar' => $calendar, 'academic_group' => $groupLabel] : []),
             ...($selected !== null ? ['timetable' => $items->first()] : ['timetables' => $items])]);
     }
 

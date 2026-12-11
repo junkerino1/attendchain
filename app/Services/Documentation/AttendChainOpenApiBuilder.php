@@ -27,21 +27,7 @@ class AttendChainOpenApiBuilder
      */
     public function build(string $serverUrl): array
     {
-        $attendance = json_decode(file_get_contents(base_path('docs/module2/openapi.json')), true, flags: JSON_THROW_ON_ERROR);
-        $attendancePaths = [];
-        foreach ($attendance['paths'] as $path => $methods) {
-            foreach ($methods as $method => $operation) {
-                $operation['tags'] = ['12. Attendance Recording & Verification'];
-                foreach ($operation['security'] ?? [] as $index => $security) {
-                    if (isset($security['bearerAuth'])) {
-                        $operation['security'][$index] = ['BearerAuth' => []];
-                    }
-                }
-                $attendancePaths['/api'.$path][$method] = $operation;
-            }
-        }
-
-        return [
+        $document = [
             'openapi' => '3.0.3',
             'info' => $this->buildInfo(),
             'servers' => [
@@ -50,13 +36,15 @@ class AttendChainOpenApiBuilder
                     'description' => 'Active AttendChain API Server',
                 ],
             ],
-            'tags' => config('swagger.tags', []),
+            'tags' => array_values(array_filter(config('swagger.tags', []),
+                static fn ($tag) => $tag['name'] !== '12. Attendance Recording & Verification')),
             'paths' => array_merge(
                 $this->buildTimetablePaths(),
                 $this->buildStaffingAndVenuePaths(),
                 $this->buildAnalyticsPaths(),
                 $this->buildAlertPolicyPaths(),
                 $this->buildParentPortalPaths(),
+                $this->buildTutorContactPaths(),
                 $this->buildNotificationPaths(),
                 $this->buildLeaveApplicationPaths(),
                 $this->buildLeaveQuotaPaths(),
@@ -71,6 +59,11 @@ class AttendChainOpenApiBuilder
                 'responses' => $this->buildCommonResponses(),
             ],
         ];
+
+        $document = VenueOpenApiContribution::append(AttendanceOpenApiContribution::append($document));
+        $document['paths'] = $this->withPortalRoles($document['paths']);
+
+        return $document;
     }
 
     /**
@@ -495,6 +488,73 @@ class AttendChainOpenApiBuilder
                         '429' => $this->errorRef('TooManyRequests'),
                     ],
                 ],
+            ],
+            '/api/parent/students/{student}/timetable' => [
+                'get' => [
+                    'tags' => [$tag],
+                    'summary' => 'Read a linked student’s published timetable by week',
+                    'security' => $sec,
+                    'parameters' => [
+                        $this->pathParam('student', 'integer', 'Linked student ID'),
+                        $this->queryParam('term', 'string', 'Academic term code', true),
+                        $this->queryParam('week', 'integer', 'Teaching week', true),
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Published timetable sessions and teaching-week metadata'],
+                        '401' => $this->errorRef('Unauthorized'),
+                        '403' => $this->errorRef('Forbidden'),
+                        '404' => $this->errorRef('NotFound'),
+                        '422' => $this->errorRef('ValidationError'),
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildTutorContactPaths(): array
+    {
+        $operation = fn (string $summary, string $result) => [
+            'tags' => ['06. Notification Management'],
+            'summary' => $summary,
+            'security' => $this->bearerSecurity(),
+            'responses' => [
+                '200' => ['description' => $result],
+                '401' => $this->errorRef('Unauthorized'),
+                '403' => $this->errorRef('Forbidden'),
+                '404' => $this->errorRef('NotFound'),
+                '422' => $this->errorRef('ValidationError'),
+                '429' => $this->errorRef('TooManyRequests'),
+            ],
+        ];
+        $send = function (string $summary, array $fields = []) use ($operation): array {
+            $fields += ['body' => ['type' => 'string', 'maxLength' => 2000], 'client_message_id' => ['type' => 'string', 'format' => 'uuid']];
+            $write = $operation($summary, 'Previously delivered message for this client message ID');
+            $write['responses']['201'] = ['description' => 'Message saved in the conversation'];
+            $write['requestBody'] = ['required' => true, 'content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'properties' => $fields, 'required' => array_keys($fields),
+            ]]]];
+
+            return $write;
+        };
+        $id = ['type' => 'integer', 'minimum' => 1];
+        $conversation = $this->pathParam('conversation', 'integer', 'Accessible conversation ID');
+
+        return [
+            '/api/tutor-contact/options' => ['get' => $operation('List the student’s assigned tutors', 'Contactable teaching classes')],
+            '/api/tutor-contact/conversations' => [
+                'get' => $operation('List tutor contact conversations', 'Conversations for the signed-in participant') + [
+                    'parameters' => [$this->queryParam('page', 'integer', 'Conversation list page', false)],
+                ],
+                'post' => $send('Send the first message to an assigned tutor', ['class_id' => $id]),
+            ],
+            '/api/tutor-contact/conversations/{conversation}/messages' => [
+                'get' => $operation('Read tutor contact messages', 'Messages for the selected conversation and older message cursor') + [
+                    'parameters' => [$conversation, $this->queryParam('before', 'integer', 'Show messages before this message ID', false)],
+                ],
+                'post' => $send('Reply in a tutor contact conversation') + ['parameters' => [$conversation]],
             ],
         ];
     }
