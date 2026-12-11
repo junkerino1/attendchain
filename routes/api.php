@@ -306,6 +306,11 @@ Route::post('/auth/dev-login', [DevLoginController::class, 'devLogin']);
     \Illuminate\Cache\RateLimiting\Limit::perMinute(30)->by('jk-write:'.($request->user()?->id ?? $request->ip())));
 
 Route::middleware([AuthenticateApiUser::class, 'throttle:60,1'])->group(function () {
+    Route::middleware(\App\Http\Middleware\RequireApiRole::class.':tutor')->group(function () {
+        Route::get('/tutor/availability', [\App\Http\Controllers\TutorAvailabilityController::class, 'index']);
+        Route::put('/tutor/availability', [\App\Http\Controllers\TutorAvailabilityController::class, 'update'])
+            ->middleware('throttle:jk-write');
+    });
     Route::get('/tutor/timetable', [TimetableApiController::class, 'tutorTimetable'])
         ->middleware(\App\Http\Middleware\RequireApiRole::class.':tutor');
     Route::get('/student/timetable', [TimetableApiController::class, 'studentTimetable'])

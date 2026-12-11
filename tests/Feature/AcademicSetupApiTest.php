@@ -1016,4 +1016,99 @@ class AcademicSetupApiTest extends TestCase
         $this->getJson('/api/programme')->assertOk();
         $this->withToken('invalid')->getJson('/api/programme')->assertUnauthorized();
     }
+
+    /** Use the existing active token with a tutor role and its own linked teaching profile. */
+    private function availabilityTutor(): Tutor
+    {
+        $id = DB::table('users')->where('email', 'admin@example.test')->value('id');
+        DB::table('users')->where('id', $id)->update(['role' => 'tutor']);
+        $tutor = Tutor::where('staff_number', '8787')->sole();
+        $tutor->update(['user_id' => $id]);
+        return $tutor;
+    }
+
+    public function test_tutor_availability_defaults_replaces_sorts_and_clears_only_own_windows(): void
+    {
+        $tutor = $this->availabilityTutor();
+        $other = Tutor::where('staff_number', '9001')->sole();
+        $other->tutorAvailabilities()->create(['day_of_week' => 5, 'start_time' => '08:00', 'end_time' => '18:00']);
+        $this->getJson('/api/tutor/availability')->assertOk()
+            ->assertJsonPath('data.availability_mode', 'default')->assertJsonPath('data.availability', []);
+        $windows = [
+            ['day_of_week' => 3, 'start_time' => '09:00', 'end_time' => '17:00'],
+            ['day_of_week' => 1, 'start_time' => '14:00', 'end_time' => '17:00'],
+            ['day_of_week' => 1, 'start_time' => '09:00', 'end_time' => '12:00'],
+        ];
+        $this->putJson('/api/tutor/availability', ['availability' => $windows])->assertOk()
+            ->assertJsonPath('data.tutor_number', '8787')->assertJsonPath('data.availability_mode', 'custom')
+            ->assertJsonCount(3, 'data.availability')->assertJsonPath('data.availability.0.start_time', '09:00');
+        $this->getJson('/api/tutor/availability')->assertOk()->assertJsonPath('data.availability.2.day_of_week', 3);
+        $this->putJson('/api/tutor/availability', ['availability' => [$windows[0]]])->assertOk()
+            ->assertJsonCount(1, 'data.availability');
+        $this->assertSame(1, $tutor->tutorAvailabilities()->count());
+        $this->putJson('/api/tutor/availability', ['availability' => []])->assertOk()
+            ->assertJsonPath('data.availability_mode', 'default')->assertJsonPath('data.availability', []);
+        $this->assertSame(0, $tutor->tutorAvailabilities()->count());
+        $this->assertSame(1, $other->tutorAvailabilities()->count());
+    }
+
+    public function test_tutor_availability_rejects_invalid_or_overlapping_windows_without_deleting_data(): void
+    {
+        $tutor = $this->availabilityTutor();
+        $valid = ['day_of_week' => 1, 'start_time' => '09:00', 'end_time' => '12:00'];
+        $tutor->tutorAvailabilities()->create($valid);
+        foreach ([[], ['availability' => null], ['availability' => ['mon' => $valid]],
+            ['availability' => [array_replace($valid, ['day_of_week' => 8])]],
+            ['availability' => [array_replace($valid, ['start_time' => '9am'])]],
+            ['availability' => [array_replace($valid, ['end_time' => '09:00'])]],
+            ['availability' => [array_replace($valid, ['end_time' => '08:00'])]],
+            ['availability' => [$valid, array_replace($valid, ['start_time' => '11:00'])]],
+            ['availability' => [$valid, $valid]],
+            ['availability' => [$valid], 'tutor_id' => Tutor::where('staff_number', '9001')->sole()->id],
+            ['availability' => [array_merge($valid, ['tutor_id' => 99])]],
+            ['availability' => array_fill(0, 101, $valid)],
+        ] as $input) {
+            $this->putJson('/api/tutor/availability', $input)->assertUnprocessable();
+            $this->assertSame(1, $tutor->tutorAvailabilities()->count());
+            $this->assertSame('09:00', substr($tutor->tutorAvailabilities()->sole()->start_time, 0, 5));
+        }
+        // Touching windows do not overlap; matching times on different days are also valid.
+        $this->putJson('/api/tutor/availability', ['availability' => [$valid,
+            array_replace($valid, ['start_time' => '12:00', 'end_time' => '14:00']),
+            array_replace($valid, ['day_of_week' => 2]),
+        ]])->assertOk()->assertJsonCount(3, 'data.availability');
+    }
+
+    public function test_tutor_availability_requires_authentication_tutor_role_and_profile(): void
+    {
+        foreach (['admin', 'student', 'parent'] as $role) {
+            DB::table('users')->where('email', 'admin@example.test')->update(['role' => $role]);
+            $this->getJson('/api/tutor/availability')->assertForbidden();
+            $this->putJson('/api/tutor/availability', ['availability' => []])->assertForbidden();
+        }
+        DB::table('users')->where('email', 'admin@example.test')->update(['role' => 'tutor']);
+        $this->getJson('/api/tutor/availability')->assertForbidden()
+            ->assertJsonPath('message', 'Your account does not have a tutor profile.');
+        $this->putJson('/api/tutor/availability', ['availability' => []])->assertForbidden();
+        $this->withToken('invalid')->getJson('/api/tutor/availability')->assertUnauthorized();
+        $this->putJson('/api/tutor/availability', ['availability' => []])->assertUnauthorized();
+    }
+
+    public function test_tutor_availability_saved_windows_drive_the_existing_generator_constraint(): void
+    {
+        $tutor = $this->availabilityTutor();
+        $this->putJson('/api/tutor/availability', ['availability' => [
+            ['day_of_week' => 1, 'start_time' => '09:00', 'end_time' => '12:00'],
+        ]])->assertOk();
+        $class = (new \App\Models\TeachingClass())->forceFill(['duration_minutes' => 120]);
+        $class->setRelation('tutor', $tutor->fresh('tutorAvailabilities'));
+        $rule = new \App\Services\Timetable\Constraints\TutorValidation();
+        $this->assertNull($rule->validateTime($class, 1, 540));
+        $this->assertNotNull($rule->validateTime($class, 1, 660));
+        $this->assertNotNull($rule->validateTime($class, 2, 540));
+        $this->putJson('/api/tutor/availability', ['availability' => []])->assertOk();
+        $class->setRelation('tutor', $tutor->fresh('tutorAvailabilities'));
+        $this->assertNull($rule->validateTime($class, 2, 540));
+    }
+
 }
