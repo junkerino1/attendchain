@@ -50,6 +50,7 @@ import { createTimetableApi } from './timetableApi';
 import type { TimetableResult } from './timetable';
 import { parseConfirmOfferings, parseTimetableOptions, type ConfirmOfferingsResult, type TimetableDraftResult } from './timetableOptions';
 import { parseTutorAvailability, prepareTutorAvailability, type TutorAvailability, type TutorAvailabilityWindow } from './tutorAvailability';
+import { CURRENT_TERM } from '../config/academic';
 import { clearSession, isUserRole, readSession, TOKEN_KEY } from './session';
 
 const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000/api' : '/api')).trim().replace(/\/+$/, '');
@@ -956,7 +957,7 @@ export const api = {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view course assignments.');
     if (!code.trim()) throw new Error('Select a valid course.');
-    const selectedTerm = term?.trim() || import.meta.env.current_term || '202611';
+    const selectedTerm = term?.trim() || CURRENT_TERM.trim() || import.meta.env.current_term || '202611';
     const query = new URLSearchParams({ term: selectedTerm, code });
     const response = await apiRequest(`/course/tutor?${query}`, { signal });
     return parseCourseTutorAssignments(await response.json());
