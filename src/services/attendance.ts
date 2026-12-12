@@ -117,6 +117,7 @@ export interface Session {
 }
 export interface Term { id: number; code: string; start_date: string; end_date: string; current_week: number; is_current: boolean }
 export interface Sessions { classes?: { id: number; class_code: string; academic_term_id: number; course_id: number; course_offering_id: number; course_code: string; course_name: string }[]; sessions: Session[]; pagination: Pagination; terms: Term[]; server_time: string }
+export interface AttendanceBrowse { items: { id: number; name: string; code: string; description: string }[]; tutors: { id: number; name: string }[]; pagination: Pagination }
 export interface RecordPage { records: AttendanceRecordStaff[]; pagination: Pagination }
 export interface StudentRecordPage { records: AttendanceRecordStudent[]; pagination: Pagination }
 export interface Change {
@@ -232,6 +233,7 @@ export function createAttendanceApi(transport: (path: string, init?: RequestInit
     const endpoint = path.split('?')[0];
     const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Attendance service returned incomplete data.');
+    if (endpoint === '/browse' && (!Array.isArray(data.items) || !Array.isArray(data.tutors) || !isObject(data.pagination))) throw new Error('Attendance directory response is invalid.');
     if (endpoint === '/sessions' && (!Array.isArray(data.sessions) || !Array.isArray(data.terms) || !isObject(data.pagination))) throw new Error('Attendance session response is invalid.');
     if (['/records', '/my-records'].includes(endpoint) || endpoint.endsWith('/roster')) {
       if (!Array.isArray(data.records) || !isObject(data.pagination)) throw new Error('Attendance record response is invalid.');
@@ -259,6 +261,7 @@ export function createAttendanceApi(transport: (path: string, init?: RequestInit
     centralCheckIn: (method: 'qr', credential: string, location?: QrCheckInLocation | null) =>
       request<CentralResult>('/check-ins', 'POST', buildCheckInPayload(method, credential, location)),
     overview: (f: Filters = {}, signal?: AbortSignal) => request<StudentOverview>(`/my-overview${query(studentFilters(f, true))}`, 'GET', undefined, signal),
+    browse: (f: Filters = {}, signal?: AbortSignal) => request<AttendanceBrowse>(`/browse${query(f)}`, 'GET', undefined, signal),
     sessions: (f: Filters = {}, signal?: AbortSignal) => request<Sessions>(`/sessions${query(f)}`, 'GET', undefined, signal),
     session: (id: number, signal?: AbortSignal) => request<Session>(`/sessions/${id}`, 'GET', undefined, signal),
     roster: (id: number, f: Filters = {}, signal?: AbortSignal) => request<RecordPage>(`/sessions/${id}/roster${query(f)}`, 'GET', undefined, signal),

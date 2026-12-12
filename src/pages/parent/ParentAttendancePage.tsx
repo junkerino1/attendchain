@@ -1,253 +1,111 @@
-import { formatTermCode } from '../../config/academic';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
+import { SelectField } from '../../components/common/Field';
 import { Code, EmptyState } from '../../components/common/Primitives';
-import { rateTone } from '../../lib/register';
-import { api } from '../../services/api';
-import { Course } from '../../types';
+import { Notice, time } from '../../components/attendance/AttendanceCommon';
+import { formatTermCode } from '../../config/academic';
+import type { ParentStudentOverview } from '../../types';
 import { useMonitoredStudent } from './ParentDashboard';
 
+const outcomes = [
+  { value: 'present', code: 'P', name: 'Present' },
+  { value: 'late', code: 'L', name: 'Late' },
+  { value: 'absent', code: 'A', name: 'Absent' },
+  { value: 'excused', code: 'E', name: 'Excused' },
+] as const;
+type Counts = { present_count: number; late_count: number; absent_count: number; excused_count: number };
+function OutcomeCounts({ counts }: { counts: Counts }) {
+  return <dl className="grid grid-cols-4 gap-3">{outcomes.map(outcome => <div key={outcome.value} className="space-y-1">
+    <dt className="text-xs text-ink-2">{outcome.code} <span>{outcome.name}</span></dt>
+    <dd className={`font-mono text-lg tabular-nums ${outcome.value === 'absent' && counts.absent_count > 0 ? 'text-attention' : 'text-ink'}`}>{counts[`${outcome.value}_count`]}</dd>
+  </div>)}</dl>;
+}
+export function ParentAttendanceOutcome({ value }: { value: string }) {
+  const outcome = outcomes.find(item => item.value === value);
+  return <Badge variant={value === 'present' ? 'success' : value === 'late' || value === 'pending' ? 'warning' : value === 'absent' ? 'danger' : 'neutral'}>
+    {outcome ? `${outcome.code} · ${outcome.name}` : value === 'pending' || value === 'unresolved' ? 'Pending' : 'Not recorded'}
+  </Badge>;
+}
+function AttendanceRate({ percentage, threshold }: { percentage: number | null; threshold: number }) {
+  return <Badge variant={percentage === null ? 'neutral' : percentage < threshold ? 'danger' : 'success'} className="font-mono tabular-nums">
+    {percentage === null ? 'No applicable data' : `${percentage}%`}
+  </Badge>;
+}
+
+/** Official course counts and visible excused records use the parent-scoped backend response. */
+export function ParentAttendanceDetails({ overview }: { overview: ParentStudentOverview }) {
+  const [subject, setSubject] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const allCourses = Array.isArray(overview.course_attendance) ? overview.course_attendance : [];
+  const allSessions = Array.isArray(overview.recent_sessions) ? overview.recent_sessions : [];
+  const courses = allCourses.filter(course => !subject || course.course_code === subject);
+  const sessions = allSessions.filter(session => (!subject || session.course_code === subject) && (!outcome || session.attendance_status === outcome))
+    .sort((a, b) => b.session_date.localeCompare(a.session_date) || (b.starts_at ?? '').localeCompare(a.starts_at ?? '') || b.session_id - a.session_id);
+  const subjects = [...new Map(allCourses.map(course => [course.course_code, course])).values()].sort((a, b) => a.course_code.localeCompare(b.course_code));
+  const counts = courses.reduce<Counts>((total, course) => ({ present_count: total.present_count + course.present_count,
+    late_count: total.late_count + course.late_count, absent_count: total.absent_count + course.absent_count, excused_count: total.excused_count + course.excused_count }),
+    { present_count: 0, late_count: 0, absent_count: 0, excused_count: 0 });
+  const applicable = counts.present_count + counts.late_count + counts.absent_count;
+  const percentage = subject ? applicable > 0 ? Math.round((counts.present_count + counts.late_count) / applicable * 10000) / 100 : null : overview.overall_attendance_percentage;
+  const threshold = overview.policy?.min_attendance_percentage ?? 80;
+  const unavailable = overview.attendance_status === 'unavailable';
+
+  return <div className="space-y-4">
+    {overview.attendance_status === 'demo' && <Notice>Demonstration attendance data.</Notice>}
+    <Card title="Attendance summary" actions={<div className="w-full sm:w-72"><SelectField label="Subject" value={subject} onChange={e => setSubject(e.target.value)}>
+      <option value="">All subjects</option>{subjects.map(course => <option key={course.course_code} value={course.course_code}>{course.course_code} · {course.course_name}</option>)}
+    </SelectField></div>}>
+      {unavailable ? <EmptyState title="Attendance unavailable" message="Attendance records could not be loaded. Please try again later." /> : <>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5"><div><p className="text-sm text-ink-2">{subject ? 'Subject attendance' : 'Overall attendance'}</p><p className="text-xs text-ink-2 mt-1">Requirement {threshold}% · {applicable} applicable {applicable === 1 ? 'session' : 'sessions'}</p></div><AttendanceRate percentage={percentage} threshold={threshold} /></div>
+        <OutcomeCounts counts={counts} />
+        <p className="text-sm text-ink-2 mt-4">E = Excused. Approved leave is excluded from the attendance rate.</p>
+      </>}
+    </Card>
+
+    {!unavailable && <Card title="Attendance by subject" padding="p-0">
+      {courses.length === 0 ? <EmptyState title="No attendance records" message="Subject attendance will appear once records are available." /> : <>
+        <div className="md:hidden divide-y divide-line">{courses.map(course => <article key={course.course_offering_id} className="p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3"><div><Code>{course.course_code}</Code><p className="text-sm mt-1">{course.course_name}</p><p className="text-xs text-ink-2">Term {formatTermCode(course.academic_term_code)}</p></div><AttendanceRate percentage={course.attendance_percentage} threshold={threshold} /></div>
+          <OutcomeCounts counts={course} />
+        </article>)}</div>
+        <div className="hidden md:block overflow-x-auto"><table className="data-table"><caption className="sr-only">Attendance by subject, including excused leave</caption>
+          <thead><tr><th scope="col">Subject</th><th scope="col">Term</th>{outcomes.map(item => <th key={item.value} scope="col" className="text-center" aria-label={item.name}><abbr title={item.name} className="no-underline">{item.code}</abbr></th>)}<th scope="col" className="text-right">Attendance</th></tr></thead>
+          <tbody>{courses.map(course => <tr key={course.course_offering_id}><td><Code>{course.course_code}</Code><p className="text-sm text-ink-2 mt-1">{course.course_name}</p></td><td className="font-mono">{formatTermCode(course.academic_term_code)}</td>
+            {outcomes.map(item => <td key={item.value} className="text-center font-mono tabular-nums" aria-label={`${item.name}: ${course[`${item.value}_count`]}`}>{course[`${item.value}_count`]}</td>)}
+            <td className="text-right"><AttendanceRate percentage={course.attendance_percentage} threshold={threshold} /></td>
+          </tr>)}</tbody>
+        </table></div>
+      </>}
+    </Card>}
+
+    {!unavailable && <Card title="Recent attendance" subtitle="Latest verified attendance records" actions={<div className="w-full sm:w-56"><SelectField label="Attendance outcome" value={outcome} onChange={e => setOutcome(e.target.value)}>
+      <option value="">All outcomes</option>{outcomes.map(item => <option key={item.value} value={item.value}>{item.code} · {item.name}</option>)}
+    </SelectField></div>} padding="p-0">
+      {sessions.length === 0 ? <EmptyState title={outcome ? 'No matching attendance records' : 'No recent attendance records'} message={outcome === 'excused' ? 'No excused attendance appears in the recent records for this selection.' : 'Attendance records will appear here once available.'} /> : <>
+        <div className="md:hidden divide-y divide-line">{sessions.map(session => <article key={session.session_id} className="p-4 space-y-2">
+          <div className="flex items-start justify-between gap-3"><div><Code>{session.course_code}</Code><p className="text-sm mt-1">{session.course_name}</p></div><ParentAttendanceOutcome value={session.attendance_status} /></div>
+          <p className="text-sm font-mono">{session.starts_at ? time(session.starts_at) : session.session_date}</p><p className="text-xs text-ink-2">{session.class_code} · {session.venue_code || 'Venue unavailable'}</p>
+        </article>)}</div>
+        <div className="hidden md:block overflow-x-auto"><table className="data-table"><caption className="sr-only">Recent student attendance records</caption>
+          <thead><tr><th scope="col">Date (Malaysia)</th><th scope="col">Subject</th><th scope="col">Class / Venue</th><th scope="col" className="text-right">Attendance</th></tr></thead>
+          <tbody>{sessions.map(session => <tr key={session.session_id}><td className="whitespace-nowrap font-mono">{session.starts_at ? time(session.starts_at) : session.session_date}</td><td><Code>{session.course_code}</Code><p className="text-sm text-ink-2 mt-1">{session.course_name}</p></td><td><span className="font-mono">{session.class_code}</span><p className="text-xs text-ink-2">{session.venue_code || 'Venue unavailable'}</p></td><td className="text-right"><ParentAttendanceOutcome value={session.attendance_status} /></td></tr>)}</tbody>
+        </table></div>
+      </>}
+    </Card>}
+  </div>;
+}
+
 export const ParentAttendancePage: React.FC = () => {
-  const { current, overview, loading, error } = useMonitoredStudent();
-  const [courses, setCourses] = useState<Course[]>([]);
-
-  useEffect(() => {
-    if (!overview && !api.isExternalBackendEnabled()) {
-      api.getCourses().then(setCourses);
-    }
-  }, [overview]);
-
-  if (!current) return <AppLayout heading="Attendance"><Page title="Attendance">
-    <Card><p role="status">{loading ? 'Loading attendance…' : error || 'Link a student to view attendance.'}</p></Card>
+  const { current, overview, loading, error, students, selected, selectStudent } = useMonitoredStudent();
+  const selector = students.length > 1 ? <div className="w-full sm:w-64"><SelectField label="Linked student" value={selected} onChange={e => selectStudent(e.target.value)}>
+    {students.map(student => <option key={student.id} value={student.id}>{student.name}</option>)}
+  </SelectField></div> : undefined;
+  return <AppLayout heading="Attendance"><Page title="Attendance" description={current ? `${current.name} (${current.id})` : 'Attendance for your linked student'} actions={selector}>
+    {error && <Notice error>{error}</Notice>}
+    {loading && !current && <Card><Notice>Loading attendance...</Notice></Card>}
+    {current && overview ? <ParentAttendanceDetails key={overview.student.id} overview={overview} /> : !loading && !error && <Card><EmptyState title={current ? 'No attendance records' : 'No linked student'} message={current ? 'Attendance records will appear here once available.' : 'Link a student to view attendance.'} /></Card>}
   </Page></AppLayout>;
-
-  const liveCourses = overview?.course_attendance ?? [];
-  const recentSessions = overview?.recent_sessions ?? [];
-
-  return (
-    <AppLayout heading={`${current.name} · Attendance`}>
-      <Page
-        title="Attendance"
-        description={`Course attendance breakdown and recent session records for ${current.name} (${current.id}).`}
-
-      >
-        <Card padding="p-0">
-          {overview ? (
-            liveCourses.length === 0 ? (
-              <EmptyState
-                title={overview.attendance_status === 'unavailable' ? 'Attendance unavailable' : 'No attendance data'}
-                message="Course attendance rows will appear once records are available."
-              />
-            ) : (
-              <>
-                <div className="md:hidden divide-y divide-line">
-                  {liveCourses.map((course) => (
-                    <div key={course.course_offering_id} className="p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <Code className="font-medium text-ink">{course.course_code}</Code>
-                          <div className="t-callout text-ink-2">{course.course_name}</div>
-                        </div>
-                        <Badge variant={course.attendance_percentage === null ? 'neutral' : rateTone(course.attendance_percentage)} className="font-mono shrink-0">
-                          {course.attendance_percentage === null ? 'No applicable data' : `${course.attendance_percentage}%`}
-                        </Badge>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 t-caption text-ink-2 font-mono tabular-nums">
-                        <span>Term {formatTermCode(course.academic_term_code)}</span>
-                        <span>
-                          P:{course.present_count} L:{course.late_count} A:{course.absent_count} E:{course.excused_count} ({course.total_sessions})
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Module</th>
-                        <th>Term</th>
-                        <th>Sessions (P / L / A / E)</th>
-
-                        <th className="text-right">Standing</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {liveCourses.map((course) => (
-                        <tr key={course.course_offering_id}>
-                          <td>
-                            <Code className="font-medium text-ink">{course.course_code}</Code>
-                            <div className="t-callout text-ink-2">{course.course_name}</div>
-                          </td>
-                          <td>
-                            <Code className="text-ink-2 tabular-nums">{formatTermCode(course.academic_term_code)}</Code>
-                          </td>
-                          <td className="font-mono text-[13px] tabular-nums text-ink-2">
-                            {course.present_count} / {course.late_count} / {course.absent_count} /{' '}
-                            {course.excused_count} ({course.total_sessions} total)
-                          </td>
-
-                          <td className="text-right">
-                            <Badge variant={course.attendance_percentage === null ? 'neutral' : rateTone(course.attendance_percentage)} className="font-mono">
-                              {course.attendance_percentage === null ? 'No applicable data' : `${course.attendance_percentage}%`}
-                            </Badge>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )
-          ) : (
-            <>
-              <div className="md:hidden divide-y divide-line">
-                {courses.map((course, idx) => {
-                  const rate =
-                    current.attendance_rate < 80
-                      ? Math.max(72, Math.round(current.attendance_rate + (idx % 2 === 0 ? -1.5 : 2)))
-                      : course.turn_up_rate;
-                  return (
-                    <div key={course.code} className="p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <Code className="font-medium text-ink">{course.code}</Code>
-                          <div className="t-callout text-ink-2">{course.name}</div>
-                        </div>
-                        <Badge variant={rateTone(rate)}>{rate}%</Badge>
-                      </div>
-
-                      <div className="t-caption text-ink-2">
-                        {course.tutor} · {course.credit_hours} credits
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="hidden md:block overflow-x-auto">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Module</th>
-                      <th>Lecturer</th>
-                      <th>Credits</th>
-
-                      <th className="text-right">Standing</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {courses.map((course, idx) => {
-                      const rate =
-                        current.attendance_rate < 80
-                          ? Math.max(72, Math.round(current.attendance_rate + (idx % 2 === 0 ? -1.5 : 2)))
-                          : course.turn_up_rate;
-                      return (
-                        <tr key={course.code}>
-                          <td>
-                            <Code className="font-medium text-ink">{course.code}</Code>
-                            <div className="t-callout text-ink-2">{course.name}</div>
-                          </td>
-                          <td className="text-ink-2">{course.tutor}</td>
-                          <td className="tabular-nums text-ink-2">{course.credit_hours}</td>
-
-                          <td className="text-right">
-                            <Badge variant={rateTone(rate)}>{rate}%</Badge>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </Card>
-
-        {recentSessions.length > 0 && (
-          <Card title="Recent class sessions" subtitle="Verified attendance logs across scheduled classes" padding="p-0">
-            <div className="md:hidden divide-y divide-line">
-              {recentSessions.map((sess) => {
-                const statusVariant =
-                  sess.attendance_status === 'present'
-                    ? 'success'
-                    : sess.attendance_status === 'late' || sess.attendance_status === 'excused'
-                    ? 'warning'
-                    : 'danger';
-                return (
-                  <div key={sess.session_id} className="p-4 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <Code className="text-ink">{sess.course_code}</Code>
-                        <div className="t-caption text-ink-2">{sess.course_name}</div>
-                      </div>
-                      <Badge variant={statusVariant} size="sm">
-                        {sess.attendance_status}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 t-caption text-ink-2">
-                      <span className="font-mono tabular-nums">{sess.session_date}</span>
-                      <span>
-                        <Code className="text-[12px]">{sess.class_code}</Code> ({sess.class_type})
-                      </span>
-                      <Code className="text-[12px]">{sess.venue_code}</Code>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="hidden md:block overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Module</th>
-                    <th>Class</th>
-                    <th>Venue</th>
-                    <th className="text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentSessions.map((sess) => {
-                    const statusVariant =
-                      sess.attendance_status === 'present'
-                        ? 'success'
-                        : sess.attendance_status === 'late' || sess.attendance_status === 'excused'
-                        ? 'warning'
-                        : 'danger';
-                    return (
-                      <tr key={sess.session_id}>
-                        <td className="font-mono text-[13px] tabular-nums text-ink-2">{sess.session_date}</td>
-                        <td>
-                          <Code className="text-ink">{sess.course_code}</Code>
-                          <div className="t-caption text-ink-2">{sess.course_name}</div>
-                        </td>
-                        <td className="text-ink-2">
-                          <Code className="text-ink-2">{sess.class_code}</Code> ({sess.class_type})
-                        </td>
-                        <td>
-                          <Code className="text-ink-2">{sess.venue_code}</Code>
-                        </td>
-                        <td className="text-right">
-                          <Badge variant={statusVariant} size="sm">
-                            {sess.attendance_status}
-                          </Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        )}
-      </Page>
-    </AppLayout>
-  );
 };
