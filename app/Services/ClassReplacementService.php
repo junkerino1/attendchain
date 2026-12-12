@@ -9,8 +9,10 @@ use App\Models\AcademicHoliday;
 use App\Models\AcademicTerm;
 use App\Models\ClassSession;
 use App\Models\ClassSessionRequest;
+use App\Models\NotificationRecord;
 use App\Models\User;
 use App\Models\Venue;
+use App\Services\Notifications\NotificationDispatchService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +24,10 @@ class ClassReplacementService
         'timetableSlot.class.tutor.user', 'timetableSlot.class.courseOffering.course',
     ];
 
-    public function __construct(private readonly ReplacementConflictService $conflicts) {}
+    public function __construct(
+        private readonly ReplacementConflictService $conflicts,
+        private readonly NotificationDispatchService $notifications,
+    ) {}
 
     /** Serialize dated schedule writes across terms so two approvals cannot double-book resources. */
     public function lockCalendar(): void
@@ -148,6 +153,28 @@ class ClassReplacementService
             }
             $request->forceFill(['status' => $decision, 'reviewed_by' => $admin->id,
                 'reviewed_at' => now(), 'review_reason' => $reason])->save();
+
+            if ($request->type === 'replacement') {
+                DB::afterCommit(function () use ($request): void {
+                    $reference = 'Timetable request #'.$request->id;
+                    $this->notifications->notifyEnrolledStudentsOfReplacement(
+                        $request->classSession,
+                        ClassSession::find($request->result_session_id),
+                        $reference,
+                    );
+
+                    $recipient = User::find($request->requested_by);
+                    if ($recipient !== null) {
+                        $this->notifications->dispatchToUser(
+                            recipient: $recipient,
+                            eventType: NotificationRecord::EVENT_REPLACEMENT_DECISION,
+                            subject: 'Class Replacement '.ucfirst($request->status),
+                            message: "{$reference} was {$request->status}. Check your timetable for the current schedule.",
+                            metadata: ['reference_code' => $reference, 'decision' => $request->status, 'audience' => 'tutor'],
+                        );
+                    }
+                });
+            }
 
             return $request;
         });

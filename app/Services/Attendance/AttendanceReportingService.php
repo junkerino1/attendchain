@@ -9,6 +9,7 @@ use App\Models\AcademicTerm;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\CourseOffering;
+use App\Models\Tutor;
 use App\Models\User;
 use App\Services\Integration\Gateways\CompositeAnalyticsPolicyGateway;
 use Carbon\CarbonImmutable;
@@ -56,6 +57,14 @@ class AttendanceReportingService
             if (isset($filters[$field])) {
                 $query->where('academic_snapshot->'.$field, (int) $filters[$field]);
             }
+        }
+        if (isset($filters['tutor_id'])) {
+            if (! $internal) {
+                abort_unless($actor?->getRawOriginal('role') === 'admin'
+                    && Tutor::query()->teachingInFaculty($actor->admin->faculty_id)->whereKey($filters['tutor_id'])->exists(),
+                    403, 'Tutor is outside your reporting scope.');
+            }
+            $query->whereHas('classSession.timetableSlot.class', fn ($class) => $class->where('tutor_id', $filters['tutor_id']));
         }
         if (isset($filters['student_id'])) {
             if (! $internal && $actor?->getRawOriginal('role') === 'student') {
@@ -313,6 +322,9 @@ class AttendanceReportingService
             if (isset($filters[$filter])) {
                 $query->whereHas('timetableSlot.class.courseOffering', fn ($q) => $q->where($column, $filters[$filter]));
             }
+        }
+        if (isset($filters['tutor_id'])) {
+            $query->whereHas('timetableSlot.class', fn ($class) => $class->where('tutor_id', $filters['tutor_id']));
         }
         if (isset($filters['class_id'])) {
             $query->whereHas('timetableSlot', fn ($q) => $q->where('class_id', $filters['class_id']));

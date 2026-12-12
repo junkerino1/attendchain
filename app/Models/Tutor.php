@@ -4,6 +4,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -43,6 +44,11 @@ class Tutor extends Model
     public function faculty(): BelongsTo
     {
         return $this->belongsTo(Faculty::class, 'faculty_id');
+    }
+
+    public function scopeTeachingInFaculty(Builder $query, int $facultyId): Builder
+    {
+        return $query->whereHas('classes.courseOffering.course', fn ($course) => $course->where('faculty_id', $facultyId));
     }
 
     public function classes(): HasMany

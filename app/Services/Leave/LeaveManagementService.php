@@ -20,6 +20,7 @@ use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\NotificationRecord;
 use App\Models\Student;
+use App\Models\Tutor;
 use App\Models\User;
 use App\Patterns\State\RequestStateContext;
 use App\DTOs\AnalyticsFilter;
@@ -381,7 +382,7 @@ class LeaveManagementService
 
     /**
      * Approve a pending LeaveRequest via State Pattern, commit quota usage, sync with Module 2 Attendance,
-     * and dispatch Module 5 notifications to the student and linked parents.
+     * and dispatch Module 5 notifications to the student, linked parents, and affected tutors.
      */
     public function approveLeaveRequest(
         LeaveRequest $leaveRequest,
@@ -442,7 +443,7 @@ class LeaveManagementService
 
     /**
      * Reject a pending LeaveRequest via State Pattern, release reserved pending quota days,
-     * and notify the student and linked parents.
+     * and notify the student, linked parents, and affected tutors.
      */
     public function rejectLeaveRequest(
         LeaveRequest $leaveRequest,
@@ -874,47 +875,39 @@ class LeaveManagementService
             );
         }
 
-        $affectedSessions = ClassSession::query()
-            ->with('timetableSlot.class.tutor.user')
-            ->whereDate('session_date', '>=', $leaveRequest->start_date->toDateString())
-            ->whereDate('session_date', '<=', $leaveRequest->end_date->toDateString())
-            ->where('status', '!=', 'cancelled')
-            ->whereHas('timetableSlot.class.academicGroups.students',
-                fn ($query) => $query->where('students.id', $student->id))
-            ->when($leaveRequest->course_offering_id !== null,
-                fn ($query) => $query->whereHas('timetableSlot.class',
-                    fn ($classQuery) => $classQuery->where('course_offering_id', $leaveRequest->course_offering_id)))
-            ->get();
+        $this->notifyAffectedTutors($leaveRequest, $student, $decision);
+    }
 
-        $notifiedTutorIds = [];
-        foreach ($affectedSessions as $session) {
-            $tutorUser = $session->timetableSlot?->class?->tutor?->user;
-            if ($tutorUser === null || isset($notifiedTutorIds[$tutorUser->id])) {
-                continue;
-            }
-            $notifiedTutorIds[$tutorUser->id] = true;
+    private function notifyAffectedTutors(LeaveRequest $leaveRequest, Student $student, string $decision): void
+    {
+        $tutors = Tutor::query()->with('user')
+            ->whereHas('classes', function ($class) use ($leaveRequest, $student): void {
+                $class->whereHas('courseOffering', fn ($offering) => $offering->where('academic_term_id', $leaveRequest->academic_term_id))
+                    ->whereHas('academicGroups.students', fn ($students) => $students->whereKey($student->id)
+                        ->where('student_group.academic_term_id', $leaveRequest->academic_term_id))
+                    ->when($leaveRequest->course_offering_id, fn ($query, $offeringId) => $query->where('course_offering_id', $offeringId))
+                    ->whereHas('timetableSlots', function ($slot) use ($leaveRequest): void {
+                        $slot->whereHas('timetable', fn ($timetable) => $timetable->where('status', 'published'))
+                            ->whereHas('classSessions', fn ($sessions) => $sessions->where('status', '!=', 'cancelled')
+                                ->whereDate('session_date', '>=', $leaveRequest->start_date->toDateString())
+                                ->whereDate('session_date', '<=', $leaveRequest->end_date->toDateString())
+                                ->when($leaveRequest->class_session_id, fn ($query, $id) => $query->whereKey($id)));
+                    });
+            })->get();
+
+        foreach ($tutors->pluck('user')->filter()->unique('id') as $user) {
             $this->notificationService->dispatchToUser(
-                recipient: $tutorUser,
+                recipient: $user,
                 eventType: NotificationRecord::EVENT_LEAVE_DECISION,
-                subject: "Student leave {$decisionTitle}: {$courseCode}",
-                message: sprintf(
-                    '%s (%s) has a %s leave decision for %s to %s. Check the class roster for the attendance outcome.',
-                    $student->name,
-                    $student->student_number,
-                    strtoupper($decision),
-                    $leaveRequest->start_date->toDateString(),
-                    $leaveRequest->end_date->toDateString(),
-                ),
-                channel: NotificationRecord::CHANNEL_BOTH,
+                subject: 'Leave Application '.ucfirst($decision).' for '.$student->name,
+                message: sprintf('%s (%s) has a leave application %s from %s to %s. Reference %s.',
+                    $student->name, $student->student_number, $decision,
+                    $leaveRequest->start_date->toDateString(), $leaveRequest->end_date->toDateString(), $leaveRequest->reference_code),
                 studentId: $student->id,
-                courseOfferingId: $session->timetableSlot?->class?->course_offering_id,
+                courseOfferingId: $leaveRequest->course_offering_id,
                 academicTermId: $leaveRequest->academic_term_id,
                 leaveRequestId: $leaveRequest->id,
-                metadata: [
-                    'reference_code' => $leaveRequest->reference_code,
-                    'decision' => $decision,
-                    'audience' => 'tutor',
-                ],
+                metadata: ['reference_code' => $leaveRequest->reference_code, 'decision' => $decision, 'audience' => 'tutor'],
             );
         }
     }
