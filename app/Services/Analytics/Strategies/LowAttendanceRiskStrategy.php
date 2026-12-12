@@ -52,9 +52,34 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                 fn ($termId) => [$termId => AnalyticsAlertPolicy::resolveEffectivePolicy((int) $termId)]
             )->all();
 
-        $evaluated = $records
-            ->groupBy(fn (array $row) => $row['student_id'].':'.$row['course_offering_id'])
-            ->map(function (Collection $items) use ($policiesByTerm, $policy, $filter): array {
+        $groupedRecords = $records->groupBy(fn (array $row) => $row['student_id'].':'.$row['course_offering_id']);
+
+        $now = now();
+        $maxCooldownDays = max(
+            (int) $cooldownDays,
+            ...array_map(static fn (array $p): int => (int) ($p['alert_cooldown_days'] ?? $cooldownDays), $policiesByTerm ?: [$policy])
+        );
+        $latestAlertsByKey = [];
+        if ($groupedRecords->isNotEmpty()) {
+            $studentIds = $records->pluck('student_id')->map(static fn ($id) => (int) $id)->unique()->values()->all();
+            $offeringIds = $records->pluck('course_offering_id')->map(static fn ($id) => (int) $id)->unique()->values()->all();
+            $alerts = LowAttendanceAlertLog::query()
+                ->whereIn('student_id', $studentIds)
+                ->whereIn('course_offering_id', $offeringIds)
+                ->where('triggered_at', '>=', $now->copy()->subDays($maxCooldownDays))
+                ->orderByDesc('triggered_at')
+                ->get(['student_id', 'course_offering_id', 'academic_term_id', 'triggered_at']);
+
+            foreach ($alerts as $alert) {
+                $key = $alert->student_id.':'.$alert->course_offering_id.':'.$alert->academic_term_id;
+                if (! isset($latestAlertsByKey[$key])) {
+                    $latestAlertsByKey[$key] = $alert;
+                }
+            }
+        }
+
+        $evaluated = $groupedRecords
+            ->map(function (Collection $items) use ($policiesByTerm, $policy, $filter, $latestAlertsByKey, $now): array {
                 $first = $items->first();
                 $termPolicy = $policiesByTerm[$first['academic_term_id']] ?? $policy;
                 $minimum = $filter->thresholdOverride ?? $termPolicy['min_attendance_percentage'];
@@ -80,15 +105,12 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                     $riskLevel = 'late_warning';
                 }
 
-                $latestAlert = LowAttendanceAlertLog::query()
-                    ->withinCooldown(
-                        (int) $first['student_id'],
-                        (int) $first['course_offering_id'],
-                        (int) $first['academic_term_id'],
-                        $termPolicy['alert_cooldown_days']
-                    )
-                    ->orderByDesc('triggered_at')
-                    ->first();
+                $alertKey = ((int) $first['student_id']).':'.((int) $first['course_offering_id']).':'.((int) $first['academic_term_id']);
+                $candidateAlert = $latestAlertsByKey[$alertKey] ?? null;
+                $latestAlert = ($candidateAlert !== null && $candidateAlert->triggered_at !== null
+                    && $candidateAlert->triggered_at->gte($now->copy()->subDays((int) $termPolicy['alert_cooldown_days'])))
+                    ? $candidateAlert
+                    : null;
 
                 return [
                     'student_id' => $first['student_id'],

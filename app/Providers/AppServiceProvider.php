@@ -80,11 +80,15 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(AnalyticsContext::class, function ($app): AnalyticsContext {
+            $structureGateway = $app->make(AcademicStructureGatewayInterface::class);
+            $attendanceGateway = $app->make(AttendanceDataGatewayInterface::class);
+            $leaveGateway = $app->make(LeaveDataGatewayInterface::class);
+
             return new AnalyticsContext([
-                $app->make(TurnUpRateStrategy::class),
-                $app->make(LowAttendanceRiskStrategy::class),
-                $app->make(LeaveReplacementTrendStrategy::class),
-            ]);
+                new TurnUpRateStrategy($structureGateway, $attendanceGateway),
+                new LowAttendanceRiskStrategy($structureGateway, $attendanceGateway),
+                new LeaveReplacementTrendStrategy($leaveGateway),
+            ], [$structureGateway, $attendanceGateway]);
         });
 
         // Module 6 (Leong Kai Sheng): Object Adapter Pattern bindings for Blockchain & AI providers.

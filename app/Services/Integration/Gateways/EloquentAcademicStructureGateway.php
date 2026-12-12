@@ -24,9 +24,26 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
 {
     private string $lastSource = 'eloquent_orm';
 
+    private bool $batchCacheEnabled = false;
+
+    /** @var array<string, array{source: string, rows: Collection}> */
+    private array $batchEnrollmentCache = [];
+
     public function __construct(
         private readonly AttendChainApiProxy $apiProxy
     ) {
+    }
+
+    public function beginBatchCache(): void
+    {
+        $this->batchCacheEnabled = true;
+        $this->batchEnrollmentCache = [];
+    }
+
+    public function endBatchCache(): void
+    {
+        $this->batchCacheEnabled = false;
+        $this->batchEnrollmentCache = [];
     }
 
     public function sourceName(): string
@@ -77,12 +94,27 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
 
     public function getEnrollmentRows(AnalyticsFilter $filter): Collection
     {
-        if ($filter->tutorId === null && $this->apiProxy->isModuleHttpEnabled('course_timetable') && request()->user()?->getRawOriginal('role') !== 'tutor') {
+        $actor = request()->user();
+        $cacheKey = null;
+        if ($this->batchCacheEnabled) {
+            $cacheKey = ($actor?->id ?? 'guest').'|'.json_encode($filter->toArray());
+            if (array_key_exists($cacheKey, $this->batchEnrollmentCache)) {
+                $this->lastSource = $this->batchEnrollmentCache[$cacheKey]['source'];
+
+                return $this->batchEnrollmentCache[$cacheKey]['rows'];
+            }
+        }
+
+        if ($filter->tutorId === null && $this->apiProxy->isModuleHttpEnabled('course_timetable') && $actor?->getRawOriginal('role') !== 'tutor') {
             $remote = $this->apiProxy->get('course_timetable', 'overview', $filter->toArray());
             if (is_array($remote) && isset($remote['enrollments']) && is_array($remote['enrollments'])) {
                 $this->lastSource = 'module1_api';
+                $result = collect($remote['enrollments']);
+                if ($cacheKey !== null) {
+                    $this->batchEnrollmentCache[$cacheKey] = ['source' => $this->lastSource, 'rows' => $result];
+                }
 
-                return collect($remote['enrollments']);
+                return $result;
             }
         }
 
@@ -192,7 +224,12 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
             }
         }
 
-        return $rows->values();
+        $result = $rows->values();
+        if ($cacheKey !== null) {
+            $this->batchEnrollmentCache[$cacheKey] = ['source' => $this->lastSource, 'rows' => $result];
+        }
+
+        return $result;
     }
 
     public function getStudentScheduleOverview(int $studentId, ?int $academicTermId = null): array
