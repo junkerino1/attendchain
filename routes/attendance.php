@@ -5,22 +5,29 @@ use App\Http\Controllers\Api\AttendanceCentralApiController;
 use App\Http\Controllers\Api\AttendanceIntegrationApiController;
 use App\Http\Controllers\Api\AttendanceRecordApiController;
 use App\Http\Controllers\Api\AttendanceSessionApiController;
+use App\Http\Controllers\Api\AttendanceBrowseApiController;
 use Illuminate\Support\Facades\Route;
+
+// Record reads are child-scoped for parents; full rosters and tutor mutations stay separate.
+Route::middleware(['attendchain.api', 'attendchain.role:student,tutor,faculty_admin,parent', 'throttle:60,1'])
+    ->prefix('attendance')->name('attendance.')->group(function (): void {
+        Route::get('/records/{record}', [AttendanceRecordApiController::class, 'show'])->whereNumber('record')->name('records.show');
+        Route::get('/records', [AttendanceRecordApiController::class, 'index'])->name('records.index');
+        Route::get('/records/{record}/changes', [AttendanceRecordApiController::class, 'changes'])->whereNumber('record')->name('records.changes');
+    });
 
 Route::middleware(['attendchain.api', 'attendchain.role:student,tutor,faculty_admin', 'throttle:60,1'])
     ->prefix('attendance')->name('attendance.')->group(function (): void {
         Route::post('/check-ins', [AttendanceCentralApiController::class, 'checkIn'])->middleware('attendchain.role:student')->name('check-ins');
         Route::get('/my-overview', [AttendanceCentralApiController::class, 'overview'])->middleware('attendchain.role:student')->name('my-overview');
+        Route::get('/browse', AttendanceBrowseApiController::class)->middleware('attendchain.role:faculty_admin')->name('browse');
         Route::get('/sessions', [AttendanceSessionApiController::class, 'index'])->name('sessions.index');
         Route::get('/sessions/{session}', [AttendanceSessionApiController::class, 'show'])->whereNumber('session')->name('sessions.show');
         Route::get('/sessions/{session}/roster', [AttendanceSessionApiController::class, 'roster'])->whereNumber('session')->name('sessions.roster');
         Route::post('/sessions/{session}/open', [AttendanceSessionApiController::class, 'open'])
             ->whereNumber('session')->middleware(['attendchain.role:tutor', 'throttle:6,1'])->name('sessions.open');
-        Route::get('/records/{record}', [AttendanceRecordApiController::class, 'show'])->whereNumber('record')->name('records.show');
-        Route::get('/records', [AttendanceRecordApiController::class, 'index'])->name('records.index');
         Route::get('/sessions/{session}/changes', [AttendanceRecordApiController::class, 'sessionChanges'])->whereNumber('session')->name('sessions.changes');
         Route::get('/my-records', [AttendanceRecordApiController::class, 'mine'])->name('my-records');
-        Route::get('/records/{record}/changes', [AttendanceRecordApiController::class, 'changes'])->whereNumber('record')->name('records.changes');
         Route::post('/sessions/{session}/check-ins', [AttendanceRecordApiController::class, 'checkIn'])
             ->whereNumber('session')->middleware('attendchain.role:student')->name('sessions.check-ins');
         Route::middleware('attendchain.role:tutor')->group(function (): void {

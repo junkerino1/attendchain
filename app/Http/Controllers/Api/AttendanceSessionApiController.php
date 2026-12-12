@@ -136,7 +136,7 @@ class AttendanceSessionApiController extends Controller
         $isStaff = in_array($request->user()->getRawOriginal('role'), ['tutor', 'admin'], true);
         $manage = $tutor && ($window !== null ? Gate::forUser($request->user())->allows('manage', [AttendanceWindow::class, $session, $window])
             : Gate::forUser($request->user())->allows('open', [AttendanceWindow::class, $session]));
-        $counts = $window?->records()->select('outcome', 'verification_status', 'is_flagged')->get();
+        $counts = $window?->records()->select('outcome', 'verification_status', 'is_flagged', 'checked_in_at')->get();
         $deadline = $window?->correction_deadline_at ?? ($schedule['correction_deadline_at'] ?? null);
         $inPeriod = $deadline !== null && $now->lte($deadline);
         $ended = $schedule !== null && $now->gte($schedule['ends_at']);
@@ -160,6 +160,7 @@ class AttendanceSessionApiController extends Controller
                 ? ['total' => $counts->count(), 'present' => $counts->where('outcome', AttendanceOutcome::Present)->count(),
                     'late' => $counts->where('outcome', AttendanceOutcome::Late)->count(), 'absent' => $counts->where('outcome', AttendanceOutcome::Absent)->count(),
                     'excused' => $counts->where('outcome', AttendanceOutcome::Excused)->count(),
+                    'checked_in' => $counts->whereNotNull('checked_in_at')->count(),
                     'pending' => $counts->filter(fn ($r) => $r->verification_status->value === 'pending')->count(),
                     'flagged' => $counts->where('is_flagged', true)->count()] : null,
             'capabilities' => [

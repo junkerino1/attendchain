@@ -73,6 +73,17 @@ class AttendanceService
         } else {
             abort(403, 'Attendance access requires a supported role and faculty assignment.');
         }
+        if ($role === 'admin' && isset($filters['tutor_id'])) {
+            $query->where(fn ($q) => $q->where('m2_class.tutor_id', $filters['tutor_id'])
+                ->orWhereIn('class_sessions.id', AttendanceWindow::select('class_session_id')->where('assigned_tutor_id', $filters['tutor_id'])));
+        }
+        if ($role === 'admin' && isset($filters['student_id'])) {
+            $studentId = (int) $filters['student_id'];
+            $query->where(fn ($q) => $q->whereIn('class_sessions.id', AttendanceRecord::select('class_session_id')->where('student_id', $studentId))
+                ->orWhere(fn ($unopened) => $unopened->whereNotIn('class_sessions.id', AttendanceWindow::select('class_session_id')->whereNotNull('roster_frozen_at'))
+                    ->whereHas('timetableSlot.class.academicGroups', fn ($groups) => $groups->whereColumn('academic_groups.academic_term_id', 'm2_timetable.academic_term_id')
+                        ->whereHas('students', fn ($students) => $students->whereKey($studentId)->whereColumn('student_group.academic_term_id', 'academic_groups.academic_term_id')))));
+        }
         if (isset($filters['academic_term_id'])) {
             $query->where('m2_timetable.academic_term_id', $filters['academic_term_id']);
         }
