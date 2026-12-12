@@ -13,7 +13,7 @@ import { TimetableCalendarSummary, calendarDayLabels } from './TimetableCalendar
 import { CURRENT_TERM } from '../../config/academic';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
-import type { TimetableResult } from '../../services/timetable';
+import { resolveCurrentTeachingWeek, type TimetableResult } from '../../services/timetable';
 
 const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 type Props = { role: 'student' | 'tutor' } | {
@@ -61,11 +61,18 @@ export const PersonalTimetablePage: React.FC<Props> = (props) => {
           setTotalWeeks(result.totalWeeks);
         }
       } else {
-        const result = role === 'student' ? await api.getStudentTimetables(value.trim(), requestedWeek, controller.signal)
-          : await api.getTutorTimetables(value.trim(), requestedWeek, controller.signal);
+        const fetchScoped = (target: number) =>
+          role === 'student'
+            ? api.getStudentTimetables(value.trim(), target, controller.signal)
+            : api.getTutorTimetables(value.trim(), target, controller.signal);
+        let result = await fetchScoped(requestedWeek);
+        const targetWeek = selectedWeek ?? resolveCurrentTeachingWeek(result);
+        if (targetWeek !== requestedWeek && !controller.signal.aborted) {
+          result = await fetchScoped(targetWeek);
+        }
         if (!controller.signal.aborted) {
           setTimetables(result);
-          setWeek(requestedWeek);
+          setWeek(targetWeek);
           setTotalWeeks((previous) => result[0]?.total_weeks ?? previous);
         }
       }

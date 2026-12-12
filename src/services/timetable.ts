@@ -138,9 +138,34 @@ export function parseLinkedStudentTimetables(value: unknown) {
   const data = envelope(value);
   const calendar = data.calendar == null ? null : object(data.calendar);
   const totalWeeks = calendar ? integer(calendar.total_weeks) : timetables[0]?.total_weeks ?? 1;
-  const currentWeek = calendar ? integer(calendar.current_week) : 1;
+  const currentWeek = calendar ? integer(calendar.current_week) : resolveCurrentTeachingWeek(timetables);
   if (currentWeek > totalWeeks) return invalid();
   return { timetables, totalWeeks, currentWeek };
+}
+
+export function todayMalaysiaDate(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+/** Resolve the teaching week matching today's date, clamped to [1, total_weeks]. */
+export function resolveCurrentTeachingWeek(
+  timetables: TimetableResult[],
+  todayYmd: string = todayMalaysiaDate(),
+): number {
+  const calendar = timetables.find(
+    (item) => item.week != null && item.total_weeks != null && Boolean(item.week_start),
+  );
+  if (!calendar?.week || !calendar.total_weeks || !calendar.week_start) return 1;
+  const refMs = Date.parse(`${calendar.week_start}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayYmd}T00:00:00Z`);
+  if (!Number.isFinite(refMs) || !Number.isFinite(todayMs)) return 1;
+  const weekOffset = Math.floor((todayMs - refMs) / (7 * 86_400_000));
+  return Math.min(calendar.total_weeks, Math.max(1, calendar.week + weekOffset));
 }
 export interface TimetableSelection { classId?: string; tutor?: string; academicGroup?: string }
 export function filterTimetableSlots(slots: TimetableSlot[], selection: TimetableSelection): TimetableSlot[] {

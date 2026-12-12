@@ -15,7 +15,7 @@ import { TimetableStatusModal, TimetableStateTag } from '../../components/common
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
-import { filterTimetableSlots, type TimetableResult } from '../../services/timetable';
+import { filterTimetableSlots, resolveCurrentTeachingWeek, type TimetableResult } from '../../services/timetable';
 
 const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const TimetableDetailsPage: React.FC = () => {
@@ -33,23 +33,46 @@ export const TimetableDetailsPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'academicGroup' | 'tutor'>('academicGroup');
   const [selectedValue, setSelectedValue] = useState<string | undefined>();
   const [scheduleView, setScheduleView] = useState<'weekly' | 'calendar'>('weekly');
+  const [selectedWeek, setSelectedWeek] = useState<number>();
   const [week, setWeek] = useState(1);
   const [totalWeeks, setTotalWeeks] = useState<number>();
   useEffect(() => {
-    setSelectedValue(undefined); setScheduleView('weekly'); setWeek(1); setTotalWeeks(undefined);
+    setSelectedValue(undefined); setScheduleView('weekly'); setSelectedWeek(undefined); setWeek(1); setTotalWeeks(undefined);
   }, [timetableId, user?.email]);
   useEffect(() => {
     const controller = new AbortController();
+    const id = /^\d+$/.test(timetableId) ? Number(timetableId) : NaN;
     setLoading(true); setError(''); setData(null); setEditing(false); setLockingSlotIds(new Set());
-    api.getTimetableVersion(/^\d+$/.test(timetableId) ? Number(timetableId) : NaN,
-      scheduleView === 'calendar' ? { view: 'calendar', week } : { view: 'weekly' }, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) {
-        setData(result); if (result.total_weeks != null) setTotalWeeks(result.total_weeks);
-      } })
-      .catch((err) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load this timetable.'); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    const load = async () => {
+      try {
+        if (scheduleView === 'weekly') {
+          const result = await api.getTimetableVersion(id, { view: 'weekly' }, controller.signal);
+          if (!controller.signal.aborted) {
+            setData(result);
+            if (result.total_weeks != null) setTotalWeeks(result.total_weeks);
+          }
+          return;
+        }
+        const requestedWeek = selectedWeek ?? 1;
+        let result = await api.getTimetableVersion(id, { view: 'calendar', week: requestedWeek }, controller.signal);
+        const targetWeek = selectedWeek ?? resolveCurrentTeachingWeek([result]);
+        if (targetWeek !== requestedWeek && !controller.signal.aborted) {
+          result = await api.getTimetableVersion(id, { view: 'calendar', week: targetWeek }, controller.signal);
+        }
+        if (!controller.signal.aborted) {
+          setData(result);
+          setWeek(targetWeek);
+          if (result.total_weeks != null) setTotalWeeks(result.total_weeks);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load this timetable.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void load();
     return () => { controller.abort(); lockRequests.current.forEach((pending) => pending.abort()); lockRequests.current.clear(); };
-  }, [timetableId, user?.email, refresh, scheduleView, week]);
+  }, [timetableId, user?.email, refresh, scheduleView, selectedWeek]);
   const selected = Boolean(selectedValue);
   const slots = filterTimetableSlots(data?.slots ?? [], viewMode === 'academicGroup' ? { academicGroup: selectedValue } : { tutor: selectedValue });
   const toggleSlotLock = async (slot: TimetableSlot) => {
@@ -96,7 +119,8 @@ export const TimetableDetailsPage: React.FC = () => {
             </div>
             {scheduleView === 'calendar' && <div className="w-full sm:w-36">
               <label htmlFor="version-week" className="block text-[13px] font-medium mb-2">Week</label>
-              <Select id="version-week" aria-label="Week" size="large" className="w-full" value={week} onChange={setWeek}
+              <Select id="version-week" aria-label="Week" size="large" className="w-full" value={week}
+                onChange={(value) => { setSelectedWeek(value); setWeek(value); }}
                 options={Array.from({ length: totalWeeks ?? 1 }, (_, index) => ({ value: index + 1, label: `Week ${index + 1}` }))} />
             </div>}
             <div className="w-full sm:w-auto"><span className="block text-[13px] font-medium mb-2">View by</span>
