@@ -13,6 +13,7 @@ namespace App\Services\Leave;
 use App\Contracts\Integration\UserAccessGatewayInterface;
 use App\Models\AcademicTerm;
 use App\Models\ClassReplacementRequest;
+use App\Models\ClassSessionRequest;
 use App\Models\ClassSession;
 use App\Models\CourseOffering;
 use App\Models\LeaveQuota;
@@ -65,7 +66,8 @@ class LeaveManagementService
         }
 
         $cleanAttachmentName = $this->sanitizer->sanitizeAttachmentName($payload['attachment_name'] ?? null);
-        $cleanAttachmentRef = $this->sanitizer->sanitizeAttachmentReference($payload['attachment_reference'] ?? null);
+        // Only an upload handled by this request may create a downloadable attachment path.
+        $cleanAttachmentRef = null;
         $attachmentMeta = [];
         $storedPath = null;
         $storedDisk = null;
@@ -89,6 +91,7 @@ class LeaveManagementService
             $attachmentMeta = [
                 'attachment' => [
                     'disk' => $stored['disk'],
+                    'path' => $storedPath,
                     'mime_type' => $stored['mime_type'],
                     'size_bytes' => $stored['size_bytes'],
                     'category' => $stored['category'],
@@ -389,15 +392,12 @@ class LeaveManagementService
             ? $this->sanitizer->sanitizeText($remarks, 1000)
             : 'Approved by Faculty Admin.';
 
-        $stateContext = RequestStateContext::fromStatus($leaveRequest->status);
-        $transition = $stateContext->approve($reviewer->id, $cleanRemarks);
-
-        $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
+        $updatedLeave = DB::transaction(function () use ($leaveRequest, $reviewer, $cleanRemarks): LeaveRequest {
+            $leaveRequest = LeaveRequest::query()->whereKey($leaveRequest->id)->lockForUpdate()->firstOrFail();
+            $transition = RequestStateContext::fromStatus($leaveRequest->status)
+                ->approve($reviewer->id, $cleanRemarks);
             if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
-                $quota = LeaveQuota::resolveOrCreateForStudent(
-                    $leaveRequest->student_id,
-                    $leaveRequest->academic_term_id
-                );
+                $quota = $this->lockedQuotaFor($leaveRequest);
 
                 $days = (int) $leaveRequest->total_days;
                 $newPending = max(0, (int) $quota->pending_days - $days);
@@ -409,23 +409,31 @@ class LeaveManagementService
                 ]);
             }
 
-            $syncResult = $this->syncExcusedAttendanceWithModule2($leaveRequest);
-
             $metadata = is_array($leaveRequest->metadata) ? $leaveRequest->metadata : [];
             $metadata['state_transition'] = $transition->toArray();
-            $metadata['attendance_sync'] = $syncResult;
+            $metadata['attendance_sync'] = ['source' => 'pending', 'synced' => false, 'result' => 'pending'];
 
             $leaveRequest->update([
                 'status' => $transition->newStatus,
                 'reviewed_by_user_id' => $transition->reviewedByUserId,
                 'review_remarks' => $transition->remarks,
                 'reviewed_at' => $transition->transitionedAt,
-                'attendance_synced_at' => now(),
+                'attendance_synced_at' => null,
                 'metadata' => $metadata,
             ]);
 
             return $leaveRequest->fresh(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
-        });
+        }, 3);
+
+        // Module 2 must read a committed approval before it can reconcile attendance.
+        $syncResult = $this->syncExcusedAttendanceWithModule2($updatedLeave);
+        $metadata = is_array($updatedLeave->metadata) ? $updatedLeave->metadata : [];
+        $metadata['attendance_sync'] = $syncResult;
+        $updatedLeave->update([
+            'attendance_synced_at' => $syncResult['synced'] ? now() : null,
+            'metadata' => $metadata,
+        ]);
+        $updatedLeave = $updatedLeave->fresh(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
 
         $this->dispatchLeaveDecisionNotifications($updatedLeave, 'approved');
 
@@ -448,15 +456,12 @@ class LeaveManagementService
             ]);
         }
 
-        $stateContext = RequestStateContext::fromStatus($leaveRequest->status);
-        $transition = $stateContext->reject($reviewer->id, $cleanRemarks);
-
-        $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
+        $updatedLeave = DB::transaction(function () use ($leaveRequest, $reviewer, $cleanRemarks): LeaveRequest {
+            $leaveRequest = LeaveRequest::query()->whereKey($leaveRequest->id)->lockForUpdate()->firstOrFail();
+            $transition = RequestStateContext::fromStatus($leaveRequest->status)
+                ->reject($reviewer->id, $cleanRemarks);
             if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
-                $quota = LeaveQuota::resolveOrCreateForStudent(
-                    $leaveRequest->student_id,
-                    $leaveRequest->academic_term_id
-                );
+                $quota = $this->lockedQuotaFor($leaveRequest);
 
                 $days = (int) $leaveRequest->total_days;
                 $quota->update([
@@ -476,7 +481,7 @@ class LeaveManagementService
             ]);
 
             return $leaveRequest->fresh(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
-        });
+        }, 3);
 
         $this->dispatchLeaveDecisionNotifications($updatedLeave, 'rejected');
 
@@ -495,15 +500,11 @@ class LeaveManagementService
             ? $this->sanitizer->sanitizeText($reason, 1000)
             : 'Cancelled by applicant.';
 
-        $stateContext = RequestStateContext::fromStatus($leaveRequest->status);
-        $transition = $stateContext->cancel($cleanReason);
-
-        return DB::transaction(function () use ($leaveRequest, $transition, $actor): LeaveRequest {
+        return DB::transaction(function () use ($leaveRequest, $cleanReason, $actor): LeaveRequest {
+            $leaveRequest = LeaveRequest::query()->whereKey($leaveRequest->id)->lockForUpdate()->firstOrFail();
+            $transition = RequestStateContext::fromStatus($leaveRequest->status)->cancel($cleanReason);
             if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
-                $quota = LeaveQuota::resolveOrCreateForStudent(
-                    $leaveRequest->student_id,
-                    $leaveRequest->academic_term_id
-                );
+                $quota = $this->lockedQuotaFor($leaveRequest);
 
                 $days = (int) $leaveRequest->total_days;
                 $quota->update([
@@ -524,7 +525,7 @@ class LeaveManagementService
             ]);
 
             return $leaveRequest->fresh(['student.user', 'academicTerm', 'courseOffering.course', 'classSession', 'reviewer']);
-        });
+        }, 3);
     }
 
     /**
@@ -610,26 +611,41 @@ class LeaveManagementService
 
         $leaveQuery = LeaveRequest::query();
         $replacementQuery = ClassReplacementRequest::query();
+        $timetableReplacementQuery = ClassSessionRequest::query()
+            ->with('classSession.timetableSlot.class')
+            ->where('type', 'replacement');
 
         if ($filter->academicTermId !== null) {
             $leaveQuery->where('academic_term_id', $filter->academicTermId);
             $replacementQuery->whereIn('course_offering_id', $offeringIds);
+            $timetableReplacementQuery->whereHas('classSession.timetableSlot.class',
+                fn ($query) => $query->whereIn('course_offering_id', $offeringIds));
         }
         if ($filter->courseOfferingId !== null) {
             $leaveQuery->where('course_offering_id', $filter->courseOfferingId);
             $replacementQuery->where('course_offering_id', $filter->courseOfferingId);
+            $timetableReplacementQuery->whereHas('classSession.timetableSlot.class',
+                fn ($query) => $query->where('course_offering_id', $filter->courseOfferingId));
         }
         if ($filter->dateFrom !== null) {
             $leaveQuery->whereDate('start_date', '>=', $filter->dateFrom);
             $replacementQuery->whereDate('proposed_date', '>=', $filter->dateFrom);
+            $timetableReplacementQuery->whereDate('starts_at', '>=', $filter->dateFrom);
         }
         if ($filter->dateTo !== null) {
             $leaveQuery->whereDate('end_date', '<=', $filter->dateTo);
             $replacementQuery->whereDate('proposed_date', '<=', $filter->dateTo);
+            $timetableReplacementQuery->whereDate('starts_at', '<=', $filter->dateTo);
         }
 
         $allLeaves = $leaveQuery->get();
-        $allReplacements = $replacementQuery->get();
+        $allReplacements = $replacementQuery->get()->concat(
+            $timetableReplacementQuery->get()->map(fn (ClassSessionRequest $request) => (object) [
+                'course_offering_id' => $request->classSession?->timetableSlot?->class?->course_offering_id,
+                'status' => $request->status,
+                'proposed_date' => $request->starts_at,
+            ])
+        );
 
         $totalLeaves = $allLeaves->count();
         $approvedLeaves = $allLeaves->where('status', LeaveRequest::STATUS_APPROVED)->count();
@@ -699,7 +715,7 @@ class LeaveManagementService
                     fn (LeaveRequest $l) => $l->start_date?->format('Y-m') === $month
                 )->count(),
                 'replacements' => $allReplacements->filter(
-                    fn (ClassReplacementRequest $r) => $r->proposed_date?->format('Y-m') === $month
+                    fn ($r) => $r->proposed_date?->format('Y-m') === $month
                 )->count(),
             ];
         })->values()->all();
@@ -769,17 +785,24 @@ class LeaveManagementService
         if ($this->apiProxy->isModuleHttpEnabled('attendance')) {
             $remote = $this->apiProxy->post('attendance', 'excuse_leave', $payload);
             if (is_array($remote)) {
+                $confirmed = ($remote['result'] ?? null) === 'reconciled'
+                    && ($remote['synced'] ?? null) === true;
+
                 return [
                     'source' => 'module2_api',
-                    'synced' => true,
+                    'synced' => $confirmed,
+                    'result' => $confirmed ? 'reconciled' : 'deferred',
                     'response' => $remote,
                 ];
             }
+
+            return ['source' => 'module2_api', 'synced' => false, 'result' => 'deferred'];
         }
 
         return [
             'source' => 'local_event_recorded',
-            'synced' => true,
+            'synced' => false,
+            'result' => 'pending',
             'outcome' => 'excused',
         ];
     }
@@ -850,6 +873,60 @@ class LeaveManagementService
                 metadata: array_merge($metadata, ['audience' => 'parent']),
             );
         }
+
+        $affectedSessions = ClassSession::query()
+            ->with('timetableSlot.class.tutor.user')
+            ->whereDate('session_date', '>=', $leaveRequest->start_date->toDateString())
+            ->whereDate('session_date', '<=', $leaveRequest->end_date->toDateString())
+            ->where('status', '!=', 'cancelled')
+            ->whereHas('timetableSlot.class.academicGroups.students',
+                fn ($query) => $query->where('students.id', $student->id))
+            ->when($leaveRequest->course_offering_id !== null,
+                fn ($query) => $query->whereHas('timetableSlot.class',
+                    fn ($classQuery) => $classQuery->where('course_offering_id', $leaveRequest->course_offering_id)))
+            ->get();
+
+        $notifiedTutorIds = [];
+        foreach ($affectedSessions as $session) {
+            $tutorUser = $session->timetableSlot?->class?->tutor?->user;
+            if ($tutorUser === null || isset($notifiedTutorIds[$tutorUser->id])) {
+                continue;
+            }
+            $notifiedTutorIds[$tutorUser->id] = true;
+            $this->notificationService->dispatchToUser(
+                recipient: $tutorUser,
+                eventType: NotificationRecord::EVENT_LEAVE_DECISION,
+                subject: "Student leave {$decisionTitle}: {$courseCode}",
+                message: sprintf(
+                    '%s (%s) has a %s leave decision for %s to %s. Check the class roster for the attendance outcome.',
+                    $student->name,
+                    $student->student_number,
+                    strtoupper($decision),
+                    $leaveRequest->start_date->toDateString(),
+                    $leaveRequest->end_date->toDateString(),
+                ),
+                channel: NotificationRecord::CHANNEL_BOTH,
+                studentId: $student->id,
+                courseOfferingId: $session->timetableSlot?->class?->course_offering_id,
+                academicTermId: $leaveRequest->academic_term_id,
+                leaveRequestId: $leaveRequest->id,
+                metadata: [
+                    'reference_code' => $leaveRequest->reference_code,
+                    'decision' => $decision,
+                    'audience' => 'tutor',
+                ],
+            );
+        }
+    }
+
+    private function lockedQuotaFor(LeaveRequest $leaveRequest): LeaveQuota
+    {
+        $quota = LeaveQuota::resolveOrCreateForStudent(
+            $leaveRequest->student_id,
+            $leaveRequest->academic_term_id,
+        );
+
+        return LeaveQuota::query()->whereKey($quota->id)->lockForUpdate()->firstOrFail();
     }
 
     private function generateLeaveReferenceCode(): string
