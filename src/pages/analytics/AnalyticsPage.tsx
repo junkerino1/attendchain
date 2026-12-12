@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useState, useEffect, useMemo } from 'react';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -162,7 +163,7 @@ export const AnalyticsPage: React.FC = () => {
                   { value: '', label: 'All terms' },
                   ...filterOptions.terms.map((t) => ({
                     value: String(t.id),
-                    label: t.code,
+                    label: formatTermCode(t.code),
                   })),
                 ]}
               />
@@ -316,7 +317,7 @@ export const AnalyticsPage: React.FC = () => {
                         <div key={row.course_offering_id} className="p-3.5 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <Code className="font-medium text-ink">{row.course_code}</Code>
-                            <Code className="text-[12px] text-ink-2 tabular-nums">{row.term_code}</Code>
+                            <Code className="text-[12px] text-ink-2 tabular-nums">{formatTermCode(row.term_code)}</Code>
                           </div>
                           <div className="t-caption text-ink-2">{row.course_name}</div>
                           <div className="flex flex-wrap gap-x-4 gap-y-1 t-caption font-mono tabular-nums text-ink-2 pt-1">
@@ -349,7 +350,7 @@ export const AnalyticsPage: React.FC = () => {
                                 <div className="t-caption text-ink-2">{row.course_name}</div>
                               </td>
                               <td>
-                                <Code className="text-ink-2 tabular-nums">{row.term_code}</Code>
+                                <Code className="text-ink-2 tabular-nums">{formatTermCode(row.term_code)}</Code>
                               </td>
                               <td className="font-mono text-[13px] tabular-nums text-ink-2">
                                 {row.leave_requests_total} ({row.leave_approved} / {row.leave_pending} / {row.leave_rejected})

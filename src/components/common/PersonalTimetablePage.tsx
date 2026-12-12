@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import { printTimetable } from '../../lib/printTimetable';
 import { useToast } from '../../context/ToastContext';
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -107,7 +108,7 @@ export const PersonalTimetablePage: React.FC<Props> = (props) => {
           {role === 'parent' && props.studentPicker && <div className="w-full sm:w-56">{props.studentPicker}</div>}
           <div className="w-full sm:w-52"><label htmlFor="personal-timetable-term" className="block text-[13px] font-medium text-ink mb-2">Term</label>
             <Select id="personal-timetable-term" aria-label="Term" size="large" className="w-full" showSearch optionFilterProp="label" value={term}
-              onChange={(value) => { setTerm(value); setSelectedWeek(undefined); setWeek(1); setTotalWeeks(undefined); }} loading={loadingTerms} options={terms.map((value) => ({ value, label: value }))} /></div>
+              onChange={(value) => { setTerm(value); setSelectedWeek(undefined); setWeek(1); setTotalWeeks(undefined); }} loading={loadingTerms} options={terms.map((value) => ({ value, label: formatTermCode(value) }))} /></div>
           <div className="w-full sm:w-44"><label htmlFor="personal-timetable-week" className="block text-[13px] font-medium text-ink mb-2">Week</label>
             <Select id="personal-timetable-week" aria-label="Week" size="large" className="w-full" value={week}
               onChange={(value) => { setSelectedWeek(value); setWeek(value); }} disabled={!totalWeeks}

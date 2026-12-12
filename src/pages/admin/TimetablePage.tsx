@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, Empty, Select, Table, Typography } from 'antd';
@@ -71,7 +72,7 @@ export const TimetablePage: React.FC = () => {
           <div className="hidden lg:block"><Table<TimetableVersion> rowKey="id" columns={columns} dataSource={versions}
             pagination={versions.length > 10 ? { pageSize: 10, showSizeChanger: false } : false} locale={{ emptyText: <Empty description="No timetable versions found." /> }} /></div>
           <div className="lg:hidden divide-y divide-line">{versions.length ? versions.map((item) => <article key={item.id} className="p-5 space-y-4">
-            <div className="flex justify-between gap-3"><Typography.Text strong>Term {item.term} · Version {item.version}</Typography.Text><TimetableStateTag state={item.state} /></div>
+            <div className="flex justify-between gap-3"><Typography.Text strong>Term {formatTermCode(item.term)} · Version {item.version}</Typography.Text><TimetableStateTag state={item.state} /></div>
             <Typography.Text type="secondary" className="block text-[13px]">{timetableCreatedAt(item.created_at)} (UTC+8)</Typography.Text>
             <div><Typography.Text type="secondary" className="block !text-[12px] mb-2">Actions</Typography.Text>{actions(item)}</div>
           </article>) : <div className="py-8"><Empty description="No timetable versions found." /></div>}</div>

@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useState } from 'react';
 import { BookOpen, ChevronRight, Users } from 'lucide-react';
 import { Card } from './Card';
@@ -75,7 +76,7 @@ export const ProgrammeDetails: React.FC<{ programme: Programme; initialLevel?: {
               <div className="min-w-32">
                 <label htmlFor="academic-level-term" className="block t-caption text-ink-3 mb-1.5">Term</label>
                 <PopUpSelect id="academic-level-term" value={term} onChange={setRequestedTerm}
-                  options={terms.map((value) => ({ value, label: value }))} size="sm" />
+                  options={terms.map((value) => ({ value, label: formatTermCode(value) }))} size="sm" />
               </div>
             ) : term && <div className="rounded-lg border border-line bg-surface px-3 py-2"><span className="t-caption text-ink-3 mr-2">Term</span><span className="text-[13px] text-ink">{term}</span></div>}
           </div>

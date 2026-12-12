@@ -1,3 +1,4 @@
+import { formatTermCode } from '../config/academic';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
@@ -11,7 +12,7 @@ import { tutorContact, type ContactClass, type ContactConversation } from '../se
 type ContactRole = 'student' | 'tutor';
 type Send = (draft: { body: string; client_message_id: string }) => Promise<void>;
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuala_Lumpur' });
-const classLabel = (item: ContactClass) => `${item.course_code} · ${item.course_name} · ${item.class_code} · ${item.term_code}`;
+const classLabel = (item: ContactClass) => `${item.course_code} · ${item.course_name} · ${item.class_code} · ${formatTermCode(item.term_code)}`;
 
 function MessageForm({ onSend, reply = false }: { onSend: Send; reply?: boolean }) {
   const [body, setBody] = useState('');

@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import { Card } from '../../components/common/Card';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import type { ParentStudentOverview } from '../../types';
@@ -43,7 +44,7 @@ export function ParentWeeklyTimetable({ studentName, slots }: {
                     Venue: <Code className="text-[12px] text-ink">{slot.venue_code}</Code>
                   </span>
                   <span>{slot.teacher_name || 'TBA'}</span>
-                  {slot.academic_term_code && <span>Term {slot.academic_term_code}</span>}
+                  {slot.academic_term_code && <span>Term {formatTermCode(slot.academic_term_code)}</span>}
                 </div>
               </div>
             );
@@ -74,7 +75,7 @@ export function ParentWeeklyTimetable({ studentName, slots }: {
                     <td>
                       <Code className="font-medium text-ink">{slot.course_code}</Code>
                       <div className="t-caption text-ink-2">{slot.course_name}</div>
-                      {slot.academic_term_code && <div className="t-caption text-ink-2">Term {slot.academic_term_code}</div>}
+                      {slot.academic_term_code && <div className="t-caption text-ink-2">Term {formatTermCode(slot.academic_term_code)}</div>}
                     </td>
                     <td className="text-ink-2">
                       <Code className="text-ink-2">{slot.class_code}</Code> ({slot.class_type})

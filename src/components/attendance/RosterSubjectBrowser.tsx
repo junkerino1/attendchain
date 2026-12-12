@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import { useMemo, useState } from 'react';
 import { api } from '../../services/api';
 import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
@@ -32,7 +33,7 @@ export function RosterSubjectBrowser({ onSelect }: { onSelect: (courseId: number
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
       <SelectField label="Academic term" value={term} onChange={event => setTerm(event.target.value)}>
         <option value="">All authorised terms</option>
-        {result.data?.terms.map(item => <option key={item.id} value={item.id}>{item.code}</option>)}
+        {result.data?.terms.map(item => <option key={item.id} value={item.id}>{formatTermCode(item.code)}</option>)}
       </SelectField>
       <TextField label="Find subject" value={search} onChange={event => setSearch(event.target.value)} />
     </div>
@@ -42,7 +43,7 @@ export function RosterSubjectBrowser({ onSelect }: { onSelect: (courseId: number
       <div className="space-y-1 min-w-0">
         <strong className="font-mono">{subject.code}</strong>
         <p className="text-sm">{subject.name}</p>
-        <p className="text-sm text-ink-2">{subject.classes.size} teaching {subject.classes.size === 1 ? 'class' : 'classes'} - {[...subject.terms].map(id => result.data?.terms.find(item => item.id === id)?.code).filter(Boolean).join(', ')}</p>
+        <p className="text-sm text-ink-2">{subject.classes.size} teaching {subject.classes.size === 1 ? 'class' : 'classes'} - {[...subject.terms].map(id => formatTermCode(result.data?.terms.find(item => item.id === id)?.code)).filter(Boolean).join(', ')}</p>
       </div>
       <Button variant="secondary" onClick={() => onSelect(subject.id)}>View subject roster</Button>
     </article>)}</div>

@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import type { TimetableSlot } from '../../types';
 import { printTimetable } from '../../lib/printTimetable';
 import React, { useEffect, useRef, useState } from 'react';
@@ -78,7 +79,7 @@ export const TimetableDetailsPage: React.FC = () => {
     finally { setPrinting(false); }
   };
   return <AppLayout heading="Timetable version"><AcademicSurface>
-    <Page title={data ? `Term ${data.term} · Version ${data.version}` : 'Timetable version'} width="full" back={{ to: '/admin/timetable', label: 'Timetables' }}
+    <Page title={data ? `Term ${formatTermCode(data.term)} · Version ${data.version}` : 'Timetable version'} width="full" back={{ to: '/admin/timetable', label: 'Timetables' }}
       titleExtra={data && <TimetableStateTag state={data.state} />}
       actions={<>
         <Button icon={<ReloadOutlined />} disabled={loading || lockingSlotIds.size > 0} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>

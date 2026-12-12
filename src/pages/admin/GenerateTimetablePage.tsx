@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Card, Form, Modal, Result, Select, Tag, Typography } from 'antd';
@@ -217,7 +218,7 @@ export const GenerateTimetablePage: React.FC = () => {
                     description={
                       <div className="space-y-2">
                         <div>
-                          Term <span className="font-mono">{offeringResult.term}</span> ·{' '}
+                          Term <span className="font-mono">{formatTermCode(offeringResult.term)}</span> ·{' '}
                           <span className="tabular-nums">{offeringResult.created_count}</span> created ·{' '}
                           <span className="tabular-nums">{offeringResult.offerings.length}</span>{' '}
                           {offeringResult.offerings.length === 1 ? 'offering' : 'offerings'} ready

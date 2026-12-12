@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText, Upload, X } from 'lucide-react';
@@ -149,7 +150,7 @@ export const StudentNewLeavePage: React.FC = () => {
                 <option value="">All enrolled courses</option>
                 {options.course_offerings.map((o) => (
                   <option key={o.id} value={String(o.id)}>
-                    {o.course_code} · {o.course_name} ({o.academic_term_code})
+                    {o.course_code} · {o.course_name} ({formatTermCode(o.academic_term_code)})
                   </option>
                 ))}
               </SelectField>

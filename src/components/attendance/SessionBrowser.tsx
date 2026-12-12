@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 /** Author: LIM SHEREEN (2509846) | Actual scoped academic sessions, never mock timetable data. */
 import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
@@ -26,7 +27,7 @@ export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId
   const set = (key: string, value: string) => setFilters(f => ({ ...f, [key]: value, ...(key === 'academic_term_id' ? { academic_week: undefined, class_id: undefined, course_id: undefined } : {}), page: 1 }));
   return <Card title={todayOnly ? "Today's classes" : "Class sessions"} subtitle={todayOnly ? `${today} - Malaysia time` : undefined} actions={<Button variant="secondary" onClick={result.reload} disabled={result.loading}>Refresh sessions</Button>}>
     {!todayOnly && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
-      <SelectField label="Academic term" value={filters.academic_term_id ?? ''} onChange={e => set('academic_term_id', e.target.value)}><option value="">All authorised terms</option>{options.terms.map(t => <option key={t.id} value={t.id}>{t.code}{t.is_current ? ` · Week ${t.current_week}` : t.current_week === 0 ? ' · Not started' : ''}</option>)}</SelectField>
+      <SelectField label="Academic term" value={filters.academic_term_id ?? ''} onChange={e => set('academic_term_id', e.target.value)}><option value="">All authorised terms</option>{options.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}{t.is_current ? ` · Week ${t.current_week}` : t.current_week === 0 ? ' · Not started' : ''}</option>)}</SelectField>
       <TextField label="Academic week" type="number" min="1" max="60" disabled={!filters.academic_term_id} value={filters.academic_week ?? ''} onChange={e => set('academic_week', e.target.value)} hint="Select a term first." />
       <TextField label="Find course or class" value={filters.search ?? ''} onChange={e => set('search', e.target.value)} />
       <SelectField label="Attendance window" value={filters.window_state ?? ''} onChange={e => set('window_state', e.target.value)}><option value="">All window states</option><option value="not_recorded">Not Recorded</option><option value="open">Open (including expired awaiting closure)</option><option value="closed">Closed</option><option value="suspended">Suspended</option></SelectField>
@@ -43,7 +44,7 @@ export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId
       <div className="flex flex-col sm:flex-row sm:justify-between gap-3">
         <div className="space-y-1 min-w-0"><strong className="font-mono">{session.course_code} · {session.class_code}</strong><p className="text-sm">{session.course_name}</p>
           <p className="text-sm text-ink-2">{time(session.starts_at)} — {time(session.ends_at)} · Malaysia time</p>
-          <p className="text-sm text-ink-2">{session.academic_term_code} · Week {session.academic_week} · {session.academic_groups.map(g => g.label).join(', ')} · {session.venue_code ?? 'Venue unavailable'} · {session.tutor_name ?? 'Tutor unavailable'}</p>
+          <p className="text-sm text-ink-2">{formatTermCode(session.academic_term_code)} · Week {session.academic_week} · {session.academic_groups.map(g => g.label).join(', ')} · {session.venue_code ?? 'Venue unavailable'} · {session.tutor_name ?? 'Tutor unavailable'}</p>
           <div className="flex flex-wrap gap-2 pt-1">{(session.attendance_counts?.flagged ?? 0) > 0 && <Button variant="secondary" onClick={() => onSelect(session.session_id, true)}>{session.attendance_counts?.flagged} flagged</Button>}<span className="text-sm">{session.class_location?.configured ? `Geofence: ${session.class_location.radius_meters} m` : "No venue GPS configured"}</span><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.replacement_for_session_id && <span className="text-sm">Replacement for #{session.replacement_for_session_id}</span>}{session.window?.is_demonstration && <span className="text-sm">Demonstration data</span>}</div>
         </div><Button onClick={() => onSelect(session.session_id)} variant={selected === session.session_id ? 'primary' : 'secondary'}>View session #{session.session_id}</Button>
       </div>

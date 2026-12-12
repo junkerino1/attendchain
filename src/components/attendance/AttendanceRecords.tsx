@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 /** Author: LIM SHEREEN (2509846) | Real attendance history/evidence for students and scoped faculty users. */
 import { useState } from 'react';
 import { api } from '../../services/api';
@@ -22,7 +23,7 @@ export function AttendanceRecords({ student = false, evidence = false, tutorId }
   }
   return <Card title={evidence ? 'Attendance references and evidence' : 'Attendance records'} actions={<div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={result.loading} onClick={result.reload}>Refresh records</Button><Button variant="secondary" disabled={!result.data?.records.length} onClick={exportPage}>Export this page</Button></div>}>
     {evidence && <Notice>These are actual attendance record references and verification states. Blockchain anchoring is unavailable; no transaction hashes are fabricated.</Notice>}
-    <div className="grid sm:grid-cols-2 gap-3 mb-3"><SelectField label="Record academic term" value={filters.academic_term_id ?? ''} onChange={e => setFilters(f => ({ ...f, academic_term_id: e.target.value, page: 1 }))}><option value="">All authorised terms</option>{terms.data?.terms.map(t => <option key={t.id} value={t.id}>{t.code}</option>)}</SelectField>{!student && <TextField label="Student ID filter" type="number" min="1" value={filters.student_id ?? ''} onChange={e => setFilters(f => ({ ...f, student_id: e.target.value, page: 1 }))} />}</div>
+    <div className="grid sm:grid-cols-2 gap-3 mb-3"><SelectField label="Record academic term" value={filters.academic_term_id ?? ''} onChange={e => setFilters(f => ({ ...f, academic_term_id: e.target.value, page: 1 }))}><option value="">All authorised terms</option>{terms.data?.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}</option>)}</SelectField>{!student && <TextField label="Student ID filter" type="number" min="1" value={filters.student_id ?? ''} onChange={e => setFilters(f => ({ ...f, student_id: e.target.value, page: 1 }))} />}</div>
     <RecordFilters filters={filters} onChange={setFilters} />{!student && <FlagFilter flagged={filters.flagged === 1} onChange={value => setFilters(f => ({ ...f, flagged: value ? 1 : undefined, page: 1 }))} />}
     {result.loading && !result.data && <Notice>Loading attendance records…</Notice>}{result.error && <Notice error>{result.error}</Notice>}
     <div className="mt-4 space-y-3">{result.data?.records.map(r => <article key={r.id} className="border border-line rounded-lg p-4 space-y-2">

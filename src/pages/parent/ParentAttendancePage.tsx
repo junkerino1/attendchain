@@ -1,3 +1,4 @@
+import { formatTermCode } from '../../config/academic';
 import React, { useEffect, useState } from 'react';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -56,7 +57,7 @@ export const ParentAttendancePage: React.FC = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 t-caption text-ink-2 font-mono tabular-nums">
-                        <span>Term {course.academic_term_code}</span>
+                        <span>Term {formatTermCode(course.academic_term_code)}</span>
                         <span>
                           P:{course.present_count} L:{course.late_count} A:{course.absent_count} E:{course.excused_count} ({course.total_sessions})
                         </span>
@@ -84,7 +85,7 @@ export const ParentAttendancePage: React.FC = () => {
                             <div className="t-callout text-ink-2">{course.course_name}</div>
                           </td>
                           <td>
-                            <Code className="text-ink-2 tabular-nums">{course.academic_term_code}</Code>
+                            <Code className="text-ink-2 tabular-nums">{formatTermCode(course.academic_term_code)}</Code>
                           </td>
                           <td className="font-mono text-[13px] tabular-nums text-ink-2">
                             {course.present_count} / {course.late_count} / {course.absent_count} /{' '}
