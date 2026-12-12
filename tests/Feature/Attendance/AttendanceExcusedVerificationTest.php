@@ -36,21 +36,21 @@ class AttendanceExcusedVerificationTest extends AttendanceTestCase
             ->assertJsonPath('data.overall.attendance_percentage', null);
     }
 
-    public function test_manual_excuse_and_correction_use_approved_leave_but_other_outcomes_still_need_verification(): void
+    public function test_tutor_manual_excuse_and_corrections_are_automatically_verified(): void
     {
         $this->leave();
         $this->open();
         $life = app(AttendanceLifecycleService::class);
         $record = $life->manual($this->tutor, $this->session, $this->student->student->id, 'excused', 'Applicable approved leave.');
         $this->assertSame('verified', $record->verification_status->value);
-        $this->assertNull($record->verified_by_user_id);
+        $this->assertSame($this->tutor->id, $record->verified_by_user_id);
         $record = $life->correct($this->tutor, $record, 'present', 'Student attended after all.', $record->version);
-        $this->assertSame('pending', $record->verification_status->value);
-        $this->assertNull($record->verified_at);
+        $this->assertSame('verified', $record->verification_status->value);
+        $this->assertNotNull($record->verified_at);
         $this->assertNull($record->leave_request_id);
         $record = $life->correct($this->tutor, $record, 'excused', 'Restore applicable approved leave.', $record->version);
         $this->assertSame('verified', $record->verification_status->value);
-        $this->assertNull($record->verified_by_user_id);
+        $this->assertSame($this->tutor->id, $record->verified_by_user_id);
     }
 
     public function test_legacy_pending_excused_records_are_confirmed_idempotently_after_validating_leave(): void

@@ -818,7 +818,7 @@ When a student cannot scan (e.g., dead battery, broken camera, no smartphone), t
 | Row State | Capability Guard | Endpoint | Request Body | Notes |
 | --- | --- | --- | --- | --- |
 | **Unresolved** (`record.outcome === null`) | `session.capabilities.manual === true` | `POST /api/attendance/sessions/{session}/manual-records` (`201`) | `{ student_id, outcome, reason }` | Works even if no window was opened yet (backend freezes a manual roster automatically). If a record already has an outcome, backend returns `409`. |
-| **Already Recorded** (`record.outcome !== null`) | `session.capabilities.correct === true` | `PATCH /api/attendance/records/{record}` (`200`) | `{ outcome, reason, version: record.version }` | Preserves original `checked_in_at` / `recording_method`, resets `verification_status` to `"pending"`, increments `version`. Stale `version` returns `409`. |
+| **Already Recorded** (`record.outcome !== null`) | `session.capabilities.correct === true` | `PATCH /api/attendance/records/{record}` (`200`) | `{ outcome, reason, version: record.version }` | Preserves original `checked_in_at` / `recording_method`, sets `verification_status` to `"verified"` and records the acting tutor and verification time, increments `version`. Stale `version` returns `409`. |
 
 - **Shared Reason Validation**: Both endpoints trim `reason` and require **10 to 1,000 characters** containing **at least one letter** (`/\p{L}/u`). Enforce this in the form UI with a live character counter before submit.
 - **Outcome `'excused'`**: Only succeeds if the student has an applicable committed approved leave (`422` otherwise). Display backend validation messages inline.

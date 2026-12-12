@@ -162,6 +162,8 @@ class AttendanceLifecycleService
                 'recorded_at' => $now,
                 'recorded_by_user_id' => $actor->id,
                 'verification_status' => 'pending',
+                'verified_at' => null,
+                'verified_by_user_id' => null,
                 'version' => $record->version + 1,
             ]);
             $current->loadMissing(['venue', 'timetableSlot.venue']);
@@ -282,8 +284,8 @@ class AttendanceLifecycleService
         $before = $this->history->snapshot($record);
         $record->forceFill(['outcome' => $outcome, 'recording_method' => $record->recording_method ?? 'manual',
             'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor->id,
-            'leave_request_id' => $leave?->id, 'verification_status' => $leave ? 'verified' : 'pending',
-            'verified_by_user_id' => null, 'verified_at' => $leave ? CarbonImmutable::now('UTC') : null,
+            'leave_request_id' => $leave?->id, 'verification_status' => 'verified',
+            'verified_by_user_id' => $actor->id, 'verified_at' => CarbonImmutable::now('UTC'),
             'version' => $record->version + 1])->save();
         // checked_in_at and original QR/PIN method survive corrections; old verification remains in before_values.
         $this->history->record($window, $record, $actor, $event, $before, $this->history->snapshot($record), $reason);
@@ -323,9 +325,9 @@ class AttendanceLifecycleService
                 'recorded_at' => $now,
                 'recorded_by_user_id' => $actor->id,
                 'leave_request_id' => null,
-                'verification_status' => 'pending',
-                'verified_by_user_id' => null,
-                'verified_at' => null,
+                'verification_status' => 'verified',
+                'verified_by_user_id' => $actor->id,
+                'verified_at' => $now,
                 'version' => $currentRecord->version + 1,
             ]);
             $this->validation()->clearCheckInTelemetry($currentRecord);

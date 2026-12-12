@@ -475,16 +475,16 @@ The selected application connection belongs to Laravel, not M2. Local test class
 - Earliest opening is start −15 minutes; opening at class end is rejected. End is exclusive for check-in.
 - Persisted late deadline = MAX(scheduled start, first opening) +15 minutes. Equality is Present; later submissions before end are Late.
 - For 10:00–12:00: 09:44 rejects; 09:45 opens with 10:15 deadline; opening 10:20 gives 10:35; opening 11:50 gives 12:05 but check-in still ends 12:00.
-- Tutor may close early. Unsubmitted rows remain null while open and become Pending Absent/Excused only on closure or explicit manual finalisation.
+- Tutor may close early. Unsubmitted rows remain null while open and become Pending Absent or automatically Verified Excused on closure or explicit manual finalisation.
 - Manual recording never fabricates self-service opening or check-in times. Recording one student leaves other outcomes unresolved. Manual finalisation is explicit and requires an ended class.
 - Individual/bulk verification requires an ended, finalised, non-cancelled, unsuspended roster. Unresolved outcomes cannot be verified; unchanged Verified records create no duplicate verification history.
-- Corrections require a meaningful reason and matching version. Tutor authority expires after scheduled end +10 Malaysia calendar days; equality is allowed. Correction resets verification, preserving the earlier evidence in before_values.
+- Manual entries, corrections and cancellations are automatically Verified with the acting tutor and action time recorded. Corrections require a meaningful reason and matching version. Tutor authority expires after scheduled end +10 Malaysia calendar days; equality is allowed. Earlier verification evidence remains in before_values. A new student scan after cancellation starts Pending and clears the prior verification metadata.
 - Existing QR/PIN check-in time and recording method survive corrections. A manual Present record without check-in evidence stays method=manual and checked_in_at=null.
 - Admin write permission is unconfirmed and denied. A staff email suffix never grants authority.
 - Cancellation excludes reporting and invalidates self-service without deleting evidence. Unexpected schedule, assignment, publication or term changes suspend the window.
 - Review resumes only after M1 restores the original schedule/assignment and an authorised tutor records a reason. Review neither reopens a closed window nor extends any deadline.
-- Applicable committed approved leave converts Absent to Excused, preserving Present/Late. Historical verification becomes Pending, with previous verification retained in history.
-- Official percentage = (Present + Late + Excused) / reportable total ×100. The complete roster must currently be resolved and Verified. A zero denominator returns null.
+- Applicable committed approved leave converts Absent to automatically Verified Excused, preserving Present/Late and previous evidence in history.
+- Official percentage = (Present + Late) / (Present + Late + Absent) ×100; Excused is excluded. The complete roster must currently be resolved and Verified. A zero denominator returns null.
 - No delete API, GPS, biometric, device tracking, late penalty or duplicate notification logic is implemented.
 
 ## 12. Step-by-Step System Execution Flows
