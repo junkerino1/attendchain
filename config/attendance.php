@@ -11,13 +11,15 @@ return [
     'correction_days' => 10,
     // Allow tutors to open attendance windows by default.
     'opening_enabled' => (bool) env('M2_OPENING_ENABLED', true),
-    // Keep false while ATTENDCHAIN_AUTO_AUDIT_ENABLED=true (Module 6 auto-audit already captures M2 mutations;
-    // enabling both simultaneously triggers AttendanceAuditDeliveryService's coordination guard).
-    'audit_delivery_enabled' => (bool) env('M2_AUDIT_DELIVERY_ENABLED', false),
+    // Real attendance history is the durable outbox; failures never undo committed attendance.
+    // AttendanceServiceProvider suppresses the coarser per-request audit for these routes.
+    'audit_delivery_enabled' => (bool) env('M2_AUDIT_DELIVERY_ENABLED', true),
     'leave_http_enabled' => (bool) env('M2_LEAVE_HTTP_ENABLED', true),
     'policy_http_enabled' => (bool) env('M2_POLICY_HTTP_ENABLED', true),
     // M6 REST service URL; distinct from the blockchain node URL.
     'audit_api_url' => env('M2_AUDIT_API_URL'),
+    // Existing M6 lookup/anchor/verify routes require an authorised Faculty Admin credential.
+    'audit_management_token' => env('M2_AUDIT_MANAGEMENT_TOKEN'),
     // Dedicated HS256 signing secret for 30-second Attendance QR JWTs (must be separate from API_JWT_SECRET and APP_KEY).
     'qr_jwt_secret' => env('ATTENDANCE_QR_JWT_SECRET'),
     'qr_rotation_seconds' => (int) env('ATTENDANCE_QR_ROTATION_SECONDS', 30),

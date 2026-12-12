@@ -419,7 +419,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->endAndClose();
         $record = AttendanceRecord::first();
         $this->actingAs($this->student)->getJson('/api/attendance/my-records?outcome=absent')->assertOk()->assertJsonCount(1, 'data.records');
-        $this->getJson('/api/attendance/records/'.$record->id.'/changes')->assertOk()->assertJsonCount(1, 'data.changes');
+        $this->getJson('/api/attendance/records/'.$record->id.'/changes')->assertOk()->assertJsonCount(2, 'data.changes');
         $this->actingAs($this->user('student'))->getJson('/api/attendance/records/'.$record->id.'/changes')->assertForbidden();
         $this->actingAs($this->tutor)->getJson('/api/attendance/my-records')->assertForbidden();
     }
@@ -559,19 +559,13 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->open();
         $this->endAndClose();
         $event = AttendanceRecordChange::whereNotNull('attendance_record_id')->first();
-        $originalDatabaseManager = DB::getFacadeRoot();
-        $database = \Mockery::mock($originalDatabaseManager)->makePartial();
-        $database->shouldReceive('transactionLevel')->andReturn(0);
-        DB::swap($database);
+        DB::commit(); // Commit only the isolated m2_test fixture before testing external delivery.
         $http = \Mockery::mock(AttendanceAuditHttpClient::class);
+        $http->shouldReceive('isSynthetic')->andReturn(false);
         $http->shouldReceive('send')->once()->andReturn(['result' => 'unavailable']);
         $this->app->instance(AttendanceAuditHttpClient::class, $http);
         config(['attendance.audit_delivery_enabled' => true, 'audit_user.auto_audit.enabled' => false]);
-        try {
-            $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($event));
-        } finally {
-            DB::swap($originalDatabaseManager);
-        }
+        $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($event));
         $this->assertSame('absent', AttendanceRecord::first()->outcome->value);
         $this->assertSame('failed', $event->fresh()->audit_delivery_status);
         $this->assertSame(1, $event->fresh()->attempts);
