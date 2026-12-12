@@ -64,9 +64,11 @@ const COMMANDS: CommandItem[] = [
   // Parent
   { id: 'par-home', title: 'Parent overview', category: 'Parent', url: '/parent', roleLabel: 'Parent' },
   { id: 'par-att', title: 'Child subject attendance', category: 'Parent', url: '/parent/attendance', roleLabel: 'Parent' },
+  { id: 'par-tt', title: 'Child timetable', category: 'Parent', url: '/parent/timetable', roleLabel: 'Parent' },
   { id: 'par-al', title: 'Parent alerts & notices', category: 'Parent', url: '/parent/alerts', roleLabel: 'Parent' },
   { id: 'par-link', title: 'Link student', category: 'Parent', url: '/parent/link', roleLabel: 'Parent' },
-  { id: 'par-msg', title: 'Contact tutor', category: 'Parent', url: '/parent/contact', roleLabel: 'Parent' },
+  { id: 'stu-msg', title: 'Contact tutor', category: 'Student', url: '/student/contact', roleLabel: 'Student' },
+  { id: 'tut-msg', title: 'Student messages', category: 'Tutor', url: '/tutor/messages', roleLabel: 'Tutor' },
 
   // Shared
   { id: 'ana-tr', title: 'Semester turn-up trajectory', category: 'Analytics', url: '/analytics', roleLabel: 'All' },

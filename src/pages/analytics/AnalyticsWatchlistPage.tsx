@@ -36,12 +36,13 @@ export const AnalyticsWatchlistPage: React.FC = () => {
                         <Code className="text-[12px]">{st.id}</Code> · <Code className="text-[12px]">{st.course}</Code>
                       </div>
                     </div>
-                    <Badge variant="danger">{st.attendance}%</Badge>
+                    <Badge variant={st.risk_level === 'late_warning' ? 'warning' : 'danger'}>{st.attendance}%</Badge>
                   </div>
 
                   <div className="t-caption text-ink-2 tabular-nums">
-                    {st.absent_count} missed · {st.tutor}
+                    {st.absent_count} missed · {st.late_count ?? 0} late · {st.tutor}
                   </div>
+                  <div className="t-caption text-ink-2">{st.status}</div>
                 </div>
               ))}
             </div>
@@ -54,7 +55,7 @@ export const AnalyticsWatchlistPage: React.FC = () => {
                     <th>Module</th>
                     <th>Tutor</th>
 
-                    <th>Absences</th>
+                    <th>Absences / late</th>
                     <th className="text-right">Standing</th>
                   </tr>
                 </thead>
@@ -70,9 +71,10 @@ export const AnalyticsWatchlistPage: React.FC = () => {
                       </td>
                       <td className="text-ink-2">{st.tutor}</td>
 
-                      <td className="tabular-nums text-ink-2">{st.absent_count} missed</td>
+                      <td className="tabular-nums text-ink-2">{st.absent_count} missed · {st.late_count ?? 0} late</td>
                       <td className="text-right">
-                        <Badge variant="danger">{st.attendance}%</Badge>
+                        <Badge variant={st.risk_level === 'late_warning' ? 'warning' : 'danger'}>{st.attendance}%</Badge>
+                        <div className="t-caption text-ink-2">{st.status}</div>
                       </td>
                     </tr>
                   ))}

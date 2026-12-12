@@ -411,6 +411,7 @@ export interface ParentStudentOverview {
   }>;
   weekly_timetable: Array<{
     slot_id: number;
+    academic_term_code?: string;
     course_code: string;
     course_name: string;
     class_code: string;

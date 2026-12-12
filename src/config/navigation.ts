@@ -141,6 +141,7 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
         { label: 'Timetable', to: '/tutor/timetable', icon: CalendarDays },
         { label: 'Replacements', to: '/tutor/replacements', icon: Repeat },
         { label: 'Preferences', to: '/tutor/preferences', icon: Settings },
+        { label: 'Student messages', to: '/tutor/messages', icon: MessageSquare },
         {
           label: 'Analytics',
           to: '/tutor/analytics',
@@ -166,6 +167,7 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
           // M2 Overview/History tabs are query-aware inside StudentAttendancePage.
         },
         { label: 'Timetable', to: '/student/timetable', icon: CalendarDays },
+        { label: 'Contact tutor', to: '/student/contact', icon: MessageSquare },
         { label: 'Leave', to: '/student/leave', icon: FileText },
         {
           label: 'Parent access',
@@ -185,9 +187,9 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
       items: [
         { label: 'Overview', to: '/parent', icon: House },
         { label: 'Attendance', to: '/parent/attendance', icon: ClipboardCheck },
+        { label: 'Timetable', to: '/parent/timetable', icon: CalendarDays },
         { label: 'Alerts', to: '/parent/alerts', icon: Inbox },
         { label: 'Link student', to: '/parent/link', icon: Link2 },
-        { label: 'Contact tutor', to: '/parent/contact', icon: MessageSquare },
       ],
     },
   ],

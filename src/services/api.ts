@@ -506,6 +506,8 @@ interface BackendAnalyticsOverviewPayload {
         late_count: number;
         attendance_percentage: number;
         risk_level: string;
+        threshold_percentage?: number;
+        late_warning_threshold?: number;
         cooldown_active?: boolean;
       }>;
     };
@@ -564,9 +566,10 @@ const mapOverviewToAnalyticsSummary = (
     departmentBuckets[deptKey].total += sessions;
     departmentBuckets[deptKey].rates.push(Number(row.turn_up_rate || 0));
 
-    const bandKey = row.class_type
+    const classLabel = row.class_type
       ? `${row.class_type.charAt(0).toUpperCase()}${row.class_type.slice(1)} (${row.class_code})`
       : row.class_code;
+    const bandKey = [row.course_code, classLabel].filter(Boolean).join(' · ');
     if (!classTypeBuckets[bandKey]) {
       classTypeBuckets[bandKey] = { attended: 0, late: 0, total: 0 };
     }
@@ -635,10 +638,10 @@ const mapOverviewToAnalyticsSummary = (
       tutor: row.teacher_name || 'Assigned Tutor',
       attendance: Number(row.attendance_percentage ?? 0),
       status:
-        Number(row.attendance_percentage) < threshold
-          ? `Below ${threshold}% Barred Risk`
-          : row.risk_level === 'late_warning'
-          ? 'Late Warning'
+        row.risk_level === 'late_warning'
+          ? `Late warning${row.late_warning_threshold ? ` · ${row.late_warning_threshold} late limit` : ''}`
+          : Number(row.attendance_percentage) < (row.threshold_percentage ?? threshold)
+          ? `Below ${row.threshold_percentage ?? threshold}% minimum`
           : 'At Risk',
       absent_count: Number(row.absent_count ?? 0),
       late_count: Number(row.late_count ?? 0),
@@ -1067,6 +1070,11 @@ export const api = {
   async getStudentTimetables(term: string, week: number, signal?: AbortSignal): Promise<TimetableResult[]> {
     if (readSession()?.role !== 'student') throw new Error('Please sign in as a student to view your timetable.');
     return createTimetableApi(apiRequest).getPersonalTimetables('student', term, week, signal);
+  },
+
+  async getParentTimetables(studentId: number, term: string, week: number, signal?: AbortSignal) {
+    if (readSession()?.role !== 'parent') throw new Error('Please sign in as a parent to view this timetable.');
+    return createTimetableApi(apiRequest).getLinkedStudentTimetables(studentId, term, week, signal);
   },
 
   async getTutorTimetables(term: string, week: number, signal?: AbortSignal): Promise<TimetableResult[]> {

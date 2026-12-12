@@ -6,8 +6,9 @@ import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { PopUpSelect } from '../../components/common/PopUpSelect';
-import { Code, EmptyState, LinkRow } from '../../components/common/Primitives';
+import { EmptyState, LinkRow } from '../../components/common/Primitives';
 import { api } from '../../services/api';
+import { ParentWeeklyTimetable } from './ParentWeeklyTimetable';
 import { ParentLinkedStudent, ParentStudentOverview, Student } from '../../types';
 
 export const PARENT_STUDENT_KEY = 'tarumt_parent_student_id';
@@ -129,15 +130,8 @@ export const ParentDashboard: React.FC = () => {
         {overview?.attendance_status === 'demo' && <Card title="Demo attendance" subtitle="These attendance figures are sample data." children={null} />}
         {attendanceUnavailable && <Card title="Attendance unavailable" subtitle="Attendance records have not been provided yet." children={null} />}
         {!attendanceUnavailable && belowThreshold && (
-          <Card
-            title={`Below the ${threshold}% examination threshold`}
-            actions={
-              <Button variant="danger" size="sm" href="/parent/contact">
-                Contact tutor
-              </Button>
-            }
-          >
-            <p className="t-body text-ink-2">Attendance is {current.attendance_rate}%. Contact the tutor to review exam eligibility.</p>
+          <Card title={`Below the ${threshold}% examination threshold`}>
+            <p className="t-body text-ink-2">Attendance is {current.attendance_rate}%. Review the attendance register for the affected courses.</p>
           </Card>
         )}
 
@@ -160,11 +154,12 @@ export const ParentDashboard: React.FC = () => {
           {!attendanceUnavailable && <StatCard
             label="Exam eligibility"
             value={belowThreshold ? 'At risk' : 'Cleared'}
-            hint={belowThreshold ? 'Requires lecturer consultation' : 'Meets Senate Rule 4.2'}
+            hint={belowThreshold ? 'Below the attendance requirement' : 'Meets Senate Rule 4.2'}
             to="/parent/attendance"
           />}
         </div>
         <Card title="Pages" padding="p-0">
+          <LinkRow to="/parent/timetable" title="Timetable" detail="View published weekly classes, venues and tutors" />
           <LinkRow
             to="/parent/attendance"
             title="Subject-by-subject attendance register"
@@ -183,98 +178,11 @@ export const ParentDashboard: React.FC = () => {
               ) : undefined
             }
           />
-          <LinkRow
-            to="/parent/contact"
-            title="Message a course tutor"
-            detail="Send an inquiry directly to your child's module lecturer"
-          />
         </Card>
 
         {overview && (
           <>
-            <Card
-              title="Weekly class timetable"
-              subtitle={`Published schedule for ${current.name}`}
-              padding="p-0"
-            >
-              {overview.weekly_timetable.length === 0 ? (
-                <EmptyState
-                  title="No timetable slots"
-                  message="No published weekly classes are assigned to this student yet."
-                />
-              ) : (
-                <>
-                  <div className="md:hidden divide-y divide-line">
-                    {overview.weekly_timetable.map((slot) => {
-                      const dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-                      return (
-                        <div key={slot.slot_id} className="p-4 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-ink">{dayNames[slot.day_of_week] ?? `Day ${slot.day_of_week}`}</span>
-                            <Code className="text-[12px] text-ink-2 tabular-nums">
-                              {slot.start_time.slice(0, 5)} – {slot.end_time.slice(0, 5)}
-                            </Code>
-                          </div>
-                          <div>
-                            <Code className="font-medium text-ink">{slot.course_code}</Code>{' '}
-                            <span className="t-callout text-ink-2">{slot.course_name}</span>
-                          </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-1 t-caption text-ink-2">
-                            <span>
-                              <Code className="text-[12px]">{slot.class_code}</Code> ({slot.class_type})
-                            </span>
-                            <span>
-                              Venue: <Code className="text-[12px] text-ink">{slot.venue_code}</Code>
-                            </span>
-                            <span>{slot.teacher_name || 'TBA'}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Day & time</th>
-                          <th>Module</th>
-                          <th>Class</th>
-                          <th>Venue</th>
-                          <th className="text-right">Tutor</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {overview.weekly_timetable.map((slot) => {
-                          const dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-                          return (
-                            <tr key={slot.slot_id}>
-                              <td>
-                                <div className="font-medium text-ink">{dayNames[slot.day_of_week] ?? `Day ${slot.day_of_week}`}</div>
-                                <Code className="text-ink-2 tabular-nums">
-                                  {slot.start_time.slice(0, 5)} – {slot.end_time.slice(0, 5)}
-                                </Code>
-                              </td>
-                              <td>
-                                <Code className="font-medium text-ink">{slot.course_code}</Code>
-                                <div className="t-caption text-ink-2">{slot.course_name}</div>
-                              </td>
-                              <td className="text-ink-2">
-                                <Code className="text-ink-2">{slot.class_code}</Code> ({slot.class_type})
-                              </td>
-                              <td>
-                                <Code className="text-ink">{slot.venue_code}</Code>
-                              </td>
-                              <td className="text-right text-ink-2">{slot.teacher_name || 'TBA'}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </Card>
+            <ParentWeeklyTimetable studentName={current.name} slots={overview.weekly_timetable} />
 
             <Card
               title="Leave applications & quota"

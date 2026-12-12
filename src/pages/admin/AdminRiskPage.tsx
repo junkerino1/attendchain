@@ -269,10 +269,11 @@ export const AdminRiskPage: React.FC = () => {
                             <Code className="text-[12px]">{st.id}</Code> · <Code className="text-[12px]">{st.course}</Code>
                           </div>
                         </div>
-                        <Badge variant={st.attendance < policy.min_attendance_percentage ? 'danger' : 'warning'} className="font-mono shrink-0">
+                        <Badge variant={st.risk_level === 'late_warning' ? 'warning' : 'danger'} className="font-mono shrink-0">
                           {st.attendance}%
                         </Badge>
                       </div>
+                      <div className="t-caption text-ink-2">{st.status}</div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 t-caption text-ink-2 tabular-nums">
                         <span>
@@ -329,7 +330,7 @@ export const AdminRiskPage: React.FC = () => {
                         </td>
                         <td>
                           <div className="flex items-center gap-1.5">
-                            <Badge variant={st.attendance < policy.min_attendance_percentage ? 'danger' : 'warning'} className="font-mono">
+                            <Badge variant={st.risk_level === 'late_warning' ? 'warning' : 'danger'} className="font-mono">
                               {st.attendance}%
                             </Badge>
                             {st.cooldown_active && (
@@ -338,6 +339,7 @@ export const AdminRiskPage: React.FC = () => {
                               </Badge>
                             )}
                           </div>
+                          <div className="t-caption text-ink-2">{st.status}</div>
                         </td>
                         <td className="text-right">
                           <Button

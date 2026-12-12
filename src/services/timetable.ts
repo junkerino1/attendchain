@@ -133,6 +133,15 @@ export function parsePersonalTimetables(value: unknown): TimetableResult[] {
   if ('timetable' in data) return data.timetable == null ? [] : [detail(data.timetable, true)];
   return array(data.timetables).map((item) => detail(item, true));
 }
+export function parseLinkedStudentTimetables(value: unknown) {
+  const timetables = parsePersonalTimetables(value);
+  const data = envelope(value);
+  const calendar = data.calendar == null ? null : object(data.calendar);
+  const totalWeeks = calendar ? integer(calendar.total_weeks) : timetables[0]?.total_weeks ?? 1;
+  const currentWeek = calendar ? integer(calendar.current_week) : 1;
+  if (currentWeek > totalWeeks) return invalid();
+  return { timetables, totalWeeks, currentWeek };
+}
 export interface TimetableSelection { classId?: string; tutor?: string; academicGroup?: string }
 export function filterTimetableSlots(slots: TimetableSlot[], selection: TimetableSelection): TimetableSlot[] {
   return slots.filter((slot) => (!selection.classId || String(slot.class_id) === selection.classId)

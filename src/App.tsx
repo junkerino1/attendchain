@@ -72,8 +72,9 @@ import { StudentParentInvitePage } from './pages/student/StudentParentInvitePage
 // Parent Pages
 import { ParentDashboard } from './pages/parent/ParentDashboard';
 import { ParentAttendancePage } from './pages/parent/ParentAttendancePage';
+import { ParentTimetablePage } from './pages/parent/ParentTimetablePage';
 import { ParentAlertsPage } from './pages/parent/ParentAlertsPage';
-import { ParentContactPage } from './pages/parent/ParentContactPage';
+import { TutorContactPage } from './pages/TutorContactPage';
 
 // Shared Pages
 import { AnalyticsPage } from './pages/analytics/AnalyticsPage';
@@ -144,6 +145,7 @@ export const App: React.FC = () => {
       <Route path="/tutor/session/roster" element={guard(<TutorRosterPage />)} />
       <Route path="/tutor/timetable" element={guard(<TutorTimetablePage />)} />
       <Route path="/tutor/replacements" element={guard(<TutorReplacementPage />)} />
+      <Route path="/tutor/messages" element={guard(<TutorContactPage role="tutor" />)} />
       <Route path="/tutor/replacements/new" element={guard(<TutorNewReplacementPage />)} />
       <Route path="/tutor/preferences" element={guard(<TutorPreferencesPage />)} />
       <Route path="/tutor/analytics" element={guard(<TutorAnalyticsPage />)} />
@@ -160,6 +162,7 @@ export const App: React.FC = () => {
       <Route path="/student/attendance/trends" element={guard(<StudentAnalyticsPage />)} />
       <Route path="/student/attendance/receipts" element={guard(<StudentReceiptsPage />)} />
       <Route path="/student/timetable" element={guard(<StudentTimetablePage />)} />
+      <Route path="/student/contact" element={guard(<TutorContactPage role="student" />)} />
       <Route path="/student/leave" element={guard(<StudentLeavePage />)} />
       <Route path="/student/leave/new" element={guard(<StudentNewLeavePage />)} />
       <Route path="/student/parent" element={guard(live ? <LinkedParentsPage /> : <StudentParentLinkPage />)} />
@@ -172,8 +175,8 @@ export const App: React.FC = () => {
       {/* Parent Portal */}
       <Route path="/parent" element={guard(<ParentDashboard />)} />
       <Route path="/parent/attendance" element={guard(<ParentAttendancePage />)} />
+      <Route path="/parent/timetable" element={guard(<ParentTimetablePage />)} />
       <Route path="/parent/alerts" element={guard(<ParentAlertsPage />)} />
-      <Route path="/parent/contact" element={guard(<ParentContactPage />)} />
       <Route path="/parent/dashboard" element={<Navigate to="/parent" replace />} />
 
       {/* Shared Features */}

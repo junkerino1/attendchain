@@ -15,7 +15,7 @@ const PRIMARY_TAB_PATHS: Record<UserRole, string[]> = {
   admin: ['/admin', '/admin/approvals', '/admin/risk', '/admin/timetable'],
   tutor: ['/tutor', '/tutor/timetable', '/tutor/replacements', '/tutor/analytics'],
   student: ['/student', '/student/timetable', '/student/leave', '/student/parent'],
-  parent: ['/parent', '/parent/attendance', '/parent/alerts', '/parent/link'],
+  parent: ['/parent', '/parent/attendance', '/parent/timetable', '/parent/alerts'],
 };
 
 const SHORT_TAB_LABELS: Record<string, string> = {
