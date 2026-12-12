@@ -148,6 +148,7 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
           icon: ChartLine,
           children: [
             { label: 'Trend', to: '/tutor/analytics' },
+            { label: 'Classes', to: '/tutor/analytics/classes' },
             { label: 'Students at risk', to: '/tutor/analytics/at-risk' },
           ],
         },

@@ -413,20 +413,20 @@ const mapNotificationUrgency = (
   return 'neutral';
 };
 
-const mapNotificationLink = (eventType: string, role: UserRole): string => {
-  if (eventType === 'low_attendance' || eventType === 'low_attendance_alert') {
-    if (role === 'parent') return '/parent/alerts';
-    if (role === 'tutor') return '/tutor/analytics/at-risk';
-    if (role === 'student') return '/student/analytics';
-    return '/admin/risk';
+const mapNotificationLink = (record: BackendNotificationRecord, role: UserRole): string => {
+  const { event_type: event, student_id: studentId } = record;
+  const child = studentId ? `?student_id=${studentId}` : '';
+  if (event === 'low_attendance' || event === 'low_attendance_alert') {
+    if (role === 'parent') return '/parent/attendance' + child;
+    if (role === 'student') return '/student/attendance';
+    if (role === 'admin') return '/admin/risk';
   }
-  if (eventType.includes('leave')) {
-    return role === 'student' ? '/student/leave' : '/admin/leaves';
+  if (event === 'enrollment') {
+    if (role === 'parent') return '/parent/timetable' + child;
+    if (role === 'student') return '/student/timetable';
   }
-  if (eventType.includes('replacement')) {
-    return role === 'tutor' ? '/tutor/replacements' : '/admin/approvals/replacements';
-  }
-  return '/notifications';
+  if (event === 'login_alert') return '/account';
+  return '';
 };
 
 const mapNotificationRecord = (
@@ -438,6 +438,9 @@ const mapNotificationRecord = (
   recipient_user_id: record.recipient_user_id,
   recipient_email: record.recipient_email ?? null,
   student_id: record.student_id ?? null,
+  course_offering_id: record.course_offering_id,
+  leave_request_id: record.leave_request_id,
+  class_replacement_request_id: record.class_replacement_request_id,
   type: mapNotificationType(record.event_type),
   event_type: record.event_type,
   category: mapNotificationCategory(record.event_type),
@@ -449,8 +452,34 @@ const mapNotificationRecord = (
   status: record.status,
   error_message: record.error_message ?? null,
   target_role: role === 'parent' ? 'parent' : String(record.metadata?.target_role || role),
-  link: mapNotificationLink(record.event_type, role),
+  link: mapNotificationLink(record, role),
 });
+
+export interface ClassTurnUpRow {
+  class_id: number;
+  class_code: string;
+  class_type: string;
+  course_offering_id: number;
+  academic_term_code: string;
+  course_code: string;
+  course_name: string;
+  faculty_code: string;
+  teacher_name?: string;
+  enrolled_students: number;
+  total_student_sessions: number;
+  present_count: number;
+  late_count: number;
+  absent_count: number;
+  excused_count?: number;
+  turn_up_rate: number;
+}
+
+type TurnUpReport = {
+  data_status?: 'available' | 'empty' | 'unavailable' | 'demo';
+  summary?: { total_classes?: number; overall_turn_up_rate?: number; total_present?: number; total_late?: number };
+  rows?: ClassTurnUpRow[];
+  chart_data?: { labels?: string[]; turn_up_rates?: number[] };
+};
 
 interface BackendAnalyticsOverviewPayload {
   active_policy?: {
@@ -461,32 +490,7 @@ interface BackendAnalyticsOverviewPayload {
     alert_cooldown_days?: number;
   };
   reports?: {
-    turn_up?: {
-      data_status?: 'available' | 'empty' | 'unavailable' | 'demo';
-      chart_dimension?: string;
-      summary?: {
-        overall_turn_up_rate?: number;
-        total_present?: number;
-        total_late?: number;
-      };
-      rows?: Array<{
-        class_code: string;
-        class_type: string;
-        course_code: string;
-        course_name: string;
-        faculty_code: string;
-        teacher_name?: string;
-        total_student_sessions: number;
-        present_count: number;
-        late_count: number;
-        excused_count?: number;
-        turn_up_rate: number;
-      }>;
-      chart_data?: {
-        labels?: string[];
-        turn_up_rates?: number[];
-      };
-    };
+    turn_up?: TurnUpReport;
     low_attendance?: {
       summary?: {
         threshold_percentage?: number;
@@ -504,6 +508,7 @@ interface BackendAnalyticsOverviewPayload {
         teacher_name?: string;
         absent_count: number;
         late_count: number;
+        total_sessions?: number;
         attendance_percentage: number;
         risk_level: string;
         threshold_percentage?: number;
@@ -645,6 +650,7 @@ const mapOverviewToAnalyticsSummary = (
           : 'At Risk',
       absent_count: Number(row.absent_count ?? 0),
       late_count: Number(row.late_count ?? 0),
+      total_sessions: row.total_sessions,
       cooldown_active: Boolean(row.cooldown_active),
       risk_level: row.risk_level,
     }));
@@ -1655,13 +1661,22 @@ export const api = {
   // =========================================================================
   // Module 5: Notifications (/api/notifications/*)
   // =========================================================================
-  async getNotificationPage(page: number, scope: 'mine' | 'all', eventType?: string, signal?: AbortSignal) {
+  async getNotificationPage(page: number, scope: 'mine' | 'all', eventType?: string, signal?: AbortSignal, perPage = 25) {
     const role = getActiveRole();
-    const qs = buildQueryString({ page, per_page: 25, scope: role === 'admin' ? scope : 'mine', event_type: eventType });
+    const qs = buildQueryString({ page, per_page: perPage, scope: role === 'admin' ? scope : 'mine', event_type: eventType });
     const res = await apiJsonRequest<{ data: BackendNotificationRecord[]; meta: { last_page: number } }>(
       '/notifications' + qs, { signal }
     );
-    return { items: res.data.map(record => mapNotificationRecord(record, role)), lastPage: res.meta.last_page };
+    if (!Array.isArray(res.data)) throw new Error('Notifications are unavailable.');
+    return { items: res.data.map(record => mapNotificationRecord(record, role)), lastPage: res.meta?.last_page ?? 1 };
+  },
+
+  async getNotificationLeave(id: number, signal: AbortSignal): Promise<LeaveRequest> {
+    return mapBackendLeave(await module3Request<BackendLeaveRecord>(`/leaves/${id}`, { signal }));
+  },
+
+  async getNotificationReplacement(id: number, signal: AbortSignal): Promise<ReplacementRequest> {
+    return mapBackendReplacement(await module3Request<BackendReplacementRecord>(`/replacements/${id}`, { signal }));
   },
 
   async getNotifications(
@@ -1812,6 +1827,19 @@ export const api = {
       }
     }
     return { ...fallback, source: API_BASE_URL ? 'unavailable' : 'demo' };
+  },
+
+  async getClassTurnUp(filters: { course_offering_id?: number; academic_term_id?: number } = {}, signal?: AbortSignal) {
+    const query = buildQueryString({ ...filters, limit: 500 });
+    const response = await apiJsonRequest<{ data: TurnUpReport }>(`/analytics/turn-up-rates${query}`, { signal });
+    if (!Array.isArray(response.data?.rows) || response.data.data_status === 'unavailable') {
+      throw new Error('Class attendance is currently unavailable.');
+    }
+    return {
+      rows: response.data.rows,
+      total: response.data.summary?.total_classes ?? response.data.rows.length,
+      demo: response.data.data_status === 'demo',
+    };
   },
 
   async getAnalyticsFilters(): Promise<{

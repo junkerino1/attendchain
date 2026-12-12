@@ -12,30 +12,7 @@ import { api } from '../../services/api';
 import { NotificationItem } from '../../types';
 import { useToast } from '../../context/ToastContext';
 import { useRole } from '../../context/RoleContext';
-
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'attendance_low', label: 'Attendance warnings' },
-  { id: 'class_enrol', label: 'Enrolment' },
-  { id: 'leave_replacement', label: 'Leave & replacements' },
-  { id: 'login_alert', label: 'Sign-in' },
-];
-
-const DELIVERY_FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'low_attendance', label: 'Attendance warnings' },
-  { id: 'enrollment', label: 'Enrolment' },
-  { id: 'leave_decision', label: 'Leave decisions' },
-  { id: 'replacement_decision', label: 'Replacements' },
-  { id: 'login_alert', label: 'Sign-in' },
-];
-
-/** Normalizes legacy links in mock notifications to the new split routes. */
-const resolveNotificationLink = (link: string) => {
-  if (link === '/parent/dashboard') return '/parent';
-  if (link === '/student/attendance') return '/student/check-in';
-  return link;
-};
+import { getInboxCategories, notificationDetailLink } from '../../services/notificationLinks';
 
 export const NotificationsPage: React.FC = () => {
   const { currentRole } = useRole();
@@ -51,6 +28,26 @@ export const NotificationsPage: React.FC = () => {
   const [lastPage, setLastPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [existingCategories, setExistingCategories] = useState<string[]>([]);
+  const categories = getInboxCategories(currentRole, scope)
+    .filter(({ id }) => existingCategories.includes(id) || notifications.some((item) => item.event_type === id));
+
+  useEffect(() => {
+    if (!live) return;
+    const controller = new AbortController();
+    setExistingCategories([]);
+    Promise.all(getInboxCategories(currentRole, scope).map(async ({ id }) => {
+      try {
+        const result = await api.getNotificationPage(1, scope, id, controller.signal, 1);
+        return result.items.length ? id : null;
+      } catch {
+        return null;
+      }
+    })).then((items) => {
+      if (!controller.signal.aborted) setExistingCategories(items.filter((item): item is NonNullable<typeof item> => item !== null));
+    });
+    return () => controller.abort();
+  }, [scope, currentRole, live]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,21 +113,21 @@ export const NotificationsPage: React.FC = () => {
     <AppLayout heading="Notifications">
       <Page
         title="Notifications"
-        description="Threshold warnings, leave decisions, class replacements, and account activity."
+        description={scope === 'all' ? 'Delivery status across the notification service.' : 'Updates sent to your account.'}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {currentRole === 'admin' && api.isExternalBackendEnabled() && (
               <div className="segmented-bar">
                 <button
                   type="button"
-                  onClick={() => { setPage(1); setScope('mine'); }}
+                  onClick={() => { setPage(1); setFilter('all'); setScope('mine'); }}
                   className={`segmented-item ${scope === 'mine' ? 'segmented-item-active' : ''}`}
                 >
                   My inbox
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setPage(1); setScope('all'); }}
+                  onClick={() => { setPage(1); setFilter('all'); setScope('all'); }}
                   className={`segmented-item ${scope === 'all' ? 'segmented-item-active' : ''}`}
                 >
                   All deliveries
@@ -144,10 +141,11 @@ export const NotificationsPage: React.FC = () => {
           </div>
         }
       >
-        <div className="segmented-bar overflow-x-auto max-w-full">
-          {(live ? DELIVERY_FILTERS : FILTERS).map((item) => (
+        {(categories.length > 1 || filter !== 'all') && <div className="segmented-bar overflow-x-auto max-w-full" role="group" aria-label="Notification categories">
+          {[{ id: 'all', label: 'All' }, ...categories].map((item) => (
             <button
               key={item.id}
+              aria-pressed={filter === item.id}
               type="button"
               onClick={() => { setPage(1); setFilter(item.id); }}
               className={`segmented-item ${filter === item.id ? 'segmented-item-active' : ''}`}
@@ -155,7 +153,7 @@ export const NotificationsPage: React.FC = () => {
               {item.label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {loadError && (
           <Alert
@@ -178,7 +176,7 @@ export const NotificationsPage: React.FC = () => {
           {loading ? <p role="status" className="p-5 t-callout text-ink-2">Loading notifications…</p> : notifications.length === 0 ? (
             <EmptyState
               title={loadError ? 'Notifications unavailable' : 'No notifications in this category'}
-              message={loadError || 'Switch categories to view other notifications.'}
+              message={loadError || (filter === 'all' ? 'Updates sent to your account will appear here.' : 'Select All to return to your inbox.')}
             />
           ) : (
             <div className="divide-y divide-line">
@@ -257,14 +255,13 @@ export const NotificationsPage: React.FC = () => {
                           Mark read
                         </Button>
                       )}
-                      {item.link && item.link !== '#' && (
-                        <Link
-                          to={resolveNotificationLink(item.link)}
-                          className="t-callout font-medium text-ink hover:underline py-1"
-                        >
-                          Open →
-                        </Link>
-                      )}
+                      <Link
+                        to={notificationDetailLink(item, page, scope, filter === 'all' ? undefined : filter)}
+                        aria-label={`Open ${item.title}`}
+                        className="t-callout font-medium text-ink hover:underline py-1"
+                      >
+                        Open →
+                      </Link>
                     </div>
                   </div>
                 );

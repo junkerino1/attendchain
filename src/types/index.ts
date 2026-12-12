@@ -296,6 +296,9 @@ export interface BlockchainAuditLog {
 }
 
 export interface NotificationItem {
+  leave_request_id?: number | null;
+  class_replacement_request_id?: number | null;
+  course_offering_id?: number | null;
   student_id?: number | null;
   id: string;
   backend_id?: number;
@@ -329,6 +332,7 @@ export interface CriticalStudent {
   late_count?: number;
   cooldown_active?: boolean;
   risk_level?: string;
+  total_sessions?: number;
 }
 
 export interface AlertPolicyConfig {

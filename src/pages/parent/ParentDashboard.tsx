@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import React, { useState, useEffect } from 'react';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -29,6 +30,8 @@ const mapOverviewToStudent = (ov: ParentStudentOverview): Student => ({
 
 export const useMonitoredStudent = () => {
   const live = api.isExternalBackendEnabled();
+  const [params, setParams] = useSearchParams();
+  const childId = params.get('student_id');
   const [students, setStudents] = useState<Array<{ id: string; name: string }>>([]);
   const [linked, setLinked] = useState<ParentLinkedStudent[]>([]);
   const [demoStudents, setDemoStudents] = useState<Student[]>([]);
@@ -46,7 +49,7 @@ export const useMonitoredStudent = () => {
         if (!active) return;
         setLinked(list);
         setStudents(list.map(st => ({ id: st.student_number, name: st.name })));
-        setSelected((list.find(st => st.student_number === saved) ?? list[0])?.student_number ?? '');
+        setSelected((list.find(st => String(st.id) === childId) ?? list.find(st => st.student_number === saved) ?? list[0])?.student_number ?? '');
         if (!list.length) setLoading(false);
       } else {
         const list = await api.getStudents();
@@ -61,7 +64,7 @@ export const useMonitoredStudent = () => {
       if (active) { setError('Unable to load linked students.'); setLoading(false); }
     });
     return () => { active = false; };
-  }, [live]);
+  }, [live, childId]);
 
   const child = linked.find(st => st.student_number === selected);
   useEffect(() => {
@@ -79,6 +82,11 @@ export const useMonitoredStudent = () => {
   const selectStudent = (id: string) => {
     if (id === selected) return;
     localStorage.setItem(PARENT_STUDENT_KEY, id);
+    if (childId) {
+      const next = new URLSearchParams(params);
+      next.delete('student_id');
+      setParams(next, { replace: true });
+    }
     setOverview(null);
     setLoading(live);
     setError('');

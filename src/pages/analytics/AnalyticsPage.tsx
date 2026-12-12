@@ -9,21 +9,9 @@ import { Code, EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { INITIAL_ANALYTICS } from '../../data/mockData';
 import { AnalyticsSummary } from '../../types';
-import { useTheme } from '../../context/ThemeContext';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-} from 'chart.js';
-import { Line } from 'react-chartjs-2';
+import { AttendanceTrendCard } from './AttendanceTrendCard';
 import { useToast } from '../../context/ToastContext';
-
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
+import { useSearchParams } from 'react-router-dom';
 
 type FilterOptions = Awaited<ReturnType<typeof api.getAnalyticsFilters>>;
 type ExportStrategy = 'low_attendance' | 'turn_up' | 'leave_trends';
@@ -38,13 +26,13 @@ export const AnalyticsPage: React.FC = () => {
   });
   const [termId, setTermId] = useState('');
   const [facultyId, setFacultyId] = useState('');
-  const [offeringId, setOfferingId] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [offeringId, setOfferingId] = useState(() => searchParams.get('course_offering_id') ?? '');
   const [tutorId, setTutorId] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(Boolean(offeringId));
   const [exportStrategy, setExportStrategy] = useState<ExportStrategy>('low_attendance');
   const [exporting, setExporting] = useState(false);
   const { showToast } = useToast();
-  const { isDark } = useTheme();
 
   useEffect(() => {
     if (!api.isExternalBackendEnabled()) return;
@@ -83,6 +71,8 @@ export const AnalyticsPage: React.FC = () => {
 
   const handleTermChange = (nextTerm: string) => {
     setTermId(nextTerm);
+    const next = new URLSearchParams(searchParams);
+    next.delete('class_id');
     if (
       nextTerm &&
       offeringId &&
@@ -91,7 +81,9 @@ export const AnalyticsPage: React.FC = () => {
       )
     ) {
       setOfferingId('');
+      next.delete('course_offering_id');
     }
+    setSearchParams(next, { replace: true });
   };
 
   const handleExportReport = async () => {
@@ -108,67 +100,6 @@ export const AnalyticsPage: React.FC = () => {
     } finally {
       setExporting(false);
     }
-  };
-
-  const inkColor = isDark ? '#f2f2f3' : '#17181c';
-  const lateColor = isDark ? '#edb04a' : '#8f5600';
-  const tickColor = isDark ? '#a7a9b1' : '#555862';
-  const gridColor = isDark ? 'rgba(242, 242, 243, 0.08)' : 'rgba(23, 24, 28, 0.08)';
-
-  const chartData = {
-    labels: analytics.monthly_trend.labels,
-    datasets: [
-      {
-        label: 'Turn-up (%)',
-        data: analytics.monthly_trend.turn_up,
-        borderColor: inkColor,
-        pointBackgroundColor: inkColor,
-        backgroundColor: 'transparent',
-        tension: 0.3,
-        borderWidth: 2,
-        pointRadius: 3,
-      },
-      {
-        label: 'Late (%)',
-        data: analytics.monthly_trend.late,
-        borderColor: lateColor,
-        pointBackgroundColor: lateColor,
-        borderDash: [4, 4],
-        tension: 0.3,
-        borderWidth: 1.5,
-        pointRadius: 2,
-      },
-    ],
-  };
-
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'top' as const,
-        labels: { color: tickColor, font: { size: 12 } },
-      },
-      tooltip: {
-        backgroundColor: isDark ? '#1f2024' : '#17181c',
-        titleColor: '#f2f2f3',
-        bodyColor: '#f2f2f3',
-        borderColor: isDark ? 'rgba(242, 242, 243, 0.2)' : 'rgba(23, 24, 28, 0.2)',
-        borderWidth: 1,
-      },
-    },
-    scales: {
-      y: {
-        min: 0,
-        max: 100,
-        ticks: { color: tickColor, font: { size: 12, family: "'IBM Plex Mono', monospace" } },
-        grid: { color: gridColor },
-      },
-      x: {
-        ticks: { color: tickColor, font: { size: 12, family: "'IBM Plex Sans Variable', sans-serif" } },
-        grid: { color: gridColor },
-      },
-    },
   };
 
   const leaveTrends = analytics.leave_trends_summary;
@@ -251,7 +182,14 @@ export const AnalyticsPage: React.FC = () => {
               <PopUpSelect
                 ariaLabel="Filter by course offering"
                 value={offeringId}
-                onChange={setOfferingId}
+                onChange={(value) => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('class_id');
+                  if (value) next.set('course_offering_id', value);
+                  else next.delete('course_offering_id');
+                  setSearchParams(next, { replace: true });
+                  setOfferingId(value);
+                }}
                 size="sm"
                 options={[
                   { value: '', label: 'All course offerings' },
@@ -319,15 +257,12 @@ export const AnalyticsPage: React.FC = () => {
               />
             </div>
 
-            <Card
-              title={analytics.source === 'demo' ? 'Sample attendance trend' : 'Attendance by class'}
-              subtitle={analytics.source === 'demo' ? 'Sample data' : 'Turn-up and late rates for each class'}
-            >
-              <div className="h-72 w-full">
-                <Line data={chartData} options={chartOptions} />
-              </div>
-            </Card>
           </>
+        )}
+
+        {api.isExternalBackendEnabled() && (
+          <AttendanceTrendCard key={termId} scope={activeFilters}
+            term={filterOptions.terms.find((term) => String(term.id) === termId)} />
         )}
 
         {leaveTrends && (

@@ -1,124 +1,58 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { StatCard } from '../../components/common/StatCard';
 import { Card } from '../../components/common/Card';
+import { Button } from '../../components/common/Button';
+import { SelectField } from '../../components/common/Field';
 import { api } from '../../services/api';
-import { INITIAL_ANALYTICS } from '../../data/mockData';
-import { AnalyticsSummary } from '../../types';
-import { useTheme } from '../../context/ThemeContext';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-} from 'chart.js';
-import { Line } from 'react-chartjs-2';
+import type { AnalyticsSummary } from '../../types';
+import { AttendanceTrendCard } from '../analytics/AttendanceTrendCard';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
-
-export const TutorAnalyticsPage: React.FC = () => {
-  const [analytics, setAnalytics] = useState<AnalyticsSummary>({ ...INITIAL_ANALYTICS, source: 'loading' });
-  const { isDark } = useTheme();
+export function TutorAnalyticsPage() {
+  const [params, setParams] = useSearchParams();
+  const offering = params.get('course_offering_id') ?? '';
+  const scope = useMemo(() => ({ course_offering_id: offering ? Number(offering) : undefined }), [offering]);
+  const [options, setOptions] = useState<Awaited<ReturnType<typeof api.getAnalyticsFilters>>>();
+  const [result, setResult] = useState<{ offering: string; analytics: AnalyticsSummary }>();
+  const live = api.isExternalBackendEnabled();
 
   useEffect(() => {
-    api.getAnalytics().then((a) => {
-      if (a && a.monthly_trend) setAnalytics(a);
-    });
-  }, []);
+    if (live) api.getAnalyticsFilters().then(setOptions).catch(() => undefined);
+  }, [live]);
 
-  const inkColor = isDark ? '#f2f2f3' : '#17181c';
-  const lateColor = isDark ? '#edb04a' : '#8f5600';
-  const tickColor = isDark ? '#a7a9b1' : '#555862';
-  const gridColor = isDark ? 'rgba(242, 242, 243, 0.08)' : 'rgba(23, 24, 28, 0.08)';
+  useEffect(() => {
+    let current = true;
+    api.getAnalytics(scope).then((analytics) => { if (current) setResult({ offering, analytics }); });
+    return () => { current = false; };
+  }, [scope, offering]);
 
-  const chartData = {
-    labels: analytics.monthly_trend.labels,
-    datasets: [
-      {
-        label: 'Turn-up (%)',
-        data: analytics.monthly_trend.turn_up,
-        borderColor: inkColor,
-        pointBackgroundColor: inkColor,
-        backgroundColor: 'transparent',
-        tension: 0.3,
-        borderWidth: 2,
-        pointRadius: 3,
-      },
-      {
-        label: 'Late (%)',
-        data: analytics.monthly_trend.late,
-        borderColor: lateColor,
-        pointBackgroundColor: lateColor,
-        backgroundColor: 'transparent',
-        borderDash: [4, 4],
-        tension: 0.3,
-        borderWidth: 1.5,
-        pointRadius: 2,
-      },
-    ],
-  };
-
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'top' as const,
-        labels: { color: tickColor, font: { size: 12 } },
-      },
-      tooltip: {
-        backgroundColor: isDark ? '#1f2024' : '#17181c',
-        titleColor: '#f2f2f3',
-        bodyColor: '#f2f2f3',
-        borderColor: isDark ? 'rgba(242, 242, 243, 0.2)' : 'rgba(23, 24, 28, 0.2)',
-        borderWidth: 1,
-      },
-    },
-    scales: {
-      y: {
-        min: 0,
-        max: 100,
-        ticks: { color: tickColor, font: { size: 12, family: "'IBM Plex Mono', monospace" } },
-        grid: { color: gridColor },
-      },
-      x: {
-        ticks: { color: tickColor, font: { size: 12, family: "'IBM Plex Sans Variable', sans-serif" } },
-        grid: { color: gridColor },
-      },
-    },
-  };
-
+  const analytics = result?.offering === offering ? result.analytics : undefined;
   return (
     <AppLayout heading="Analytics">
-      <Page
-        title="Analytics"
-        description="Attendance for your assigned classes."
-
-      >
-        {analytics.source === 'demo' && <Card title="Demo data" subtitle="Sample attendance data is shown." children={null} />}
-        {['loading', 'unavailable', 'empty'].includes(analytics.source ?? '') ? <Card title={analytics.source === 'loading' ? 'Loading analytics' : analytics.source === 'empty' ? 'No attendance data' : 'Analytics unavailable'} subtitle="Attendance results will appear when records are available." children={null} /> : <>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <StatCard
-            label="Module turn-up rate"
-            value={`${analytics.overall_turn_up_rate}%`}
-            hint="Assigned classes"
-           />
-
-          <StatCard label="Students below threshold" value={analytics.barred_risk_students} to="/tutor/analytics/at-risk" />
-        </div>
-
-        <Card title={analytics.source === 'demo' ? 'Sample attendance trend' : 'Attendance by class'} subtitle={analytics.source === 'demo' ? 'Sample data' : 'Turn-up and late rates for each class'}>
-          <div className="h-72 w-full">
-            <Line data={chartData} options={chartOptions} />
-          </div>
-        </Card>
-        </>}
+      <Page title="Analytics" description="Follow verified attendance across your teaching sessions."
+        actions={<Button variant="secondary" href={`/tutor/analytics/classes${offering ? `?course_offering_id=${offering}` : ''}`}>View classes</Button>}>
+        {Array.isArray(options?.course_offerings) && <div className="max-w-sm">
+          <SelectField label="Course offering" value={offering} onChange={(event) => {
+            const next = new URLSearchParams(params);
+            next.delete('class_id');
+            if (event.target.value) next.set('course_offering_id', event.target.value);
+            else next.delete('course_offering_id');
+            setParams(next, { replace: true });
+          }}>
+            <option value="">All assigned courses</option>
+            {options.course_offerings.map((entry) => <option key={entry.id} value={entry.id}>{entry.offering_code}</option>)}
+          </SelectField>
+        </div>}
+        {analytics?.source === 'backend' ? <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard label="Turn-up rate" value={`${analytics.overall_turn_up_rate}%`} hint="Course scope" />
+          <StatCard label="Students monitored" value={analytics.total_students_monitored} />
+          <StatCard label="Below attendance threshold" value={analytics.barred_risk_students} to="/tutor/analytics/at-risk" />
+        </div> : <Card title={analytics ? 'Attendance summary unavailable' : 'Loading attendance summary'}
+          subtitle="Summary rates appear when verified attendance is available." />}
+        {live && <AttendanceTrendCard scope={scope} />}
       </Page>
     </AppLayout>
   );
-};
+}

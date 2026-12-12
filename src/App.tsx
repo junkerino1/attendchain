@@ -54,6 +54,7 @@ import { TutorTimetablePage } from './pages/tutor/TutorTimetablePage';
 import { TutorReplacementPage } from './pages/tutor/TutorReplacementPage';
 import { TutorNewReplacementPage } from './pages/tutor/TutorNewReplacementPage';
 import { TutorAnalyticsPage } from './pages/tutor/TutorAnalyticsPage';
+import { TutorClassAnalyticsPage } from './pages/tutor/TutorClassAnalyticsPage';
 import { TutorAtRiskPage } from './pages/tutor/TutorAtRiskPage';
 import { TutorPreferencesPage } from './pages/tutor/TutorPreferencesPage';
 
@@ -82,6 +83,7 @@ import { AnalyticsDepartmentsPage } from './pages/analytics/AnalyticsDepartments
 import { AnalyticsTimeBandsPage } from './pages/analytics/AnalyticsTimeBandsPage';
 import { AnalyticsWatchlistPage } from './pages/analytics/AnalyticsWatchlistPage';
 import { NotificationsPage } from './pages/notifications/NotificationsPage';
+import { NotificationDetailPage } from './pages/notifications/NotificationDetailPage';
 
 const RootRedirect: React.FC = () => {
   const { user } = useAuth();
@@ -149,6 +151,7 @@ export const App: React.FC = () => {
       <Route path="/tutor/replacements/new" element={guard(<TutorNewReplacementPage />)} />
       <Route path="/tutor/preferences" element={guard(<TutorPreferencesPage />)} />
       <Route path="/tutor/analytics" element={guard(<TutorAnalyticsPage />)} />
+      <Route path="/tutor/analytics/classes" element={guard(<TutorClassAnalyticsPage />)} />
       <Route path="/tutor/analytics/at-risk" element={guard(<TutorAtRiskPage />)} />
 
       {/* Legacy Tutor redirects */}
@@ -185,6 +188,7 @@ export const App: React.FC = () => {
       <Route path="/analytics/time-bands" element={guard(<AnalyticsTimeBandsPage />)} />
       <Route path="/analytics/watchlist" element={guard(<AnalyticsWatchlistPage />)} />
       <Route path="/notifications" element={guard(<NotificationsPage />)} />
+      <Route path="/notifications/:notificationId" element={guard(<NotificationDetailPage />)} />
 
       {/* Dedicated Error Pages */}
       <Route path="/404" element={<NotFoundPage />} />

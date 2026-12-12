@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
@@ -71,29 +71,56 @@ function Conversation({ id, role, summary, onReply }: { id: number; role: Contac
   const [before, setBefore] = useState<number | null>(null);
   const thread = useAttendanceQuery(`contact-thread:${id}:${before}`, signal => tutorContact.messages(id, before, signal), before ? 0 : 6000);
   const counterpart = role === 'student' ? summary?.tutor_name : summary?.student_name;
+  const messageList = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const latestMessage = thread.data?.messages.at(-1)?.id;
+
+  useLayoutEffect(() => {
+    const list = messageList.current;
+    if (list && latestMessage !== undefined && (before || followLatest.current)) {
+      list.scrollTop = before ? 0 : list.scrollHeight;
+    }
+  }, [before, latestMessage]);
+
+  function openLatest() {
+    followLatest.current = true;
+    setBefore(null);
+  }
 
   return <Card title={summary ? `${summary.student_name} · ${summary.course_code}` : 'Conversation'}
     subtitle={summary && `${classLabel(summary)} · ${counterpart}`}>
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {thread.error ? <p role="alert">{thread.error}</p> : <>
         {thread.loading && !thread.data && <p role="status">Loading messages…</p>}
         {thread.data?.before && <Button variant="secondary" onClick={() => setBefore(thread.data!.before)}>Older messages</Button>}
-        {before && <Button variant="secondary" onClick={() => setBefore(null)}>Latest messages</Button>}
-        <ol aria-label="Conversation messages" className="space-y-3">
-          {thread.data?.messages.map(message => <li key={message.id} className={`rounded-lg border border-line p-3 max-w-[90%] ${message.sender_role === role ? 'ml-auto bg-surface-2' : 'mr-auto bg-surface'}`}>
-            <div className="flex flex-wrap gap-x-3 t-caption text-ink-2">
-              <strong>{message.sender_role === role ? 'You' : counterpart || (message.sender_role === 'student' ? 'Student' : 'Tutor')}</strong>
-              <time dateTime={message.created_at}>{dateTime.format(new Date(message.created_at))}</time>
-            </div>
-            <p className="mb-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>
-          </li>)}
-        </ol>
-        {thread.data && <MessageForm reply onSend={async draft => {
+        {before && <Button variant="secondary" onClick={openLatest}>Latest messages</Button>}
+        {thread.data && <div
+          ref={messageList}
+          role="region"
+          aria-label="Message history"
+          tabIndex={0}
+          onScroll={(event) => {
+            const list = event.currentTarget;
+            followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 40;
+          }}
+          className="max-h-[clamp(12rem,46dvh,34rem)] overflow-y-auto overscroll-contain [scrollbar-gutter:stable] pr-2 focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <ol aria-label="Conversation messages" className="space-y-3">
+            {thread.data?.messages.map(message => <li key={message.id} className={`rounded-lg border border-line p-3 max-w-[90%] ${message.sender_role === role ? 'ml-auto bg-surface-2' : 'mr-auto bg-surface'}`}>
+              <div className="flex flex-wrap gap-x-3 t-caption text-ink-2">
+                <strong>{message.sender_role === role ? 'You' : counterpart || (message.sender_role === 'student' ? 'Student' : 'Tutor')}</strong>
+                <time dateTime={message.created_at}>{dateTime.format(new Date(message.created_at))}</time>
+              </div>
+              <p className="mb-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>
+            </li>)}
+          </ol>
+        </div>}
+        {thread.data && <div className="border-t border-line pt-4"><MessageForm reply onSend={async draft => {
           await tutorContact.reply(id, draft);
-          setBefore(null);
+          openLatest();
           thread.reload();
           onReply();
-        }} />}
+        }} /></div>}
       </>}
     </div>
   </Card>;
@@ -113,7 +140,7 @@ export function TutorContactPage({ role }: { role: ContactRole }) {
 
   return <AppLayout heading={title}>
     <Page title={title} actions={role === 'student' && selected > 0 && <Button variant="secondary" onClick={() => open(0)}>New message</Button>}>
-      <div className="grid gap-4 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
         <Card title="Conversations" actions={<Button size="sm" variant="secondary" onClick={inbox.reload}>Refresh</Button>}>
           {inbox.error && <p role="alert">{inbox.error}</p>}
           {inbox.loading && !inbox.data && <p role="status">Loading conversations…</p>}

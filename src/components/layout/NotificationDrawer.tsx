@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Badge as AntBadge, Button as AntButton, Drawer, Empty } from 'antd';
 import { RightOutlined } from '@ant-design/icons';
 import { api } from '../../services/api';
+import { notificationDetailLink } from '../../services/notificationLinks';
 import { NotificationItem } from '../../types';
 import { useToast } from '../../context/ToastContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -74,7 +75,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
         <div>
           <div className="text-[15px] font-semibold text-ink">Notifications</div>
           <div className="text-[12px] font-normal text-ink-2 mt-0.5">
-            Recent alerts and attendance notices
+            Recent account updates
           </div>
         </div>
       }
@@ -134,6 +135,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
               </div>
               <div className="t-body font-medium text-ink">{notif.title}</div>
               <p className="t-callout text-ink-2">{notif.message}</p>
+              <Link to={notificationDetailLink(notif)} onClick={onClose}
+                aria-label={`Open ${notif.title}`} className="t-callout font-medium text-ink hover:underline mr-4">
+                Open
+              </Link>
               {!notif.is_read && (
                 <AntButton
                   type="link"
