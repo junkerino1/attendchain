@@ -1,3 +1,4 @@
+import { sessionWeeks } from '../../services/sessionWeeks';
 import { formatTermCode } from '../../config/academic';
 /** Author: LIM SHEREEN (2509846) | Actual scoped academic sessions, never mock timetable data. */
 import { useEffect, useState } from 'react';
@@ -19,20 +20,26 @@ export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId
     return () => clearInterval(timer);
   }, [todayOnly]);
   useEffect(() => { setFilters(current => current.page === 1 ? current : { ...current, page: 1 }); }, [today]);
-  const scopedFilters = { ...sessionDateFilters(filters, todayOnly, today), ...(courseId ? { course_id: courseId } : {}) };
+  const [options, setOptions] = useState<Pick<Sessions, 'terms' | 'classes'>>({ terms: [], classes: [] });
+  const relevantTerms = courseId ? options.terms.filter(t => options.classes?.some(c => c.course_id === courseId && c.academic_term_id === t.id)) : options.terms;
+  const defaultTerm = relevantTerms.find(t => t.is_current) ?? relevantTerms[0];
+  const termId = filters.academic_term_id ?? (!todayOnly ? defaultTerm?.id : undefined);
+  const selectedTerm = options.terms.find(t => String(t.id) === String(termId));
+  const weeks = sessionWeeks(selectedTerm);
+  const scopedFilters = { ...sessionDateFilters(filters, todayOnly, today), academic_term_id: termId || undefined, ...(courseId ? { course_id: courseId } : {}) };
   const hasFilters = Object.entries(filters).some(([key, value]) => !['page', 'per_page', 'direction'].includes(key) && value !== undefined && value !== '');
   const result = useAttendanceQuery(`sessions:${JSON.stringify(scopedFilters)}`, signal => api.attendance.sessions(scopedFilters, signal), todayOnly ? 30000 : 0);
-  const [options, setOptions] = useState<Pick<Sessions, 'terms' | 'classes'>>({ terms: [], classes: [] });
+
   useEffect(() => { if (result.data) setOptions({ terms: result.data.terms, classes: result.data.classes }); }, [result.data]);
-  const set = (key: string, value: string) => setFilters(f => ({ ...f, [key]: value, ...(key === 'academic_term_id' ? { academic_week: undefined, class_id: undefined, course_id: undefined } : {}), page: 1 }));
+  const set = (key: string, value: string) => setFilters(f => ({ ...f, [key]: value, ...(['academic_term_id', 'academic_week'].includes(key) ? { date_from: undefined, date_to: undefined } : {}), ...(key === 'academic_term_id' ? { academic_week: undefined, class_id: undefined, course_id: undefined } : {}), page: 1 }));
   return <Card title={todayOnly ? "Today's classes" : "Class sessions"} subtitle={todayOnly ? `${today} - Malaysia time` : undefined} actions={<Button variant="secondary" onClick={result.reload} disabled={result.loading}>Refresh sessions</Button>}>
     {!todayOnly && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
-      <SelectField label="Academic term" value={filters.academic_term_id ?? ''} onChange={e => set('academic_term_id', e.target.value)}><option value="">All authorised terms</option>{options.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}{t.is_current ? ` · Week ${t.current_week}` : t.current_week === 0 ? ' · Not started' : ''}</option>)}</SelectField>
-      <TextField label="Academic week" type="number" min="1" max="60" disabled={!filters.academic_term_id} value={filters.academic_week ?? ''} onChange={e => set('academic_week', e.target.value)} hint="Select a term first." />
+      <SelectField label="Academic term" value={termId ?? ''} onChange={e => set('academic_term_id', e.target.value)}><option value="">All authorised terms</option>{options.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}{t.is_current ? ` · Week ${t.current_week}` : t.current_week === 0 ? ' · Not started' : ''}</option>)}</SelectField>
+      <SelectField label="Academic week" disabled={!selectedTerm} value={filters.academic_week ?? ''} onChange={e => set('academic_week', e.target.value)} hint={selectedTerm ? undefined : 'Select a term first.'}><option value="">All weeks</option>{weeks.map(week => <option key={week.week} value={week.week}>Week {week.week} ({week.from} to {week.to})</option>)}</SelectField>
       <TextField label="Find course or class" value={filters.search ?? ''} onChange={e => set('search', e.target.value)} />
       <SelectField label="Attendance window" value={filters.window_state ?? ''} onChange={e => set('window_state', e.target.value)}><option value="">All window states</option><option value="not_recorded">Not Recorded</option><option value="open">Open (including expired awaiting closure)</option><option value="closed">Closed</option><option value="suspended">Suspended</option></SelectField>
       <SelectField label="Session verification" value={filters.verification_status ?? ''} onChange={e => set('verification_status', e.target.value)}><option value="">All states</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="not_recorded">Not Recorded</option></SelectField>
-      <SelectField label="Teaching class" value={filters.class_id ?? ''} onChange={e => set('class_id', e.target.value)}><option value="">All authorised classes</option>{options.classes?.filter(c => (!courseId || c.course_id === courseId) && (!filters.academic_term_id || c.academic_term_id === Number(filters.academic_term_id))).map(c => <option key={c.id} value={c.id}>{c.course_code} · {c.class_code}</option>)}</SelectField>
+      <SelectField label="Teaching class" value={filters.class_id ?? ''} onChange={e => set('class_id', e.target.value)}><option value="">All authorised classes</option>{options.classes?.filter(c => (!courseId || c.course_id === courseId) && (!termId || c.academic_term_id === Number(termId))).map(c => <option key={c.id} value={c.id}>{c.course_code} · {c.class_code}</option>)}</SelectField>
       {!courseId && <SelectField label="Course" value={filters.course_id ?? ''} onChange={e => set('course_id', e.target.value)}><option value="">All authorised courses</option>{[...new Map(options.classes?.map(c => [c.course_id, c]) ?? []).values()].map(c => <option key={c.course_id} value={c.course_id}>{c.course_code} · {c.course_name}</option>)}</SelectField>}
       {!todayOnly && <TextField label="From date" type="date" value={filters.date_from ?? ''} onChange={e => set('date_from', e.target.value)} />}
       {!todayOnly && <TextField label="To date" type="date" value={filters.date_to ?? ''} onChange={e => set('date_to', e.target.value)} />}

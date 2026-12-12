@@ -7,8 +7,8 @@ import { Notice, label } from './AttendanceCommon';
 import { api } from '../../services/api';
 import type { AttendanceRecord, EligibleStudent, Outcome, Session } from '../../services/attendance';
 export type TutorAction = 'manual' | 'correct' | 'close' | 'finalize' | 'review' | 'verify' | 'bulk' | 'cancel';
-export function AttendanceActionDialog({ action, session, record, eligible = [], onClose, onDone, onConflict }: {
-  action: TutorAction; session: Session; record?: AttendanceRecord; eligible?: EligibleStudent[]; onClose: () => void; onDone: () => void; onConflict?: () => void;
+export function AttendanceActionDialog({ action, session, record, eligible = [], onClose, onDone, onConflict, selectedRecords }: {
+  selectedRecords?: AttendanceRecord[]; action: TutorAction; session: Session; record?: AttendanceRecord; eligible?: EligibleStudent[]; onClose: () => void; onDone: () => void; onConflict?: () => void;
 }) {
   const [reason, setReason] = useState(''); const [outcome, setOutcome] = useState<Outcome>(record?.outcome ?? 'present');
   const [student, setStudent] = useState(String(record?.student_id ?? eligible[0]?.student_id ?? ''));
@@ -29,7 +29,7 @@ export function AttendanceActionDialog({ action, session, record, eligible = [],
         case 'finalize': await api.attendance.finalize(session.session_id, reason.trim()); break;
         case 'review': await api.attendance.review(session.session_id, reason.trim()); break;
         case 'verify': await api.attendance.verify(record!.id); break;
-        case 'bulk': await api.attendance.verifyAll(session.session_id); break;
+        case 'bulk': if (selectedRecords !== undefined) { if (!selectedRecords.length) throw new Error('Select at least one student.'); await api.attendance.verifySelected(session.session_id, selectedRecords.map(({ id, version }) => ({ id, version }))); } else { await api.attendance.verifyAll(session.session_id); } break;
       }
       onDone();
     } catch (e) { if ((e as { status?: number }).status === 409) { setConflicted(true); setError('This attendance record was updated elsewhere. Reloading latest roster…'); onConflict?.(); } else { const err = e as { message?: string; fieldErrors?: Record<string, string[]> }; setError([err.message, ...Object.values(err.fieldErrors ?? {}).flat()].filter(Boolean).join(' ') || 'Attendance action failed.'); } }
@@ -39,7 +39,8 @@ export function AttendanceActionDialog({ action, session, record, eligible = [],
     <form onSubmit={e => void submit(e)} className="space-y-4">
       <p className="text-sm">{session.course_code} · {session.class_code} · Session #{session.session_id}</p>
       {['close', 'finalize'].includes(action) && <Notice>Unresolved eligible attendance will become Absent or applicable Excused. This does not verify the roster.</Notice>}
-      {['verify', 'bulk'].includes(action) && <Notice>Verify only after reviewing the actual evidence. Official totals require the entire finalised roster to be Verified.</Notice>}
+      {action === 'bulk' && selectedRecords && <Notice>{selectedRecords.length} selected {selectedRecords.length === 1 ? 'student' : 'students'} will be verified. Unselected records will remain unchanged.</Notice>}
+      {['verify', 'bulk'].includes(action) && <Notice>Verify only after reviewing the actual evidence. Official totals require an ended, finalised roster with every student resolved and verified.</Notice>}
       {action === 'review' && <Notice>The server can resume this window only if the original frozen schedule and authority are restored.</Notice>}
       {action === 'correct' && <Notice>Current outcome: {label(record?.outcome)}. Version {record?.version}. A correction preserves evidence and is automatically verified under your tutor account.</Notice>}
       {['manual', 'cancel'].includes(action) && <Notice>This action is automatically verified under your tutor account.</Notice>}
