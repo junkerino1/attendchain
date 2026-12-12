@@ -89,3 +89,19 @@ it('selects across all pages and rejects a changing or duplicated roster', async
   const duplicate = vi.fn().mockResolvedValue({ records: [rows[0], rows[0]], pagination: { current_page: 1, last_page: 1, total: 2 } });
   await expect(loadVerificationSelection(duplicate, new AbortController().signal)).rejects.toThrow('The roster changed');
 });
+
+it('keeps selected verification available on the checked-in roster link from the check-in page', async () => {
+  vi.spyOn(api.attendance, 'session').mockResolvedValue({ ...session, attendance_status: 'open', window: { ...session.window!, finalized_at: null } });
+  render(<MemoryRouter initialEntries={['/tutor/session/roster?session=12&checked_in=1']}><TutorRosterPage /></MemoryRouter>);
+  await screen.findByRole('table');
+  await table().findByRole('checkbox', { name: 'Select attendance for First student' });
+  expect(api.attendance.roster).toHaveBeenCalledWith(12, expect.objectContaining({ checked_in: 1 }), expect.any(AbortSignal));
+  const button = screen.getByRole('button', { name: 'Verify roster' });
+  expect(button).toHaveProperty('disabled', true);
+  fireEvent.click(table().getByRole('checkbox', { name: 'Select attendance for First student' }));
+  expect(button).toHaveProperty('disabled', false);
+  fireEvent.click(button);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm attendance action' }));
+  await waitFor(() => expect(api.attendance.verifySelected).toHaveBeenCalledWith(12, [{ id: 1, version: 2 }]));
+  expect(api.attendance.verifyAll).not.toHaveBeenCalled();
+});
