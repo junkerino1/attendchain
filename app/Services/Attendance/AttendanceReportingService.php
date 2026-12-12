@@ -305,10 +305,10 @@ class AttendanceReportingService
         $subjectRows = $subjects->map(fn ($c) => $c + $metrics($eligible->filter(fn ($r) => $r->classSession->timetableSlot->class->courseOffering->course_id === $c['course_id'])))->values();
         $weekly = [];
         if ($term) {
-            $weeks = (int) floor($term->start_date->diffInDays($term->end_date) / 7) + 1;
+            $calendar = app(\App\Services\Timetable\TimetableCalendarView::class);
+            [, , $weeks] = $calendar->week($term, 1);
             for ($week = 1; $week <= $weeks; $week++) {
-                $from = $term->start_date->copy()->addDays(($week - 1) * 7);
-                $to = $from->copy()->addDays(6)->min($term->end_date);
+                [$from, $to] = $calendar->week($term, $week);
                 $items = $eligible->filter(fn ($r) => substr($r->classSession->getRawOriginal('session_date'), 0, 10) >= $from->toDateString() && substr($r->classSession->getRawOriginal('session_date'), 0, 10) <= $to->toDateString());
                 $weekly[] = ['week' => $week, 'from' => $from->toDateString(), 'to' => $to->toDateString()] + $metrics($items);
             }
