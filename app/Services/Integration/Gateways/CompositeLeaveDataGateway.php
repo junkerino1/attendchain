@@ -30,9 +30,22 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
 
     public function getLeaveAndReplacementTrends(AnalyticsFilter $filter): array
     {
+        if ($filter->tutorId !== null) {
+            $facultyId = request()->user()->admin->faculty_id;
+            if ($this->apiProxy->isModuleHttpEnabled('leave')) {
+                $remote = $this->apiProxy->get('leave', 'trends', $filter->toArray() + ['reporting_faculty_id' => $facultyId]);
+
+                return is_array($remote) && isset($remote['leave_summary'])
+                    ? $remote : $this->unavailableScopedResponse();
+            }
+
+            return $this->hasModule3Tables() ? $this->buildTutorScopedTrends($filter, $filter->tutorId, $facultyId)
+                : $this->unavailableScopedResponse();
+        }
+
         if (request()->user()?->getRawOriginal('role') === 'tutor') {
             if (! $this->apiProxy->isModuleHttpEnabled('leave') && $this->hasModule3Tables()) {
-                return $this->buildTutorScopedTrends($filter);
+                return $this->buildTutorScopedTrends($filter, (int) request()->user()->tutor?->id);
             }
 
             return $this->unavailableScopedResponse();
@@ -212,9 +225,8 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
      *
      * @return array{source: string, leave_summary: array<string, mixed>, replacement_summary: array<string, mixed>, monthly_trends: array<int, array<string, mixed>>, by_course: array<int, array<string, mixed>>}
      */
-    private function buildTutorScopedTrends(AnalyticsFilter $filter): array
+    public function buildTutorScopedTrends(AnalyticsFilter $filter, int $tutorId, ?int $reportingFacultyId = null): array
     {
-        $tutorId = (int) (request()->user()?->tutor?->id ?? 0);
         if ($tutorId <= 0) {
             return $this->unavailableScopedResponse();
         }
@@ -240,6 +252,10 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
             $classesQuery->whereHas('courseOffering.course', static function ($q) use ($filter): void {
                 $q->where('faculty_id', $filter->facultyId);
             });
+        }
+
+        if ($reportingFacultyId !== null) {
+            $classesQuery->whereHas('courseOffering.course', fn ($course) => $course->where('faculty_id', $reportingFacultyId));
         }
 
         $classes = $classesQuery->get();
@@ -316,7 +332,8 @@ class CompositeLeaveDataGateway implements LeaveDataGatewayInterface
 
         $hasScopeFilters = $filter->academicTermId !== null
             || $filter->courseOfferingId !== null
-            || $filter->facultyId !== null;
+            || $filter->facultyId !== null
+            || $reportingFacultyId !== null;
 
         if (! Schema::hasTable('class_replacement_requests') || ($offeringIds === [] && $hasScopeFilters)) {
             $allReplacements = collect();

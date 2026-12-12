@@ -327,7 +327,7 @@ class ClassReplacementManagementService
 
     /**
      * Approve a pending ClassReplacementRequest via State Pattern, provision/link the replacement
-     * ClassSession, and dispatch Module 5 notification to the requesting tutor.
+     * ClassSession, and dispatch Module 5 notifications to the requesting tutor and enrolled students.
      */
     public function approveReplacementRequest(
         ClassReplacementRequest $replacementRequest,
@@ -338,10 +338,9 @@ class ClassReplacementManagementService
             ? $this->sanitizer->sanitizeText($remarks, 1000)
             : 'Approved by Faculty Admin.';
 
-        $stateContext = RequestStateContext::fromStatus($replacementRequest->status);
-        $transition = $stateContext->approve($reviewer->id, $cleanRemarks);
-
-        $updated = DB::transaction(function () use ($replacementRequest, $transition): ClassReplacementRequest {
+        $updated = DB::transaction(function () use ($replacementRequest, $reviewer, $cleanRemarks): ClassReplacementRequest {
+            $replacementRequest = ClassReplacementRequest::query()->lockForUpdate()->findOrFail($replacementRequest->id);
+            $transition = RequestStateContext::fromStatus($replacementRequest->status)->approve($reviewer->id, $cleanRemarks);
             $replacementRequest->loadMissing('classSession.timetableSlot');
             $originalSession = $replacementRequest->classSession;
             $replacementSessionId = $replacementRequest->replacement_session_id;
@@ -415,7 +414,7 @@ class ClassReplacementManagementService
     }
 
     /**
-     * Reject a pending ClassReplacementRequest via State Pattern and notify the requesting tutor.
+     * Reject a pending ClassReplacementRequest via State Pattern and notify the requesting tutor and enrolled students.
      */
     public function rejectReplacementRequest(
         ClassReplacementRequest $replacementRequest,
@@ -429,28 +428,30 @@ class ClassReplacementManagementService
             ]);
         }
 
-        $stateContext = RequestStateContext::fromStatus($replacementRequest->status);
-        $transition = $stateContext->reject($reviewer->id, $cleanRemarks);
+        $updated = DB::transaction(function () use ($replacementRequest, $reviewer, $cleanRemarks): ClassReplacementRequest {
+            $replacementRequest = ClassReplacementRequest::query()->lockForUpdate()->findOrFail($replacementRequest->id);
+            $transition = RequestStateContext::fromStatus($replacementRequest->status)->reject($reviewer->id, $cleanRemarks);
 
-        $metadata = is_array($replacementRequest->metadata) ? $replacementRequest->metadata : [];
-        $metadata['state_transition'] = $transition->toArray();
+            $metadata = is_array($replacementRequest->metadata) ? $replacementRequest->metadata : [];
+            $metadata['state_transition'] = $transition->toArray();
 
-        $replacementRequest->update([
-            'status' => $transition->newStatus,
-            'reviewed_by_user_id' => $transition->reviewedByUserId,
-            'review_remarks' => $transition->remarks,
-            'reviewed_at' => $transition->transitionedAt,
-            'metadata' => $metadata,
-        ]);
+            $replacementRequest->update([
+                'status' => $transition->newStatus,
+                'reviewed_by_user_id' => $transition->reviewedByUserId,
+                'review_remarks' => $transition->remarks,
+                'reviewed_at' => $transition->transitionedAt,
+                'metadata' => $metadata,
+            ]);
 
-        $updated = $replacementRequest->fresh([
-            'classSession',
-            'replacementSession',
-            'tutor.user',
-            'courseOffering.course',
-            'proposedVenue',
-            'reviewer',
-        ]);
+            return $replacementRequest->fresh([
+                'classSession',
+                'replacementSession',
+                'tutor.user',
+                'courseOffering.course',
+                'proposedVenue',
+                'reviewer',
+            ]);
+        });
 
         $this->dispatchReplacementDecisionNotification($updated, 'rejected');
 
@@ -530,6 +531,13 @@ class ClassReplacementManagementService
         ClassReplacementRequest $replacementRequest,
         string $decision
     ): void {
+        $this->notificationService->notifyEnrolledStudentsOfReplacement(
+            $replacementRequest->classSession,
+            $decision === 'approved' ? $replacementRequest->replacementSession : null,
+            $replacementRequest->reference_code,
+            $replacementRequest->id,
+        );
+
         $tutor = $replacementRequest->tutor;
         $tutor?->loadMissing('user');
         $recipientUser = $tutor?->user;

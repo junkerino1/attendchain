@@ -19,6 +19,7 @@ use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\NotificationRecord;
 use App\Models\Student;
+use App\Models\Tutor;
 use App\Models\User;
 use App\Patterns\State\RequestStateContext;
 use App\DTOs\AnalyticsFilter;
@@ -378,7 +379,7 @@ class LeaveManagementService
 
     /**
      * Approve a pending LeaveRequest via State Pattern, commit quota usage, sync with Module 2 Attendance,
-     * and dispatch Module 5 notifications to the student and linked parents.
+     * and dispatch Module 5 notifications to the student, linked parents, and affected tutors.
      */
     public function approveLeaveRequest(
         LeaveRequest $leaveRequest,
@@ -389,10 +390,9 @@ class LeaveManagementService
             ? $this->sanitizer->sanitizeText($remarks, 1000)
             : 'Approved by Faculty Admin.';
 
-        $stateContext = RequestStateContext::fromStatus($leaveRequest->status);
-        $transition = $stateContext->approve($reviewer->id, $cleanRemarks);
-
-        $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
+        $updatedLeave = DB::transaction(function () use ($leaveRequest, $reviewer, $cleanRemarks): LeaveRequest {
+            $leaveRequest = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            $transition = RequestStateContext::fromStatus($leaveRequest->status)->approve($reviewer->id, $cleanRemarks);
             if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
                 $quota = LeaveQuota::resolveOrCreateForStudent(
                     $leaveRequest->student_id,
@@ -434,7 +434,7 @@ class LeaveManagementService
 
     /**
      * Reject a pending LeaveRequest via State Pattern, release reserved pending quota days,
-     * and notify the student and linked parents.
+     * and notify the student, linked parents, and affected tutors.
      */
     public function rejectLeaveRequest(
         LeaveRequest $leaveRequest,
@@ -448,10 +448,9 @@ class LeaveManagementService
             ]);
         }
 
-        $stateContext = RequestStateContext::fromStatus($leaveRequest->status);
-        $transition = $stateContext->reject($reviewer->id, $cleanRemarks);
-
-        $updatedLeave = DB::transaction(function () use ($leaveRequest, $transition): LeaveRequest {
+        $updatedLeave = DB::transaction(function () use ($leaveRequest, $reviewer, $cleanRemarks): LeaveRequest {
+            $leaveRequest = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            $transition = RequestStateContext::fromStatus($leaveRequest->status)->reject($reviewer->id, $cleanRemarks);
             if ($this->usesGeneralQuotaPool($leaveRequest->leave_type)) {
                 $quota = LeaveQuota::resolveOrCreateForStudent(
                     $leaveRequest->student_id,
@@ -848,6 +847,42 @@ class LeaveManagementService
                 academicTermId: $leaveRequest->academic_term_id,
                 leaveRequestId: $leaveRequest->id,
                 metadata: array_merge($metadata, ['audience' => 'parent']),
+            );
+        }
+
+        $this->notifyAffectedTutors($leaveRequest, $student, $decision);
+    }
+
+    private function notifyAffectedTutors(LeaveRequest $leaveRequest, Student $student, string $decision): void
+    {
+        $tutors = Tutor::query()->with('user')
+            ->whereHas('classes', function ($class) use ($leaveRequest, $student): void {
+                $class->whereHas('courseOffering', fn ($offering) => $offering->where('academic_term_id', $leaveRequest->academic_term_id))
+                    ->whereHas('academicGroups.students', fn ($students) => $students->whereKey($student->id)
+                        ->where('student_group.academic_term_id', $leaveRequest->academic_term_id))
+                    ->when($leaveRequest->course_offering_id, fn ($query, $offeringId) => $query->where('course_offering_id', $offeringId))
+                    ->whereHas('timetableSlots', function ($slot) use ($leaveRequest): void {
+                        $slot->whereHas('timetable', fn ($timetable) => $timetable->where('status', 'published'))
+                            ->whereHas('classSessions', fn ($sessions) => $sessions->where('status', '!=', 'cancelled')
+                                ->whereDate('session_date', '>=', $leaveRequest->start_date->toDateString())
+                                ->whereDate('session_date', '<=', $leaveRequest->end_date->toDateString())
+                                ->when($leaveRequest->class_session_id, fn ($query, $id) => $query->whereKey($id)));
+                    });
+            })->get();
+
+        foreach ($tutors->pluck('user')->filter()->unique('id') as $user) {
+            $this->notificationService->dispatchToUser(
+                recipient: $user,
+                eventType: NotificationRecord::EVENT_LEAVE_DECISION,
+                subject: 'Leave Application '.ucfirst($decision).' for '.$student->name,
+                message: sprintf('%s (%s) has a leave application %s from %s to %s. Reference %s.',
+                    $student->name, $student->student_number, $decision,
+                    $leaveRequest->start_date->toDateString(), $leaveRequest->end_date->toDateString(), $leaveRequest->reference_code),
+                studentId: $student->id,
+                courseOfferingId: $leaveRequest->course_offering_id,
+                academicTermId: $leaveRequest->academic_term_id,
+                leaveRequestId: $leaveRequest->id,
+                metadata: ['reference_code' => $leaveRequest->reference_code, 'decision' => $decision, 'audience' => 'tutor'],
             );
         }
     }
