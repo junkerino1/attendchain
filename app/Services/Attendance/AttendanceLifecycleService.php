@@ -347,7 +347,7 @@ class AttendanceLifecycleService
             if ($recordId !== null || $selection !== null) {
                 abort_unless($window->suspended_at === null
                     && ($window->first_opened_at !== null || $window->finalized_at !== null)
-                    && CarbonImmutable::now('UTC')->gte($window->scheduled_starts_at)
+                    && CarbonImmutable::now('UTC')->gte($window->scheduled_starts_at->subMinutes(15))
                     && in_array($this->attendance->availability($current, $window), ['open', 'expired', 'closed'], true), 409,
                     'Selected verification requires an active or finalised attendance session.');
             } else {

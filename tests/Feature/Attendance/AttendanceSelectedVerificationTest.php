@@ -161,6 +161,8 @@ class AttendanceSelectedVerificationTest extends \Illuminate\Foundation\Testing\
 
     public function test_tutor_can_verify_a_checked_in_student_from_an_open_session_roster(): void
     {
+        // The QR attendance window may legitimately open before the academic class starts.
+        CarbonImmutable::setTestNow('2026-12-06 01:50:00 UTC');
         $peer = $this->user('student');
         $peerId = $this->row('students', ['user_id' => $peer->id, 'cohort_id' => $this->student->student->cohort_id, 'student_number' => 'ACTIVE-PEER']);
         $this->row('student_group', ['student_id' => $peerId, 'academic_group_id' => $this->groupId, 'academic_term_id' => $this->termId]);

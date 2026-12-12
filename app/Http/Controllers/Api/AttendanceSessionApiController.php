@@ -169,7 +169,7 @@ class AttendanceSessionApiController extends Controller
                 'finalize' => $valid && $manage && $inPeriod && $ended && $window !== null && $window->first_opened_at === null && $window->finalized_at === null,
                 'verify' => $valid && $manage && $window !== null && $window->suspended_at === null
                     && ($window->first_opened_at !== null || $window->finalized_at !== null)
-                    && $schedule !== null && $now->gte($schedule['starts_at']) && in_array($state, ['open', 'expired', 'closed'], true),
+                    && $schedule !== null && $now->gte($schedule['earliest_open_at']) && in_array($state, ['open', 'expired', 'closed'], true),
                 'correct' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'cancel' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'credentials' => $valid && $manage && $state === 'open',
