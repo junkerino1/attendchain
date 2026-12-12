@@ -36,7 +36,7 @@ class GoogleLoginController extends Controller
         [$user, $token] = DB::transaction(function () use ($claims, $email, $domain, $jwt): array {
             // Stable Google identity wins; only pre-provisioned emails can link on first login.
             $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
-                ?? User::where('email', $email)->lockForUpdate()->first();
+                ?? User::whereRaw('LOWER(email) = ?', [$email])->lockForUpdate()->first();
             abort_unless($user && $user->getRawOriginal('status') === UserStatus::Active->value
                 && UserRole::tryFrom((string) $user->getRawOriginal('role')) !== null
                 && ($user->google_sub === null || $user->google_sub === $claims->sub),
@@ -46,8 +46,8 @@ class GoogleLoginController extends Controller
             $allowed = match ($user->role) {
                 UserRole::Student => $domain === 'student.tarc.edu.my' && $hosted === config('services.google.student_hosted_domain'),
                 UserRole::Tutor, UserRole::Admin => $domain === 'tarc.edu.my' && $hosted === config('services.google.staff_hosted_domain'),
-                // For other parent email providers, pre-link the verified Google subject.
-                UserRole::Parent => $user->google_sub !== null || $domain === 'gmail.com' || (is_string($hosted) && $hosted !== ''),
+                // Any pre-provisioned parent email verified by Google (Gmail, Yahoo, Outlook, custom domains, etc.) is allowed.
+                UserRole::Parent => true,
                 default => false,
             };
             abort_unless($allowed, 403, 'This Google account does not meet the sign-in requirements.');
