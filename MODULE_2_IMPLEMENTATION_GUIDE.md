@@ -2,6 +2,8 @@
 
 Author: LIM SHEREEN (2509846)  
 Module: M2 — Attendance Recording & Verification  
+Local startup: use `php artisan attendance:serve` to start the backend and configured Module 3/4 provider listeners together. Closure requires the approved-leave provider; an unavailable provider returns the safe `503 / APPROVED_LEAVE_UNAVAILABLE` message and leaves unresolved attendance unchanged. The existing React portal remains in AttendChain's `Frontend` worktree.
+
 Current status: Shared PIN guard deployment completed in batch 12. M2 check-in returns contextual business error codes and safe messages; the operational localhost API returned 422 / NO_ACTIVE_SESSION for the named student. The segmented PIN UI retains its design, and only genuinely uncertain submissions show the uncertain-outcome warning and history action. Phase 8 shared-data quality review also completed: existing synthetic history was preserved, eight unsupported demonstration windows were withdrawn using the supported lifecycle, and no new attendance was inserted because current and future term previews contained no safely eligible missing sessions. The contextual classification section below records the current behavior and evidence.
 
 This is the single master learning, technical-reference and viva document for M2. Keep this file updated in later phases instead of adding separate personal guides or phase reports. Examples are illustrative unless explicitly described as test fixtures.

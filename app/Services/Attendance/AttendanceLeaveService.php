@@ -60,7 +60,9 @@ class AttendanceLeaveService
         if (! config('attendance.leave_http_enabled', true)) {
             return null;
         }
-        abort_unless(DB::transactionLevel() === 0, 503, 'Approved leave information is temporarily unavailable.');
+        if (DB::transactionLevel() !== 0) {
+            throw new \App\Exceptions\AttendanceLeaveUnavailable;
+        }
         $snapshots = [];
         foreach ($records as $record) {
             $term = (int) ($record->academic_snapshot['academic_term_id'] ?? 0);
@@ -77,7 +79,7 @@ class AttendanceLeaveService
                     'approved_count' => count($snapshots[$key])]);
             } catch (Throwable) {
                 Log::warning('M2 finalisation deferred: approved-leave HTTP unavailable.');
-                abort(503, 'Approved leave information is temporarily unavailable. Please try again later.');
+                throw new \App\Exceptions\AttendanceLeaveUnavailable;
             }
         }
 
