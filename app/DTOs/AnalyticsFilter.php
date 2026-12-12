@@ -20,6 +20,7 @@ class AnalyticsFilter
         public readonly int $limit = 100,
         public readonly bool $scheduledCheck = false,
         public readonly ?int $studentId = null,
+        public readonly ?int $tutorId = null,
     ) {
     }
 
@@ -35,6 +36,7 @@ class AnalyticsFilter
             dateFrom: isset($data['date_from']) && $data['date_from'] !== '' ? (string) $data['date_from'] : null,
             dateTo: isset($data['date_to']) && $data['date_to'] !== '' ? (string) $data['date_to'] : null,
             thresholdOverride: isset($data['threshold']) && $data['threshold'] !== '' ? (float) $data['threshold'] : null,
+            tutorId: isset($data['tutor_id']) && $data['tutor_id'] !== '' ? (int) $data['tutor_id'] : null,
             limit: isset($data['limit']) ? max(1, min(500, (int) $data['limit'])) : 100,
         );
     }
@@ -47,6 +49,7 @@ class AnalyticsFilter
         return [
             'academic_term_id' => $this->academicTermId,
             'faculty_id' => $this->facultyId,
+            'tutor_id' => $this->tutorId,
             'course_offering_id' => $this->courseOfferingId,
             'date_from' => $this->dateFrom,
             'date_to' => $this->dateTo,

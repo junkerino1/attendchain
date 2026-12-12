@@ -19,7 +19,9 @@ class AttendanceReportRequest extends FormRequest
             }
         }
 
-        return true;
+        return ! $this->filled('tutor_id')
+            || $this->attributes->get('attendchain_internal_service') === true
+            || $this->user()?->getRawOriginal('role') === 'admin';
     }
 
     protected function prepareForValidation(): void
@@ -40,6 +42,7 @@ class AttendanceReportRequest extends FormRequest
             'academic_term_id' => ['nullable', 'integer', 'min:1'], 'course_offering_id' => ['nullable', 'integer', 'min:1'],
             'course_id' => ['nullable', 'integer', 'min:1'], 'faculty_id' => ['nullable', 'integer', 'min:1'],
             'class_id' => ['nullable', 'integer', 'min:1'],
+            'tutor_id' => ['nullable', 'integer', 'min:1'],
             'official_only' => ['nullable', 'boolean'],
             'search' => ['nullable', 'string', 'max:100'],
             'sort' => ['nullable', Rule::in(['date', 'student', 'outcome', 'verification_status'])],

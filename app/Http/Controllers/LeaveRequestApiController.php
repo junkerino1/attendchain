@@ -21,7 +21,7 @@ use App\Models\LeaveQuota;
 use App\Models\LeaveRequest;
 use App\Models\Student;
 use App\Models\Tutor;
-use App\DTOs\AnalyticsFilter;
+use App\Services\Integration\Gateways\CompositeLeaveDataGateway;
 use App\Services\Leave\LeaveManagementService;
 use App\Services\Storage\S3MediaStorageService;
 use DomainException;
@@ -291,8 +291,14 @@ class LeaveRequestApiController extends Controller
      */
     public function analyticsTrends(AnalyticsFilterRequest $request): JsonResponse
     {
-        $filter = AnalyticsFilter::fromArray($request->validated());
-        $trends = $this->leaveService->buildAnalyticsTrends($filter);
+        $filter = $request->toFilterDto();
+        $trends = $filter->tutorId === null
+            ? $this->leaveService->buildAnalyticsTrends($filter)
+            : app(CompositeLeaveDataGateway::class)->buildTutorScopedTrends(
+                $filter,
+                $filter->tutorId,
+                $request->user()?->admin?->faculty_id ?? (int) $request->validated('reporting_faculty_id'),
+            );
 
         return response()->json(array_merge(['status' => 'ok'], $trends));
     }

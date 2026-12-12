@@ -1910,6 +1910,7 @@ class AttendChainOpenApiBuilder
             $this->queryParam('academic_term_id', 'integer', 'Filter by academic term ID', false),
             $this->queryParam('faculty_id', 'integer', 'Filter by faculty ID', false),
             $this->queryParam('course_offering_id', 'integer', 'Filter by course offering ID', false),
+            $this->queryParam('tutor_id', 'integer', 'Faculty admin only. Filters the report or CSV to classes taught by the selected tutor in the admin’s faculty.', false),
             $this->queryParam('date_from', 'string', 'Start date (`YYYY-MM-DD`)', false, null, null, 'date'),
             $this->queryParam('date_to', 'string', 'End date (`YYYY-MM-DD`, >= `date_from`)', false, null, null, 'date'),
             $this->queryParam('threshold', 'number', 'Optional minimum attendance percentage override (0-100)', false),

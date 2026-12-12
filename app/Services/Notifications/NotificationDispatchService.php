@@ -15,6 +15,7 @@ use App\Mail\AttendChainAlertMail;
 use App\Models\AcademicTerm;
 use App\Models\AnalyticsAlertPolicy;
 use App\Models\CourseOffering;
+use App\Models\ClassSession;
 use App\Models\LowAttendanceAlertLog;
 use App\Models\NotificationRecord;
 use App\Models\Student;
@@ -77,6 +78,44 @@ class NotificationDispatchService
         $subjectInstance->notify($event);
 
         return $event->notificationRecord->fresh();
+    }
+
+    public function notifyEnrolledStudentsOfReplacement(
+        ClassSession $originalSession,
+        ?ClassSession $replacementSession,
+        string $reference,
+        ?int $classReplacementRequestId = null,
+    ): void {
+        $class = $originalSession->timetableSlot->class;
+        $offering = $class->courseOffering;
+        $courseCode = $offering->course->code;
+        $decision = $replacementSession === null ? 'rejected' : 'approved';
+        $subject = 'Class Replacement '.ucfirst($decision)." for {$courseCode}";
+        $message = $replacementSession === null
+            ? "Replacement request {$reference} for {$courseCode} was rejected. Check your timetable for the current schedule."
+            : sprintf('Replacement for %s (%s) is scheduled for %s to %s at %s. Reference %s.',
+                $courseCode, $class->class_code, $replacementSession->starts_at->format('d M Y H:i'),
+                $replacementSession->ends_at->format('H:i'), $replacementSession->venue?->code ?? 'TBA', $reference);
+
+        $students = Student::query()->with('user')->whereNotNull('user_id')
+            ->whereHas('academicGroups', fn ($group) => $group
+                ->where('student_group.academic_term_id', $offering->academic_term_id)
+                ->whereHas('classes', fn ($classes) => $classes->whereKey($class->id)))
+            ->get()->unique('user_id');
+
+        foreach ($students as $student) {
+            $this->dispatchToUser(
+                recipient: $student->user,
+                eventType: NotificationRecord::EVENT_REPLACEMENT_DECISION,
+                subject: $subject,
+                message: $message,
+                studentId: $student->id,
+                courseOfferingId: $offering->id,
+                academicTermId: $offering->academic_term_id,
+                classReplacementRequestId: $classReplacementRequestId,
+                metadata: ['reference_code' => $reference, 'decision' => $decision, 'audience' => 'student'],
+            );
+        }
     }
 
     /**

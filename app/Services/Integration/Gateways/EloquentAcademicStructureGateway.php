@@ -16,6 +16,7 @@ use App\Models\CourseOffering;
 use App\Models\Faculty;
 use App\Models\Student;
 use App\Models\TeachingClass;
+use App\Models\Tutor;
 use App\Services\Integration\AttendChainApiProxy;
 use Illuminate\Support\Collection;
 
@@ -56,7 +57,18 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
             $faculties = $faculties->where('id', request()->user()->tutor?->faculty_id)->values();
         }
 
+        $facultyId = request()->user()?->admin?->faculty_id;
+        $tutors = $facultyId === null ? [] : Tutor::query()
+            ->teachingInFaculty($facultyId)
+            ->with('user:id,name')
+            ->get()
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->map(fn (Tutor $tutor) => ['id' => $tutor->id, 'name' => $tutor->name])
+            ->values()
+            ->all();
+
         return [
+            'tutors' => $tutors,
             'terms' => $terms,
             'faculties' => $faculties,
             'course_offerings' => $courseOfferings,
@@ -65,7 +77,7 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
 
     public function getEnrollmentRows(AnalyticsFilter $filter): Collection
     {
-        if ($this->apiProxy->isModuleHttpEnabled('course_timetable') && request()->user()?->getRawOriginal('role') !== 'tutor') {
+        if ($filter->tutorId === null && $this->apiProxy->isModuleHttpEnabled('course_timetable') && request()->user()?->getRawOriginal('role') !== 'tutor') {
             $remote = $this->apiProxy->get('course_timetable', 'overview', $filter->toArray());
             if (is_array($remote) && isset($remote['enrollments']) && is_array($remote['enrollments'])) {
                 $this->lastSource = 'module1_api';
@@ -113,6 +125,10 @@ class EloquentAcademicStructureGateway implements AcademicStructureGatewayInterf
         $actor = request()->user();
         if ($actor && $actor->getRawOriginal('role') === 'tutor') {
             $query->where('tutor_id', $actor->tutor?->id ?? 0);
+        }
+        if ($filter->tutorId !== null) {
+            $query->where('tutor_id', $filter->tutorId)
+                ->whereHas('courseOffering.course', fn ($course) => $course->where('faculty_id', $actor->admin->faculty_id));
         }
         $teachingClasses = $query->get();
         $rows = collect();

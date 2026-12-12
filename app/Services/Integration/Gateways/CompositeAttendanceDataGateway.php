@@ -12,6 +12,7 @@ use App\Contracts\Integration\AcademicStructureGatewayInterface;
 use App\Contracts\Integration\AttendanceDataGatewayInterface;
 use App\DTOs\AnalyticsFilter;
 use App\Models\Student;
+use App\Models\TeachingClass;
 use App\Services\Attendance\AttendanceReportingService;
 use App\Services\Integration\AttendChainApiProxy;
 use Illuminate\Support\Facades\Schema;
@@ -56,6 +57,12 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
                 abort_unless($facultyId !== null, 403);
                 $offerings = \App\Models\CourseOffering::whereHas('course', fn ($q) => $q->where('faculty_id', $facultyId))->pluck('id')->flip();
                 $rows = $rows->filter(fn ($row) => $offerings->has($row['course_offering_id'] ?? 0));
+            }
+            if ($filter->tutorId !== null && $this->apiProxy->isModuleHttpEnabled('attendance')) {
+                $allowedClasses = TeachingClass::query()->where('tutor_id', $filter->tutorId)
+                    ->whereHas('courseOffering.course', fn ($course) => $course->where('faculty_id', $actor->admin->faculty_id))
+                    ->pluck('id')->flip();
+                $rows = $rows->filter(fn ($row) => $allowedClasses->has($row['class_id'] ?? 0));
             }
             if ($actor?->getRawOriginal('role') === 'tutor') {
                 $allowed = $enrollmentRows->mapWithKeys(fn ($row) => [$row['class_id'].':'.$row['student_id'] => true]);
