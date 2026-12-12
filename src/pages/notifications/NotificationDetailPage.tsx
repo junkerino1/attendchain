@@ -5,6 +5,7 @@ import { Page } from '../../components/layout/Page';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Card } from '../../components/common/Card';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { EmptyState } from '../../components/common/Primitives';
 import { useRole } from '../../context/RoleContext';
 import { api } from '../../services/api';
@@ -71,7 +72,7 @@ export function NotificationDetailPage() {
   return <AppLayout heading="Notification">
     <Page title={detail?.item.category ?? 'Notification'}
       actions={<Button href="/notifications" variant="secondary">Back to notifications</Button>}>
-      {!current ? <p role="status" className="t-callout text-ink-2">Loading notification…</p>
+      {!current ? <Card><LoadingIndicator compact label="Loading notification…" /></Card>
         : !detail ? <Card><EmptyState title="Notification unavailable" message={current.error} /></Card>
         : <>
           <Card title={detail.item.title} subtitle={detail.item.timestamp} actions={detail.item.status &&

@@ -105,7 +105,7 @@ export const TimetableDetailsPage: React.FC = () => {
     <Page title={data ? `Term ${formatTermCode(data.term)} · Version ${data.version}` : 'Timetable version'} width="full" back={{ to: '/admin/timetable', label: 'Timetables' }}
       titleExtra={data && <TimetableStateTag state={data.state} />}
       actions={<>
-        <Button icon={<ReloadOutlined />} disabled={loading || lockingSlotIds.size > 0} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
+        <Button icon={<ReloadOutlined />} loading={loading} disabled={lockingSlotIds.size > 0} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
         <Button icon={<PrinterOutlined />} loading={printing} disabled={loading || !selected || !slots.length} onClick={() => void handlePrint()}>Print</Button>
         <Button type="primary" disabled={!data || loading || lockingSlotIds.size > 0} onClick={() => setEditing(true)}>Change status</Button>
       </>}>

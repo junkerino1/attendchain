@@ -7,6 +7,7 @@ import { Bar, Line } from 'react-chartjs-2';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { SelectField, TextField } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { EmptyState } from '../../components/common/Primitives';
 import { useTheme } from '../../context/ThemeContext';
 import { api } from '../../services/api';
@@ -162,10 +163,10 @@ export function AttendanceTrendCard({ scope, term }: { scope: Scope; term?: { st
         </SelectField>
         <TextField label="From" type="date" required value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })} />
         <TextField label="To" type="date" required value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })} />
-        <Button type="submit" variant="secondary">Apply dates</Button>
+        <Button type="submit" variant="secondary" loading={!current}>Apply dates</Button>
       </form>
       {rangeError && <p role="alert" className="t-callout text-attention">{rangeError}</p>}
-      {!current ? <p role="status" className="t-callout text-ink-2">Loading verified attendance…</p>
+      {!current ? <LoadingIndicator compact label="Loading verified attendance…" />
         : current.error ? <EmptyState title="Attendance trend unavailable" message={current.error} />
         : !hasAttendance ? <EmptyState title="No verified attendance" message="Choose another date range or class." />
         : <>

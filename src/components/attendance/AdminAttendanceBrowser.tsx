@@ -6,6 +6,7 @@ import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
 import { formatTermCode } from '../../config/academic';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../common/LoadingIndicator';
 import { Modal } from '../common/Modal';
 import { SelectField, TextField } from '../common/Field';
 import { HistoryDialog, Notice, Pager, Status, time } from './AttendanceCommon';
@@ -89,6 +90,7 @@ export function AdminAttendanceBrowser({ mode }: { mode: AdminAttendanceMode }) 
   const title = sessionId ? 'Session attendance' : recordsView ? 'Attendance records' : sessionsView ? 'Weekly class sessions' : kind === 'courses' ? 'Courses' : kind === 'classes' ? 'Classes' : kind === 'tutors' ? 'Tutors' : 'Students';
   const selected = [params.get('student_name'), params.get('tutor_name'), params.get('course_name'), params.get('class_name')].filter(Boolean).join(' / ');
   const active = recordsView ? records : sessionsView ? sessions : directory;
+  const hasActiveData = recordsView ? Boolean(records.data) : sessionsView ? Boolean(sessions.data) : Boolean(directory.data);
   const empty = recordsView ? records.data?.records.length === 0 : sessionsView ? sessions.data?.sessions.length === 0 : directory.data?.items.length === 0;
   const setPage = (value: number) => { const next = new URLSearchParams(params); next.set('page', String(value)); setParams(next); };
   const recordWeek = (date?: string) => weeks.find(w => date && date.slice(0, 10) >= w.from && date.slice(0, 10) <= w.to)?.week;
@@ -105,28 +107,30 @@ export function AdminAttendanceBrowser({ mode }: { mode: AdminAttendanceMode }) 
         <option value="">All tutors</option>{facets.data?.tutors.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
       </SelectField>
     </div></Card>
-    {metadata.loading && !metadata.data && <Notice>Loading academic terms...</Notice>}
+    {metadata.loading && !metadata.data && <LoadingIndicator compact label="Loading academic terms…" />}
     {metadata.error && <Notice error>{metadata.error}</Notice>}
     {facets.error && <Notice error>{facets.error}</Notice>}
     {metadata.data && !valid && <Notice>{term ? 'Choose a week within this semester.' : 'No authorised academic term is available for this selection.'}</Notice>}
     {(studentId || classId || sessionId || (mode === 'tutors' && tutorId)) && <div className="flex flex-wrap items-center gap-3"><Button variant="secondary" onClick={back}>Back</Button><p className="text-sm text-ink-2">{selected}</p></div>}
-    {valid && sessionId > 0 ? <FacultySessions detailsOnly /> : valid && <Card title={title} subtitle={recordsView || sessionsView ? undefined : 'Choose an entry to view its attendance details.'} actions={<Button variant="secondary" onClick={active.reload} disabled={active.loading}>Refresh</Button>}>
+    {valid && sessionId > 0 ? <FacultySessions detailsOnly /> : valid && <Card title={title} subtitle={recordsView || sessionsView ? undefined : 'Choose an entry to view its attendance details.'} actions={<Button variant="secondary" onClick={active.reload} loading={active.loading} disabled={active.loading}>Refresh</Button>}>
       {!recordsView && !sessionsView && <TextField label={`Find ${kind}`} value={search} maxLength={100} onChange={e => { const next = new URLSearchParams(params); next.set('search', e.target.value); next.delete('page'); setParams(next); }} />}
-      {active.loading && <Notice>Loading {title.toLowerCase()}...</Notice>}{active.error && <Notice error>{active.error}</Notice>}
+      {active.loading && !hasActiveData && <LoadingIndicator compact label={`Loading ${title.toLowerCase()}…`} />}{active.error && <Notice error>{active.error}</Notice>}
       {!active.loading && !active.error && empty && <Notice>No {title.toLowerCase()} match this selection{week ? ` in Week ${week.week}` : ''}.</Notice>}
-      {!recordsView && !sessionsView && !directory.loading && <BrowseTable columns={kind === 'classes' ? ['Class', 'Subject', 'Course and tutor'] : kind === 'students' ? ['Student', 'Student ID'] : kind === 'tutors' ? ['Tutor', 'Staff ID'] : ['Course', 'Course code']} rows={(directory.data?.items ?? []).map(item => ({ id: item.id,
-        cells: [item.name, <span className="font-mono">{item.code}</span>, ...(kind === 'classes' ? [item.description] : [])], action: kind === 'students' ? 'View courses' : kind === 'courses' ? 'View attendance' : kind === 'tutors' ? 'View classes' : 'View sessions',
-        open: () => change({ [kind === 'students' ? 'student' : kind === 'courses' ? 'course' : kind === 'tutors' ? 'tutor' : 'class']: String(item.id),
-          [kind === 'students' ? 'student_name' : kind === 'courses' ? 'course_name' : kind === 'tutors' ? 'tutor_name' : 'class_name']: `${item.code} ${item.name}` }),
-      }))} />}
-      {sessionsView && !sessions.loading && <BrowseTable columns={['Week', 'Class date (Malaysia)', 'Class', 'Attendance', 'Verification']} rows={(sessions.data?.sessions ?? []).map(s => ({ id: s.session_id,
-        cells: [`Week ${s.academic_week}`, time(s.starts_at), `${s.course_code} / ${s.class_code}`, <Status value={s.attendance_status} />, <Status value={s.verification_status} />],
-        action: 'View roster', open: () => change({ session: String(s.session_id) }),
-      }))} />}
-      {recordsView && !records.loading && <BrowseTable columns={['Week', 'Class date (Malaysia)', 'Class', 'Attendance', 'Verification']} rows={(records.data?.records ?? []).map(r => ({ id: r.id,
-        cells: [recordWeek(r.session_date) ? `Week ${recordWeek(r.session_date)}` : '--', time(r.starts_at), r.class_code, <Status value={r.outcome} />, <Status value={r.outcome === 'excused' ? 'not_required' : r.verification_status} />],
-        action: 'Details', open: () => setRecord(r),
-      }))} />}
+      {hasActiveData && <LoadingOverlay spinning={active.loading} label={`Loading ${title.toLowerCase()}…`}>
+        {!recordsView && !sessionsView && directory.data && <BrowseTable columns={kind === 'classes' ? ['Class', 'Subject', 'Course and tutor'] : kind === 'students' ? ['Student', 'Student ID'] : kind === 'tutors' ? ['Tutor', 'Staff ID'] : ['Course', 'Course code']} rows={directory.data.items.map(item => ({ id: item.id,
+          cells: [item.name, <span className="font-mono">{item.code}</span>, ...(kind === 'classes' ? [item.description] : [])], action: kind === 'students' ? 'View courses' : kind === 'courses' ? 'View attendance' : kind === 'tutors' ? 'View classes' : 'View sessions',
+          open: () => change({ [kind === 'students' ? 'student' : kind === 'courses' ? 'course' : kind === 'tutors' ? 'tutor' : 'class']: String(item.id),
+            [kind === 'students' ? 'student_name' : kind === 'courses' ? 'course_name' : kind === 'tutors' ? 'tutor_name' : 'class_name']: `${item.code} ${item.name}` }),
+        }))} />}
+        {sessionsView && sessions.data && <BrowseTable columns={['Week', 'Class date (Malaysia)', 'Class', 'Attendance', 'Verification']} rows={sessions.data.sessions.map(s => ({ id: s.session_id,
+          cells: [`Week ${s.academic_week}`, time(s.starts_at), `${s.course_code} / ${s.class_code}`, <Status value={s.attendance_status} />, <Status value={s.verification_status} />],
+          action: 'View roster', open: () => change({ session: String(s.session_id) }),
+        }))} />}
+        {recordsView && records.data && <BrowseTable columns={['Week', 'Class date (Malaysia)', 'Class', 'Attendance', 'Verification']} rows={records.data.records.map(r => ({ id: r.id,
+          cells: [recordWeek(r.session_date) ? `Week ${recordWeek(r.session_date)}` : '--', time(r.starts_at), r.class_code, <Status value={r.outcome} />, <Status value={r.outcome === 'excused' ? 'not_required' : r.verification_status} />],
+          action: 'Details', open: () => setRecord(r),
+        }))} />}
+      </LoadingOverlay>}
       <Pager pagination={recordsView ? records.data?.pagination : sessionsView ? sessions.data?.pagination : directory.data?.pagination} busy={active.loading} onPage={setPage} />
     </Card>}
     {record && <Modal isOpen onClose={() => setRecord(null)} title="Attendance details"><div className="space-y-3 text-sm">

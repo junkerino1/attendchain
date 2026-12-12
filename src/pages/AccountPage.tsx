@@ -32,6 +32,7 @@ import {
 } from '@ant-design/icons';
 import { AppLayout } from '../components/layout/AppLayout';
 import { Page } from '../components/layout/Page';
+import { LoadingOverlay } from '../components/common/LoadingIndicator';
 import { useTheme } from '../context/ThemeContext';
 import {
   AUTH_CHANGED,
@@ -393,7 +394,7 @@ export const AccountPage: React.FC = () => {
           />
         )}
 
-        {loading ? (
+        {loading && !profile ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7">
               <Card variant="outlined">
@@ -407,6 +408,7 @@ export const AccountPage: React.FC = () => {
             </div>
           </div>
         ) : profile ? (
+          <LoadingOverlay spinning={loading} label="Refreshing profile…">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: Profile & Institutional Identity */}
             <div className="lg:col-span-7">
@@ -449,7 +451,7 @@ export const AccountPage: React.FC = () => {
                         {formatRoleLabel(profile.role || profile.raw_role)}
                       </Tag>
                       <Tag
-                        variant="filled"
+                        variant="outlined"
                         color={statusMeta.color}
                         className="!m-0 !text-[12px]"
                       >
@@ -623,7 +625,7 @@ export const AccountPage: React.FC = () => {
                     {profile.has_api_token ? (
                       <Tag
                         color="success"
-                        variant="filled"
+                        variant="outlined"
                         icon={<CheckCircleOutlined />}
                         className="!m-0 !text-[12px]"
                       >
@@ -698,6 +700,7 @@ export const AccountPage: React.FC = () => {
               </Card>
             </div>
           </div>
+          </LoadingOverlay>
         ) : null}
 
         <Modal

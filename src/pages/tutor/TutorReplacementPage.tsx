@@ -5,6 +5,7 @@ import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { WithdrawConfirmModal } from '../../components/leave/WithdrawConfirmModal';
 import { api } from '../../services/api';
@@ -67,7 +68,7 @@ export const TutorReplacementPage: React.FC = () => {
       >
         <Card padding="p-0">
           {loading && replacements.length === 0 ? (
-            <div className="p-6 t-callout text-ink-3">Loading replacement requests…</div>
+            <LoadingIndicator compact label="Loading replacement requests…" />
           ) : replacements.length === 0 ? (
             <EmptyState
               title="No replacement requests"
@@ -79,7 +80,7 @@ export const TutorReplacementPage: React.FC = () => {
               }
             />
           ) : (
-            <>
+            <LoadingOverlay spinning={loading} label="Loading replacement requests…">
               <div className="md:hidden divide-y divide-line">
                 {replacements.map((rep) => (
                   <div key={rep.id} className="p-4 space-y-3">
@@ -123,6 +124,7 @@ export const TutorReplacementPage: React.FC = () => {
                         variant="secondary"
                         size="sm"
                         className="w-full"
+                        loading={busyId === rep.id}
                         disabled={busyId === rep.id}
                         onClick={() => setConfirmRep(rep)}
                       >
@@ -190,6 +192,7 @@ export const TutorReplacementPage: React.FC = () => {
                           <Button
                             variant="secondary"
                             size="sm"
+                            loading={busyId === rep.id}
                             disabled={busyId === rep.id}
                             onClick={() => setConfirmRep(rep)}
                           >
@@ -206,7 +209,7 @@ export const TutorReplacementPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            </>
+            </LoadingOverlay>
           )}
         </Card>
       </Page>

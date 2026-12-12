@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { IScannerControls } from '@zxing/browser';
 import { Button } from '../common/Button';
+import { LoadingOverlay } from '../common/LoadingIndicator';
 import { Notice } from './AttendanceCommon';
 
 export function AttendanceCamera({
@@ -116,15 +117,17 @@ export function AttendanceCamera({
 
   return (
     <div className="space-y-3">
-      <video
-        ref={video}
-        aria-label="Attendance QR camera preview"
-        muted
-        playsInline
-        className={`w-full max-w-lg aspect-video bg-surface-2 rounded-lg border border-line ${active || starting ? '' : 'hidden'}`}
-      />
+      <LoadingOverlay spinning={starting} label="Starting scanner…">
+        <video
+          ref={video}
+          aria-label="Attendance QR camera preview"
+          muted
+          playsInline
+          className={`w-full max-w-lg aspect-video bg-surface-2 rounded-lg border border-line ${active || starting ? '' : 'hidden'}`}
+        />
+      </LoadingOverlay>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={disabled || starting || active} onClick={() => void start()}>
+        <Button loading={starting} disabled={disabled || starting || active} onClick={() => void start()}>
           {starting ? 'Starting scanner…' : 'Start QR camera'}
         </Button>
         {(active || starting) && (

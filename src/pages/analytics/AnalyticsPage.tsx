@@ -5,6 +5,7 @@ import { Page } from '../../components/layout/Page';
 import { StatCard } from '../../components/common/StatCard';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { PopUpSelect } from '../../components/common/PopUpSelect';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
@@ -57,9 +58,14 @@ export const AnalyticsPage: React.FC = () => {
   useEffect(() => {
     let current = true;
     setAnalytics((prev) => ({ ...prev, source: 'loading' }));
-    api.getAnalytics(activeFilters).then((a) => {
-      if (current && a && a.monthly_trend) setAnalytics(a);
-    });
+    api
+      .getAnalytics(activeFilters)
+      .then((a) => {
+        if (current && a && a.monthly_trend) setAnalytics(a);
+      })
+      .catch(() => {
+        if (current) setAnalytics((prev) => ({ ...prev, source: 'unavailable' }));
+      });
     return () => { current = false; };
   }, [activeFilters]);
 
@@ -144,7 +150,7 @@ export const AnalyticsPage: React.FC = () => {
               size="sm"
               className="w-full sm:w-auto"
               onClick={handleExportReport}
-              disabled={exporting}
+              loading={exporting}
             >
               {exporting ? 'Exporting…' : 'Export report'}
             </Button>
@@ -222,12 +228,21 @@ export const AnalyticsPage: React.FC = () => {
         )}
 
         {analytics.source === 'demo' && <Card title="Demo data" subtitle="Sample attendance data is shown." children={null} />}
-        {['loading', 'unavailable', 'empty'].includes(analytics.source ?? '') ? (
+        {analytics.source === 'loading' ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard label="Faculty turn-up rate" value="—" loading />
+              <StatCard label="Below threshold" value="—" loading />
+              <StatCard label="Pending leave / replacement" value="—" loading />
+            </div>
+            <Card>
+              <LoadingIndicator compact label="Loading analytics…" />
+            </Card>
+          </div>
+        ) : ['unavailable', 'empty'].includes(analytics.source ?? '') ? (
           <Card
             title={
-              analytics.source === 'loading'
-                ? 'Loading analytics'
-                : analytics.source === 'empty'
+              analytics.source === 'empty'
                 ? 'No attendance data'
                 : 'Attendance analytics unavailable'
             }

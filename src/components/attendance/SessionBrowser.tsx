@@ -8,6 +8,7 @@ import { malaysiaDay, sessionDateFilters } from '../../services/attendanceSessio
 import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../common/LoadingIndicator';
 import { SelectField, TextField } from '../common/Field';
 import { Notice, Pager, Status, time } from './AttendanceCommon';
 export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId }: { selected?: number; onSelect: (id: number, flagged?: boolean) => void; todayOnly?: boolean; courseId?: number }) {
@@ -25,7 +26,7 @@ export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId
   const [options, setOptions] = useState<Pick<Sessions, 'terms' | 'classes'>>({ terms: [], classes: [] });
   useEffect(() => { if (result.data) setOptions({ terms: result.data.terms, classes: result.data.classes }); }, [result.data]);
   const set = (key: string, value: string) => setFilters(f => ({ ...f, [key]: value, ...(key === 'academic_term_id' ? { academic_week: undefined, class_id: undefined, course_id: undefined } : {}), page: 1 }));
-  return <Card title={todayOnly ? "Today's classes" : "Class sessions"} subtitle={todayOnly ? `${today} - Malaysia time` : undefined} actions={<Button variant="secondary" onClick={result.reload} disabled={result.loading}>Refresh sessions</Button>}>
+  return <Card title={todayOnly ? "Today's classes" : "Class sessions"} subtitle={todayOnly ? `${today} - Malaysia time` : undefined} actions={<Button variant="secondary" onClick={result.reload} loading={result.loading} disabled={result.loading}>Refresh sessions</Button>}>
     {!todayOnly && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
       <SelectField label="Academic term" value={filters.academic_term_id ?? ''} onChange={e => set('academic_term_id', e.target.value)}><option value="">All authorised terms</option>{options.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}{t.is_current ? ` · Week ${t.current_week}` : t.current_week === 0 ? ' · Not started' : ''}</option>)}</SelectField>
       <TextField label="Academic week" type="number" min="1" max="60" disabled={!filters.academic_term_id} value={filters.academic_week ?? ''} onChange={e => set('academic_week', e.target.value)} hint="Select a term first." />
@@ -39,16 +40,18 @@ export function SessionBrowser({ selected, onSelect, todayOnly = false, courseId
       <SelectField label="Academic status" value={filters.academic_status ?? ''} onChange={e => set('academic_status', e.target.value)}><option value="">All academic statuses</option>{['scheduled', 'completed', 'cancelled', 'replacement'].map(s => <option key={s} value={s}>{s}</option>)}</SelectField>
       <SelectField label="Session order" value={filters.direction ?? 'desc'} onChange={e => set('direction', e.target.value)}><option value="desc">Latest scheduled first</option><option value="asc">Earliest scheduled first</option></SelectField>
     </div>}
-    {result.error && <Notice error>{result.error}</Notice>}{result.loading && !result.data && <Notice>Loading your authorised sessions…</Notice>}
-    <div className="space-y-3">{result.data?.sessions.map((session: Session) => <article key={session.session_id} className={`border rounded-lg p-4 ${selected === session.session_id ? 'border-ink' : 'border-line'}`}>
-      <div className="flex flex-col sm:flex-row sm:justify-between gap-3">
-        <div className="space-y-1 min-w-0"><strong className="font-mono">{session.course_code} · {session.class_code}</strong><p className="text-sm">{session.course_name}</p>
-          <p className="text-sm text-ink-2">{time(session.starts_at)} — {time(session.ends_at)} · Malaysia time</p>
-          <p className="text-sm text-ink-2">{formatTermCode(session.academic_term_code)} · Week {session.academic_week} · {session.academic_groups.map(g => g.label).join(', ')} · {session.venue_code ?? 'Venue unavailable'} · {session.tutor_name ?? 'Tutor unavailable'}</p>
-          <div className="flex flex-wrap gap-2 pt-1">{(session.attendance_counts?.flagged ?? 0) > 0 && <Button variant="secondary" onClick={() => onSelect(session.session_id, true)}>{session.attendance_counts?.flagged} flagged</Button>}<span className="text-sm">{session.class_location?.configured ? `Geofence: ${session.class_location.radius_meters} m` : "No venue GPS configured"}</span><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.replacement_for_session_id && <span className="text-sm">Replacement for #{session.replacement_for_session_id}</span>}{session.window?.is_demonstration && <span className="text-sm">Demonstration data</span>}</div>
-        </div><Button onClick={() => onSelect(session.session_id)} variant={selected === session.session_id ? 'primary' : 'secondary'}>View session #{session.session_id}</Button>
-      </div>
-    </article>)}</div>
+    {result.error && <Notice error>{result.error}</Notice>}{result.loading && !result.data && <LoadingIndicator compact label="Loading your authorised sessions…" />}
+    <LoadingOverlay spinning={result.loading && Boolean(result.data)} label="Loading sessions…">
+      <div className="space-y-3">{result.data?.sessions.map((session: Session) => <article key={session.session_id} className={`border rounded-lg p-4 ${selected === session.session_id ? 'border-ink' : 'border-line'}`}>
+        <div className="flex flex-col sm:flex-row sm:justify-between gap-3">
+          <div className="space-y-1 min-w-0"><strong className="font-mono">{session.course_code} · {session.class_code}</strong><p className="text-sm">{session.course_name}</p>
+            <p className="text-sm text-ink-2">{time(session.starts_at)} — {time(session.ends_at)} · Malaysia time</p>
+            <p className="text-sm text-ink-2">{formatTermCode(session.academic_term_code)} · Week {session.academic_week} · {session.academic_groups.map(g => g.label).join(', ')} · {session.venue_code ?? 'Venue unavailable'} · {session.tutor_name ?? 'Tutor unavailable'}</p>
+            <div className="flex flex-wrap gap-2 pt-1">{(session.attendance_counts?.flagged ?? 0) > 0 && <Button variant="secondary" onClick={() => onSelect(session.session_id, true)}>{session.attendance_counts?.flagged} flagged</Button>}<span className="text-sm">{session.class_location?.configured ? `Geofence: ${session.class_location.radius_meters} m` : "No venue GPS configured"}</span><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.replacement_for_session_id && <span className="text-sm">Replacement for #{session.replacement_for_session_id}</span>}{session.window?.is_demonstration && <span className="text-sm">Demonstration data</span>}</div>
+          </div><Button onClick={() => onSelect(session.session_id)} variant={selected === session.session_id ? 'primary' : 'secondary'}>View session #{session.session_id}</Button>
+        </div>
+      </article>)}</div>
+    </LoadingOverlay>
     {!result.loading && !result.error && result.data?.sessions.length === 0 && <div className="space-y-3">
       <Notice>{todayOnly ? hasFilters ? 'No classes match your filters for today.' : 'No classes scheduled for today.' : 'No sessions match these filters. Upcoming or ongoing sessions are never fabricated.'}</Notice>
       {todayOnly && <Button variant="secondary" href="/tutor/session/roster">Open attendance roster</Button>}

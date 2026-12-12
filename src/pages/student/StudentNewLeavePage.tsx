@@ -6,6 +6,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { TextField, SelectField, TextArea, FormActions } from '../../components/common/Field';
 import { api } from '../../services/api';
 import { LeaveFormOptions } from '../../types';
@@ -24,6 +25,7 @@ export const StudentNewLeavePage: React.FC = () => {
     course_offerings: [],
     academic_terms: [],
   });
+  const [loadingOptions, setLoadingOptions] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -39,9 +41,12 @@ export const StudentNewLeavePage: React.FC = () => {
   });
 
   useEffect(() => {
+    let active = true;
+    setLoadingOptions(true);
     api
       .getLeaveOptions()
       .then((opts) => {
+        if (!active) return;
         setOptions(opts);
         setForm((prev) => ({
           ...prev,
@@ -50,8 +55,14 @@ export const StudentNewLeavePage: React.FC = () => {
         }));
       })
       .catch((err) => {
-        showToast(err instanceof Error ? err.message : 'Failed to load leave form options.', 'error');
+        if (active) showToast(err instanceof Error ? err.message : 'Failed to load leave form options.', 'error');
+      })
+      .finally(() => {
+        if (active) setLoadingOptions(false);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -128,7 +139,8 @@ export const StudentNewLeavePage: React.FC = () => {
         width="narrow"
       >
         <Card>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <LoadingOverlay spinning={loadingOptions} label="Loading leave form options…">
+            <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <SelectField
                 label="Leave category"
@@ -240,11 +252,12 @@ export const StudentNewLeavePage: React.FC = () => {
               <Button variant="secondary" href="/student/leave">
                 Cancel
               </Button>
-              <Button variant="primary" type="submit" disabled={submitting}>
+              <Button variant="primary" type="submit" loading={submitting} disabled={loadingOptions}>
                 {submitting ? 'Submitting…' : 'Submit application'}
               </Button>
             </FormActions>
           </form>
+          </LoadingOverlay>
         </Card>
       </Page>
     </AppLayout>

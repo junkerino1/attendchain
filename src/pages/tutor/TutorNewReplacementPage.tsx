@@ -128,7 +128,7 @@ export const TutorNewReplacementPage: React.FC = () => {
   return <AppLayout heading="Propose replacement"><AcademicSurface>
     <Page title="Propose replacement class" back={{ to: '/tutor/replacements', label: 'Replacements' }}>
       <Card className="course-directory-card" styles={{ body: { padding: 0 } }}>
-        {loadingOptions ? <LoadingIndicator label="Loading assigned class sessions" /> : optionsError ? <div className="p-5"><Alert type="error" showIcon title="Could not load class sessions" description={optionsError}
+        {loadingOptions ? <LoadingIndicator compact label="Loading assigned class sessions…" /> : optionsError ? <div className="p-5"><Alert type="error" showIcon title="Could not load class sessions" description={optionsError}
           action={<Button onClick={() => setOptionsAttempt((value) => value + 1)}>Retry</Button>} /></div> : !sessions.length ? <div className="p-5"><Alert type="info" showIcon title="No assigned class sessions available" /></div> : <form onSubmit={handleSubmit} className="divide-y divide-line">
           <section aria-labelledby="original-class-heading" className="p-5 sm:p-6 space-y-5">
             <h2 id="original-class-heading" className="text-[16px] font-semibold text-ink">Original class</h2>
@@ -152,7 +152,7 @@ export const TutorNewReplacementPage: React.FC = () => {
 
           <section aria-labelledby="replacement-heading" className="p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="replacement-heading" className="text-[16px] font-semibold text-ink">Replacement</h2>
-              {validDate && <Button type="text" size="small" icon={<ReloadOutlined />} disabled={loadingAvailability || submitting} onClick={refreshAvailability}>Refresh availability</Button>}
+              {validDate && <Button type="text" size="small" icon={<ReloadOutlined />} loading={loadingAvailability} disabled={loadingAvailability || submitting} onClick={refreshAvailability}>Refresh availability</Button>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start">
               <div><label htmlFor="replacement-date" className="block text-[13px] font-medium text-ink mb-2">Replacement date</label>
@@ -173,7 +173,7 @@ export const TutorNewReplacementPage: React.FC = () => {
                   onChange={(value) => setForm((previous) => ({ ...previous, venue: value }))}
                   options={selectedTime?.venues.map((venue) => ({ value: String(venue.id), label: `${venue.code} · ${venue.venue_type.replace(/_/g, ' ')} · ${venue.capacity} seats` })) ?? []} /></div>
             </div>
-            {loadingAvailability ? <LoadingIndicator label="Searching available times and venues" /> : availabilityError ? <Alert type="error" showIcon title="Could not load availability" description={availabilityError}
+            {loadingAvailability ? <LoadingIndicator compact label="Searching available times and venues…" /> : availabilityError ? <Alert type="error" showIcon title="Could not load availability" description={availabilityError}
               action={<Button onClick={refreshAvailability}>Retry</Button>} /> : currentAvailability && !placements.length
                 ? <Alert type="info" showIcon title="No available placements" description={currentAvailability.reason || 'No available times and venues were found on the selected date.'} /> : null}
             <TextArea label="Reason for rescheduling" value={form.reason} disabled={submitting} required minLength={5} rows={3}

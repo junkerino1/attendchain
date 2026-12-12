@@ -6,6 +6,7 @@ import { StatCard } from '../../components/common/StatCard';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { Code, LinkRow } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { INITIAL_TIMETABLE_SLOTS } from '../../data/mockData';
@@ -13,17 +14,39 @@ import { TimetableSlot } from '../../types';
 
 export const TutorDashboard: React.FC = () => {
   const [session, setSession] = useState<Session | null>(null);
+  const [loadingSession, setLoadingSession] = useState(true);
+  const [loadingTimetable, setLoadingTimetable] = useState(true);
   const [slots, setSlots] = useState<TimetableSlot[]>(() =>
     INITIAL_TIMETABLE_SLOTS.filter((s) => s.tutor === 'Dr. Ooi Jun Kang')
   );
 
   useEffect(() => {
-    api.attendance.sessions({ per_page: 1, direction: 'desc' }).then(data => setSession(data.sessions[0] ?? null)).catch(() => setSession(null));
-    api.getTimetable().then(allSlots => {
-      if (Array.isArray(allSlots)) {
-        setSlots(allSlots.filter((s) => s.tutor === 'Dr. Ooi Jun Kang'));
-      }
-    });
+    let active = true;
+    setLoadingSession(true);
+    setLoadingTimetable(true);
+    api.attendance
+      .sessions({ per_page: 1, direction: 'desc' })
+      .then((data) => {
+        if (active) setSession(data.sessions[0] ?? null);
+      })
+      .catch(() => {
+        if (active) setSession(null);
+      })
+      .finally(() => {
+        if (active) setLoadingSession(false);
+      });
+    api
+      .getTimetable()
+      .then((allSlots) => {
+        if (active && Array.isArray(allSlots)) {
+          setSlots(allSlots.filter((s) => s.tutor === 'Dr. Ooi Jun Kang'));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadingTimetable(false);
+      });
+    return () => { active = false; };
   }, []);
 
   const counts = session?.attendance_counts;
@@ -41,6 +64,7 @@ export const TutorDashboard: React.FC = () => {
       >
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <StatCard
+            loading={loadingSession}
             label="Recorded attendance"
             value={counts ? `${counts.present + counts.late} / ${counts.total}` : 'Not recorded'}
             change={null}
@@ -51,6 +75,7 @@ export const TutorDashboard: React.FC = () => {
           </StatCard>
 
           <StatCard
+            loading={loadingSession}
             label="Absent in session"
             value={counts?.absent ?? '—'}
             change={counts && counts.absent > 0 ? 'Recorded absence' : null}
@@ -60,6 +85,7 @@ export const TutorDashboard: React.FC = () => {
           />
 
           <StatCard
+            loading={loadingTimetable}
             label="Weekly teaching load"
             value={`${slots.length} classes`}
             hint="12 contact hours across FOCS"
@@ -80,48 +106,50 @@ export const TutorDashboard: React.FC = () => {
             </div>
           }
         >
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Day & time</th>
-                  <th>Module</th>
-                  <th>Type</th>
-                  <th>Group</th>
-                  <th>Venue</th>
-                  <th className="text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {slots.map((s) => (
-                  <tr key={s.id}>
-                    <td>
-                      <div className="font-medium text-ink">{s.day}</div>
-                      <Code className="text-ink-2">
-                        {s.start_time} – {s.end_time}
-                      </Code>
-                    </td>
-                    <td>
-                      <Code className="font-medium text-ink">{s.course_code}</Code>
-                      <div className="t-callout text-ink-2">{s.course_name}</div>
-                    </td>
-                    <td className="text-ink-2">{s.type}</td>
-                    <td>
-                      <Code className="text-ink-2">{s.group}</Code>
-                    </td>
-                    <td>
-                      <Code className="font-medium text-ink">{s.venue}</Code>
-                    </td>
-                    <td className="text-right">
-                      <Badge variant={s.status === 'Active Today' ? 'success' : 'neutral'}>
-                        {s.status}
-                      </Badge>
-                    </td>
+          <LoadingOverlay spinning={loadingTimetable} label="Loading assigned classes…">
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Day & time</th>
+                    <th>Module</th>
+                    <th>Type</th>
+                    <th>Group</th>
+                    <th>Venue</th>
+                    <th className="text-right">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {slots.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <div className="font-medium text-ink">{s.day}</div>
+                        <Code className="text-ink-2">
+                          {s.start_time} – {s.end_time}
+                        </Code>
+                      </td>
+                      <td>
+                        <Code className="font-medium text-ink">{s.course_code}</Code>
+                        <div className="t-callout text-ink-2">{s.course_name}</div>
+                      </td>
+                      <td className="text-ink-2">{s.type}</td>
+                      <td>
+                        <Code className="text-ink-2">{s.group}</Code>
+                      </td>
+                      <td>
+                        <Code className="font-medium text-ink">{s.venue}</Code>
+                      </td>
+                      <td className="text-right">
+                        <Badge variant={s.status === 'Active Today' ? 'success' : 'neutral'}>
+                          {s.status}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </LoadingOverlay>
         </Card>
 
         <Card title="Quick actions" padding="p-0">

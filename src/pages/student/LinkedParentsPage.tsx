@@ -199,7 +199,7 @@ export const LinkedParentsPage: React.FC = () => {
       render: (status: string | null) => {
         const meta = parentStatusTag(status);
         return (
-          <Tag variant="filled" color={meta.color} className="!m-0 !text-[12px]">
+          <Tag variant="outlined" color={meta.color} className="!m-0 !text-[12px]">
             {meta.label}
           </Tag>
         );
@@ -267,7 +267,7 @@ export const LinkedParentsPage: React.FC = () => {
       render: (status: ParentInvitationStatus) => {
         const meta = invitationStatusTag(status);
         return (
-          <Tag variant="filled" color={meta.color} className="!m-0 !text-[12px]">
+          <Tag variant="outlined" color={meta.color} className="!m-0 !text-[12px]">
             {meta.label}
           </Tag>
         );

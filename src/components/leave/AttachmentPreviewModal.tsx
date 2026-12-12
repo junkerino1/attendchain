@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, FileText, X } from 'lucide-react';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
+import { LoadingIndicator } from '../common/LoadingIndicator';
 
 interface AttachmentPreviewModalProps {
   leaveId: number | null;
@@ -96,7 +97,7 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
         </div>
 
         <div className="p-4 max-h-[75vh] overflow-auto bg-canvas flex items-center justify-center min-h-[240px]">
-          {loading && <span className="t-callout text-ink-3">Loading attachment…</span>}
+          {loading && <LoadingIndicator compact label="Loading attachment…" />}
           {error && <span className="t-callout text-attention">{error}</span>}
           {!loading && !error && preview && isImage && (
             <img

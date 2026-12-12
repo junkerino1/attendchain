@@ -37,16 +37,16 @@ export const Badge: React.FC<BadgeProps> = ({
       ? 'h-5 px-1.5 text-[12px] leading-[18px]'
       : 'h-6 px-2 text-[12px] leading-[22px]';
 
-  const neutralDarkSafe =
+  const neutralStyle =
     variant === 'neutral'
-      ? 'dark:bg-fill dark:text-ink-2 dark:border-line'
+      ? 'bg-surface-2 text-ink-2 border-line-strong dark:bg-fill dark:text-ink-2 dark:border-line'
       : '';
 
   return (
     <Tag
-      variant="filled"
+      variant="outlined"
       color={TAG_COLOR[variant]}
-      className={`inline-flex items-center gap-1 rounded-[6px] font-medium whitespace-nowrap tabular-nums m-0 ${sizeClass} ${neutralDarkSafe} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-[6px] font-medium whitespace-nowrap tabular-nums m-0 ${sizeClass} ${neutralStyle} ${className}`}
       style={{ marginInlineEnd: 0, fontSize: 12, ...style }}
       {...props}
     >

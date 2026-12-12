@@ -64,7 +64,7 @@ export const CoursesPage: React.FC = () => {
               title="Could not load courses"
               description={error}
               action={
-                <Button onClick={() => setRefresh((value) => value + 1)}>
+                <Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>
                   Retry
                 </Button>
               }

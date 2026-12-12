@@ -42,6 +42,7 @@ export const TutorPreferencesPage: React.FC = () => {
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingKind, setSavingKind] = useState<'reset' | 'modal' | number | null>(null);
   const [refresh, setRefresh] = useState(0);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -116,8 +117,13 @@ export const TutorPreferencesPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const persistAvailability = async (nextWindows: TutorAvailabilityWindow[], successMessage: string) => {
+  const persistAvailability = async (
+    nextWindows: TutorAvailabilityWindow[],
+    successMessage: string,
+    kind: 'reset' | number,
+  ) => {
     setSaving(true);
+    setSavingKind(kind);
     setActionError('');
     try {
       const prepared = nextWindows.length === 0 ? [] : prepareTutorAvailability(nextWindows);
@@ -131,6 +137,7 @@ export const TutorPreferencesPage: React.FC = () => {
       return false;
     } finally {
       setSaving(false);
+      setSavingKind(null);
     }
   };
 
@@ -157,6 +164,7 @@ export const TutorPreferencesPage: React.FC = () => {
     try {
       const prepared = prepareTutorAvailability(nextList);
       setSaving(true);
+      setSavingKind('modal');
       const updated = await api.updateTutorAvailability(prepared);
       setSaved(updated);
       setModalOpen(false);
@@ -169,6 +177,7 @@ export const TutorPreferencesPage: React.FC = () => {
       setModalError(err instanceof Error ? err.message : 'Could not save teaching preference.');
     } finally {
       setSaving(false);
+      setSavingKind(null);
     }
   };
 
@@ -180,12 +189,13 @@ export const TutorPreferencesPage: React.FC = () => {
       remaining.length === 0
         ? 'Restored default teaching availability.'
         : 'Teaching preference removed.',
+      rowIndex,
     );
   };
 
   const handleResetToDefault = async () => {
     if (saving) return;
-    await persistAvailability([], 'Restored default teaching availability.');
+    await persistAvailability([], 'Restored default teaching availability.', 'reset');
   };
 
   const columns: ColumnsType<PreferenceRow> = [
@@ -232,6 +242,7 @@ export const TutorPreferencesPage: React.FC = () => {
               danger
               icon={<DeleteOutlined />}
               aria-label={`Remove ${dayLabel} preference (${formatTime12Hour(row.start_time)} to ${formatTime12Hour(row.end_time)})`}
+              loading={savingKind === row.rowIndex}
               disabled={saving}
               onClick={() => void handleRemove(row.rowIndex)}
             />
@@ -252,6 +263,7 @@ export const TutorPreferencesPage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 icon={<ReloadOutlined />}
+                loading={loading}
                 disabled={loading || saving}
                 onClick={() => setRefresh((v) => v + 1)}
               >
@@ -260,6 +272,7 @@ export const TutorPreferencesPage: React.FC = () => {
               {isCustomMode && (
                 <Button
                   icon={<UndoOutlined />}
+                  loading={savingKind === 'reset'}
                   disabled={loading || saving}
                   onClick={() => void handleResetToDefault()}
                 >
@@ -278,9 +291,9 @@ export const TutorPreferencesPage: React.FC = () => {
           }
         >
           <div aria-live="polite" aria-busy={loading}>
-            {loading ? (
-              <LoadingIndicator label="Loading teaching preferences" />
-            ) : loadError ? (
+            {loading && !saved ? (
+              <LoadingIndicator compact label="Loading teaching preferences…" />
+            ) : loadError && !saved ? (
               <Alert
                 type="error"
                 showIcon
@@ -292,6 +305,17 @@ export const TutorPreferencesPage: React.FC = () => {
               />
             ) : (
               <div className="space-y-4">
+                {loadError && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    role="alert"
+                    title="Could not refresh teaching preferences"
+                    description={loadError}
+                    action={<Button onClick={() => setRefresh((v) => v + 1)}>Retry</Button>}
+                    className="!rounded-xl"
+                  />
+                )}
                 {actionError && (
                   <Alert
                     type="error"
@@ -306,6 +330,7 @@ export const TutorPreferencesPage: React.FC = () => {
                   rowKey="key"
                   columns={columns}
                   dataSource={rows}
+                  loading={loading || saving}
                   pagination={false}
                   locale={{
                     emptyText: (

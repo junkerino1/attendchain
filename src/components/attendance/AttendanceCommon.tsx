@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../common/LoadingIndicator';
 import { Modal } from '../common/Modal';
 import { SelectField, TextField } from '../common/Field';
 import { api } from '../../services/api';
@@ -34,14 +35,16 @@ export function HistoryDialog({ record, session, onClose }: { record?: number; s
   const result = useAttendanceQuery(`history:${record ?? session}:${page}`, signal => record ? api.attendance.changes(record, { page }, signal) : api.attendance.sessionChanges(session!, { page }, signal));
   return <Modal isOpen onClose={onClose} title={record ? `Attendance record ${record} history` : `Session ${session} history`} maxWidth="max-w-3xl">
     <p className="text-sm text-ink-2 mb-4">Attendance evidence is distinct from blockchain anchoring. Synthetic events are labelled demonstration data.</p>
-    {result.loading && !result.data && <Notice>Loading history…</Notice>}{result.error && <Notice error>{result.error}</Notice>}
-    <ol className="space-y-4 max-h-[60vh] overflow-y-auto">{result.data?.changes.map(event => <li key={event.event_id} className="border border-line rounded-lg p-3 space-y-2 text-sm">
-      <div className="flex flex-wrap justify-between gap-2"><strong>{label(event.event_type.replace('attendance.', ''))}</strong><span className="font-mono">{time(event.occurred_at)}</span></div>
-      <p>Outcome: {label(event.before_values?.outcome as string | undefined)} → {label(event.after_values?.outcome as string | undefined)} · Verification: {label(event.before_values?.verification_status as string | undefined)} → {label(event.after_values?.verification_status as string | undefined)}</p>
-      <p>Actor: {event.actor_type}{event.actor_user_id ? ` #${event.actor_user_id}` : ''} · Delivery: {label(event.audit_delivery_status)}</p>
-      {event.reason && <p>{event.reason}</p>}{event.event_type.includes('.demo.') && <Badge>Demonstration event</Badge>}
-      <p className="font-mono break-all text-ink-3">Event {event.event_id}</p>
-    </li>)}</ol>{result.data?.changes.length === 0 && <Notice>No attendance changes recorded.</Notice>}
+    {result.loading && !result.data && <LoadingIndicator compact label="Loading history…" />}{result.error && <Notice error>{result.error}</Notice>}
+    <LoadingOverlay spinning={result.loading && Boolean(result.data)} label="Loading history…">
+      <ol className="space-y-4 max-h-[60vh] overflow-y-auto">{result.data?.changes.map(event => <li key={event.event_id} className="border border-line rounded-lg p-3 space-y-2 text-sm">
+        <div className="flex flex-wrap justify-between gap-2"><strong>{label(event.event_type.replace('attendance.', ''))}</strong><span className="font-mono">{time(event.occurred_at)}</span></div>
+        <p>Outcome: {label(event.before_values?.outcome as string | undefined)} → {label(event.after_values?.outcome as string | undefined)} · Verification: {label(event.before_values?.verification_status as string | undefined)} → {label(event.after_values?.verification_status as string | undefined)}</p>
+        <p>Actor: {event.actor_type}{event.actor_user_id ? ` #${event.actor_user_id}` : ''} · Delivery: {label(event.audit_delivery_status)}</p>
+        {event.reason && <p>{event.reason}</p>}{event.event_type.includes('.demo.') && <Badge>Demonstration event</Badge>}
+        <p className="font-mono break-all text-ink-3">Event {event.event_id}</p>
+      </li>)}</ol>
+    </LoadingOverlay>{result.data?.changes.length === 0 && <Notice>No attendance changes recorded.</Notice>}
     <Pager pagination={result.data?.pagination} onPage={setPage} busy={result.loading} />
   </Modal>;
 }

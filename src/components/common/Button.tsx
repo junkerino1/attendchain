@@ -1,13 +1,15 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { LoadingOutlined } from '@ant-design/icons';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 'outline';
 type Size = 'sm' | 'md' | 'lg';
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
   href?: string;
+  loading?: boolean;
   children: React.ReactNode;
 }
 
@@ -20,6 +22,8 @@ export const Button: React.FC<ButtonProps> = ({
   variant = 'primary',
   size = 'md',
   href,
+  loading = false,
+  disabled,
   children,
   className = '',
   ...props
@@ -62,6 +66,7 @@ export const Button: React.FC<ButtonProps> = ({
           title={props.title}
           id={props.id}
         >
+          {loading && <LoadingOutlined spin aria-hidden="true" />}
           {children}
         </a>
       );
@@ -74,13 +79,21 @@ export const Button: React.FC<ButtonProps> = ({
         title={props.title}
         id={props.id}
       >
+        {loading && <LoadingOutlined spin aria-hidden="true" />}
         {children}
       </Link>
     );
   }
 
   return (
-    <button type="button" className={classes} {...props}>
+    <button
+      type="button"
+      className={classes}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
+      {loading && <LoadingOutlined spin aria-hidden="true" />}
       {children}
     </button>
   );

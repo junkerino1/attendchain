@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { Alert, Skeleton } from 'antd';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
@@ -13,25 +14,78 @@ import { useToast } from '../../context/ToastContext';
 export const BlockchainTxDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [tx, setTx] = useState<BlockchainAuditLog | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verification, setVerification] = useState<{ status: string; merkle_root: string; block_confirmations: number } | null>(null);
   const { showToast } = useToast();
 
   useEffect(() => {
-    api.getBlockchainLogs().then((logs) => {
-      const found = logs.find((l) => l.id === id) || logs[0] || null;
-      setTx(found);
-    });
+    let active = true;
+    setLoading(true);
+    setError(null);
+    api
+      .getBlockchainLogs()
+      .then((logs) => {
+        if (!active) return;
+        const found = logs.find((l) => l.id === id) || logs[0] || null;
+        setTx(found);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to load transaction record.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   const handleVerify = async () => {
     if (!tx) return;
     setVerifying(true);
-    const res = await api.verifyHash(tx.tx_hash);
-    setVerification(res);
-    setVerifying(false);
-    showToast(`Verified ${tx.id} against Polygon PoS.`);
+    try {
+      const res = await api.verifyHash(tx.tx_hash);
+      setVerification(res);
+      showToast(`Verified ${tx.id} against Polygon PoS.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to verify Merkle proof.', 'error');
+    } finally {
+      setVerifying(false);
+    }
   };
+
+  if (loading) {
+    return (
+      <AppLayout heading="Audit Ledger">
+        <Page title={id ? `Record ${id}` : 'Audit record'} back={{ to: '/admin/ledger', label: 'Audit ledger' }}>
+          <Card>
+            <Skeleton active paragraph={{ rows: 4 }} />
+          </Card>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <Skeleton active paragraph={{ rows: 6 }} />
+            </Card>
+            <Card>
+              <Skeleton active paragraph={{ rows: 6 }} />
+            </Card>
+          </div>
+        </Page>
+      </AppLayout>
+    );
+  }
+
+  if (error) {
+    return (
+      <AppLayout heading="Audit Ledger">
+        <Page title="Audit record" back={{ to: '/admin/ledger', label: 'Audit ledger' }}>
+          <Alert type="error" showIcon role="alert" title="Unable to load transaction" description={error} className="!rounded-xl" />
+        </Page>
+      </AppLayout>
+    );
+  }
 
   if (!tx) {
     return (
@@ -52,7 +106,7 @@ export const BlockchainTxDetailPage: React.FC = () => {
         description={`${tx.action_type} recorded by ${tx.actor_name} on ${tx.timestamp}.`}
         back={{ to: '/admin/ledger', label: 'Audit ledger' }}
         actions={
-          <Button variant="primary" size="sm" onClick={handleVerify} disabled={verifying}>
+          <Button variant="primary" size="sm" onClick={handleVerify} loading={verifying}>
             {verifying ? 'Verifying…' : 'Verify Merkle proof'}
           </Button>
         }

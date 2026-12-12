@@ -137,7 +137,7 @@ export const AcademicLevelStudentsPage: React.FC = () => {
           back={{ to: `/admin/programmes/${encodeURIComponent(programmeCode)}`, label: programme?.name ?? programmeCode }}
           actions={
             <>
-              <Button icon={<ReloadOutlined />} disabled={loading || rosterLoading} onClick={refreshAll}>
+              <Button icon={<ReloadOutlined />} loading={loading || rosterLoading} onClick={refreshAll}>
                 Refresh
               </Button>
               <Button
@@ -162,7 +162,7 @@ export const AcademicLevelStudentsPage: React.FC = () => {
                 showIcon
                 title="Could not load academic groups"
                 description={error}
-                action={<Button onClick={refreshAll}>Retry</Button>}
+                action={<Button loading={loading} onClick={refreshAll}>Retry</Button>}
                 className="!rounded-xl"
               />
             </div>
@@ -249,7 +249,7 @@ export const AcademicLevelStudentsPage: React.FC = () => {
                               showIcon
                               title="Could not load students"
                               description={rosterError}
-                              action={<Button onClick={() => setRosterRefresh((value) => value + 1)}>Retry</Button>}
+                              action={<Button loading={rosterLoading} onClick={() => setRosterRefresh((value) => value + 1)}>Retry</Button>}
                             />
                           </div>
                         ) : (

@@ -96,7 +96,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <AntBadge
                 count={badge}
                 size="small"
-                color={urgent ? (isDark ? '#ff6b7e' : '#c41230') : isDark ? '#595959' : '#8c8c8c'}
+                style={
+                  urgent
+                    ? {
+                        backgroundColor: isDark ? '#2a1418' : '#fff1f2',
+                        color: isDark ? '#ff6b7e' : '#c41230',
+                        boxShadow: isDark ? '0 0 0 1px #5c2630' : '0 0 0 1px #fecdd3',
+                        fontWeight: 600,
+                      }
+                    : {
+                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#f5f6f8',
+                        color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#4b5563',
+                        boxShadow: isDark ? '0 0 0 1px rgba(255, 255, 255, 0.16)' : '0 0 0 1px #d9d9d9',
+                        fontWeight: 500,
+                      }
+                }
               />
             ) : null}
           </Link>

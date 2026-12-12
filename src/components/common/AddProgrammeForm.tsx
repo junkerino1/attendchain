@@ -299,7 +299,7 @@ export const AddProgrammeForm: React.FC<AddProgrammeFormProps> = ({
         )}
 
         {loadingCourses ? (
-          <LoadingIndicator label="Loading faculty courses" />
+          <LoadingIndicator compact label="Loading faculty courses…" />
         ) : coursesError ? (
           <Alert
             type="error"
@@ -368,10 +368,10 @@ export const AddProgrammeForm: React.FC<AddProgrammeFormProps> = ({
                             <span className="font-medium text-[13px] text-ink">
                               Semester {semItem.semester}
                             </span>
-                            <Tag color="blue" className="font-mono !m-0">
+                            <Tag variant="outlined" color="blue" className="font-mono !m-0">
                               {levelCode}
                             </Tag>
-                            <Tag className="tabular-nums !m-0">
+                            <Tag variant="outlined" className="tabular-nums !m-0">
                               {semItem.course_codes.length}{' '}
                               {semItem.course_codes.length === 1 ? 'course' : 'courses'}
                             </Tag>
@@ -430,7 +430,7 @@ export const AddProgrammeForm: React.FC<AddProgrammeFormProps> = ({
                                       </span>
                                     </span>
                                     {takenElsewhere && owner && (
-                                      <Tag style={{ margin: 0 }} className="font-mono shrink-0">
+                                      <Tag variant="outlined" style={{ margin: 0 }} className="font-mono shrink-0">
                                         Picked in Y{owner.year}S{owner.semester}
                                       </Tag>
                                     )}

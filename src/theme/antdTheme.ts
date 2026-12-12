@@ -9,10 +9,42 @@ export const getAntdTheme = (isDark: boolean): ThemeConfig => ({
   algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
   token: {
     colorPrimary: '#1677ff',
-    colorInfo: '#1677ff',
+    colorInfo: isDark ? '#4096ff' : '#1677ff',
+    colorInfoBg: isDark ? '#111d30' : '#eff6ff',
+    colorInfoBgHover: isDark ? '#162845' : '#dbeafe',
+    colorInfoBorder: isDark ? '#1d3a66' : '#bfdbfe',
+    colorInfoBorderHover: isDark ? '#274d85' : '#93c5fd',
+    colorInfoText: isDark ? '#69b1ff' : '#1d4ed8',
+    colorInfoTextHover: isDark ? '#69b1ff' : '#1677ff',
+    colorInfoTextActive: isDark ? '#4096ff' : '#1e40af',
+
     colorError: isDark ? '#ff6b7e' : '#c41230',
+    colorErrorBg: isDark ? '#2a1418' : '#fff1f2',
+    colorErrorBgHover: isDark ? '#381a20' : '#ffe4e6',
+    colorErrorBorder: isDark ? '#5c2630' : '#fecdd3',
+    colorErrorBorderHover: isDark ? '#7a3340' : '#fda4af',
+    colorErrorText: isDark ? '#ff6b7e' : '#c41230',
+    colorErrorTextHover: isDark ? '#ff8596' : '#e11d48',
+    colorErrorTextActive: isDark ? '#ff4d66' : '#9f1239',
+
     colorSuccess: isDark ? '#5acb86' : '#1a7a39',
-    colorWarning: isDark ? '#edb04a' : '#d97706',
+    colorSuccessBg: isDark ? '#13261b' : '#edfbf2',
+    colorSuccessBgHover: isDark ? '#193324' : '#dcf7e6',
+    colorSuccessBorder: isDark ? '#245238' : '#a3e4bc',
+    colorSuccessBorderHover: isDark ? '#2f6d4a' : '#6ed397',
+    colorSuccessText: isDark ? '#5acb86' : '#1a7a39',
+    colorSuccessTextHover: isDark ? '#73d89a' : '#15803d',
+    colorSuccessTextActive: isDark ? '#44b872' : '#14532d',
+
+    colorWarning: isDark ? '#edb04a' : '#b45309',
+    colorWarningBg: isDark ? '#291f11' : '#fffbeb',
+    colorWarningBgHover: isDark ? '#362916' : '#fef3c7',
+    colorWarningBorder: isDark ? '#59411e' : '#fde68a',
+    colorWarningBorderHover: isDark ? '#755627' : '#fcd34d',
+    colorWarningText: isDark ? '#edb04a' : '#b45309',
+    colorWarningTextHover: isDark ? '#f2bf68' : '#d97706',
+    colorWarningTextActive: isDark ? '#dfa036' : '#92400e',
+
     fontFamily:
       "'IBM Plex Sans Variable', 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     fontFamilyCode: "'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
@@ -78,6 +110,10 @@ export const getAntdTheme = (isDark: boolean): ThemeConfig => ({
     },
     Breadcrumb: {
       fontSize: 13,
+    },
+    Tag: {
+      defaultBg: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f5f6f8',
+      defaultColor: isDark ? 'rgba(255, 255, 255, 0.78)' : '#4b5563',
     },
   },
 });

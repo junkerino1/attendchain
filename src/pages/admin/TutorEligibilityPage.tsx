@@ -52,9 +52,8 @@ export const TutorEligibilityPage: React.FC = () => {
       <AcademicSurface>
       <Page title="Tutor" width="wide"
         actions={
-          <Button disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
-            <ReloadOutlined spin={loading} aria-hidden />
-            <span>Refresh</span>
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>
+            Refresh
           </Button>
         }>
         <div aria-live="polite" aria-busy={loading}>
@@ -68,7 +67,7 @@ export const TutorEligibilityPage: React.FC = () => {
               title="Could not load tutor"
               description={error}
               action={
-                <Button onClick={() => setRefresh((value) => value + 1)}>
+                <Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>
                   Retry
                 </Button>
               }

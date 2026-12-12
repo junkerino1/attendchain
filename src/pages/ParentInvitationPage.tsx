@@ -67,11 +67,11 @@ export const ParentInvitationPage: React.FC<{ accept?: boolean }> = ({
   const [acceptSuccess, setAcceptSuccess] = useState<AcceptSuccessState | null>(null);
 
   const [incomingInvitations, setIncomingInvitations] = useState<ParentInvitationItem[]>([]);
-  const [incomingLoading, setIncomingLoading] = useState(false);
+  const [incomingLoading, setIncomingLoading] = useState(accept);
   const [incomingError, setIncomingError] = useState<string | null>(null);
 
   const [linkedStudents, setLinkedStudents] = useState<ParentLinkedStudentRow[]>([]);
-  const [linkedLoading, setLinkedLoading] = useState(false);
+  const [linkedLoading, setLinkedLoading] = useState(accept);
   const [linkedError, setLinkedError] = useState<string | null>(null);
   const [unlinkingStudentId, setUnlinkingStudentId] = useState<number | null>(null);
 
@@ -229,7 +229,7 @@ export const ParentInvitationPage: React.FC<{ accept?: boolean }> = ({
       key: 'status',
       width: 100,
       render: () => (
-        <Tag color="processing" variant="filled" className="!m-0 !text-[12px]">
+        <Tag color="processing" variant="outlined" className="!m-0 !text-[12px]">
           Pending
         </Tag>
       ),

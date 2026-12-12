@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Badge as AntBadge, Button as AntButton, Drawer, Empty } from 'antd';
+import { Badge as AntBadge, Button as AntButton, Drawer, Empty, Skeleton } from 'antd';
 import { RightOutlined } from '@ant-design/icons';
 import { api } from '../../services/api';
 import { notificationDetailLink } from '../../services/notificationLinks';
@@ -8,6 +8,7 @@ import { NotificationItem } from '../../types';
 import { useToast } from '../../context/ToastContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Badge } from '../common/Badge';
+import { LoadingOverlay } from '../common/LoadingIndicator';
 
 interface NotificationDrawerProps {
   isOpen: boolean;
@@ -16,11 +17,15 @@ interface NotificationDrawerProps {
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
   const { showToast } = useToast();
   const { isDark } = useTheme();
 
   const loadNotifications = async () => {
+    setLoading(true);
     try {
       const list = await api.getNotifications();
       setNotifications(list);
@@ -28,6 +33,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
     } catch {
       setNotifications([]);
       setLoadError('Unable to load notifications. Please try again later.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -38,21 +45,27 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
   }, [isOpen]);
 
   const handleMarkAllRead = async () => {
+    setMarkingAll(true);
     try {
       await api.markAllNotificationsRead();
       await loadNotifications();
       showToast('Marked all notifications as read.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to mark notifications read.', 'error');
+    } finally {
+      setMarkingAll(false);
     }
   };
 
   const handleMarkOneRead = async (notif: NotificationItem) => {
+    setBusyId(notif.id);
     try {
       await api.markNotificationRead(notif.id);
       setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n)));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to mark notification read.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -81,7 +94,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
       }
       footer={
         <div className="flex items-center justify-between gap-3">
-          <AntButton type="text" onClick={handleMarkAllRead} disabled={!hasUnread}>
+          <AntButton type="text" loading={markingAll} onClick={handleMarkAllRead} disabled={!hasUnread || loading}>
             Mark all read
           </AntButton>
           <Link
@@ -95,7 +108,15 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
         </div>
       }
     >
-      {notifications.length === 0 ? (
+      {loading && notifications.length === 0 ? (
+        <div className="flex-1 overflow-y-auto divide-y divide-line" role="status" aria-live="polite" aria-label="Loading notifications">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="px-5 py-4">
+              <Skeleton active title={{ width: '55%' }} paragraph={{ rows: 2 }} />
+            </div>
+          ))}
+        </div>
+      ) : notifications.length === 0 ? (
         <div className="flex-1 flex items-center justify-center p-8">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -103,7 +124,9 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
           />
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto divide-y divide-line">
+        <div className="flex-1 overflow-y-auto">
+          <LoadingOverlay spinning={loading} label="Refreshing notifications…">
+          <div className="divide-y divide-line">
           {notifications.map((notif) => (
             <div key={notif.id} className="px-5 py-4 space-y-1.5 hover:bg-surface-2 transition-colors">
               <div className="flex items-center justify-between gap-2">
@@ -143,6 +166,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
                 <AntButton
                   type="link"
                   size="small"
+                  loading={busyId === notif.id}
                   onClick={() => handleMarkOneRead(notif)}
                   className="!px-0 !h-auto !text-[12px]"
                 >
@@ -151,6 +175,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
               )}
             </div>
           ))}
+          </div>
+          </LoadingOverlay>
         </div>
       )}
     </Drawer>

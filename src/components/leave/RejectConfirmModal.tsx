@@ -87,7 +87,7 @@ export const RejectConfirmModal: React.FC<RejectConfirmModalProps> = ({
           <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="submit" variant="danger" disabled={!canConfirm}>
+          <Button type="submit" variant="danger" loading={busy} disabled={!canConfirm}>
             {busy ? 'Rejecting…' : 'Confirm reject'}
           </Button>
         </div>

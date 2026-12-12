@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Card as AntCard, Statistic, Tag } from 'antd';
+import { Card as AntCard, Skeleton, Statistic, Tag } from 'antd';
 import type { TagProps } from 'antd';
 
 interface StatCardProps {
@@ -15,6 +15,8 @@ interface StatCardProps {
   children?: React.ReactNode;
   /** Makes the whole card a link to the page that explains the figure. */
   to?: string;
+  /** Show Ant Design skeleton placeholder while KPI value is loading. */
+  loading?: boolean;
   /** Accepted for compatibility; metrics no longer carry decorative icons. */
   icon?: React.ReactNode;
   className?: string;
@@ -39,13 +41,15 @@ export const StatCard: React.FC<StatCardProps> = ({
   hint,
   children,
   to,
+  loading = false,
   className = '',
 }) => {
+  const isLink = Boolean(to) && !loading;
   const card = (
     <AntCard
-      hoverable={Boolean(to)}
+      hoverable={isLink}
       variant="outlined"
-      className={`h-full transition-[border-color,box-shadow] duration-150 ${to ? 'hover:border-[var(--brand,#1677ff)]/45' : ''} ${!to ? className : ''}`}
+      className={`h-full transition-[border-color,box-shadow] duration-150 ${isLink ? 'hover:border-[var(--brand,#1677ff)]/45' : ''} ${!isLink ? className : ''}`}
       styles={{
         root: {
           backgroundColor: 'var(--surface)',
@@ -59,49 +63,55 @@ export const StatCard: React.FC<StatCardProps> = ({
         },
       }}
     >
-      <Statistic
-        title={<span className="t-callout text-ink-2 font-normal">{label}</span>}
-        value={value}
-        formatter={(v) => v}
-        suffix={
-          change ? (
-            <Tag
-              variant="filled"
-              color={TREND_TAG_COLOR[trend]}
-              className="font-medium tabular-nums align-middle"
-              style={{ marginInlineEnd: 0, marginInlineStart: 6, fontSize: 12 }}
-            >
-              {change}
-            </Tag>
-          ) : undefined
-        }
-        styles={{
-          title: {
-            marginBottom: 8,
-            color: 'var(--ink-2)',
-            fontSize: 13,
-            lineHeight: '18px',
-          },
-          content: {
-            color: 'var(--ink)',
-            fontSize: 28,
-            lineHeight: '34px',
-            fontWeight: 500,
-            letterSpacing: '-0.02em',
-            fontVariantNumeric: 'tabular-nums',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'baseline',
-            gap: '4px',
-          },
-        }}
-      />
-      {children && <div className="mt-3">{children}</div>}
-      {hint && <div className="t-caption text-ink-3 mt-2">{hint}</div>}
+      {loading ? (
+        <Skeleton active title={{ width: '55%' }} paragraph={{ rows: 1, width: '75%' }} />
+      ) : (
+        <>
+          <Statistic
+            title={<span className="t-callout text-ink-2 font-normal">{label}</span>}
+            value={value}
+            formatter={(v) => v}
+            suffix={
+              change ? (
+                <Tag
+                  variant="outlined"
+                  color={TREND_TAG_COLOR[trend]}
+                  className="font-medium tabular-nums align-middle"
+                  style={{ marginInlineEnd: 0, marginInlineStart: 6, fontSize: 12 }}
+                >
+                  {change}
+                </Tag>
+              ) : undefined
+            }
+            styles={{
+              title: {
+                marginBottom: 8,
+                color: 'var(--ink-2)',
+                fontSize: 13,
+                lineHeight: '18px',
+              },
+              content: {
+                color: 'var(--ink)',
+                fontSize: 28,
+                lineHeight: '34px',
+                fontWeight: 500,
+                letterSpacing: '-0.02em',
+                fontVariantNumeric: 'tabular-nums',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'baseline',
+                gap: '4px',
+              },
+            }}
+          />
+          {children && <div className="mt-3">{children}</div>}
+          {hint && <div className="t-caption text-ink-3 mt-2">{hint}</div>}
+        </>
+      )}
     </AntCard>
   );
 
-  if (to) {
+  if (isLink && to) {
     return (
       <Link
         to={to}

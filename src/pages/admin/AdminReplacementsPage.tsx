@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Alert } from 'antd';
+import { Alert, Spin } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { RejectConfirmModal } from '../../components/leave/RejectConfirmModal';
 import { api } from '../../services/api';
@@ -17,6 +18,7 @@ export const AdminReplacementsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<'Approved' | 'Rejected' | null>(null);
   const [rejectTarget, setRejectTarget] = useState<ReplacementRequest | null>(null);
   const [rejectRemarks, setRejectRemarks] = useState('');
   const { showToast } = useToast();
@@ -47,6 +49,7 @@ export const AdminReplacementsPage: React.FC = () => {
   ) => {
     const targetId = cr.backend_id ?? cr.id;
     setBusyId(cr.id);
+    setBusyAction(action);
     try {
       await api.updateReplacementStatus(targetId, action, remarks);
       setRejectTarget(null);
@@ -57,6 +60,7 @@ export const AdminReplacementsPage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Unable to update replacement request.', 'error');
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   };
 
@@ -72,8 +76,8 @@ export const AdminReplacementsPage: React.FC = () => {
         description="Rescheduled lectures and laboratory sessions requested by faculty tutors."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={loading} onClick={() => void loadData()}>
-              <ReloadOutlined spin={loading} aria-hidden />
+            <Button variant="outline" size="sm" loading={loading} onClick={() => void loadData()}>
+              {!loading && <ReloadOutlined aria-hidden />}
               <span>Refresh</span>
             </Button>
             {pendingCount > 0 ? (
@@ -92,7 +96,7 @@ export const AdminReplacementsPage: React.FC = () => {
             title="Unable to load replacement requests"
             description={loadError}
             action={
-              <Button variant="outline" size="sm" onClick={() => void loadData()}>
+              <Button variant="outline" size="sm" loading={loading} onClick={() => void loadData()}>
                 Retry
               </Button>
             }
@@ -110,14 +114,14 @@ export const AdminReplacementsPage: React.FC = () => {
         )}
         <Card padding="p-0">
           {loading && replacements.length === 0 ? (
-            <div className="p-6 t-callout text-ink-3">Loading replacement requests…</div>
+            <LoadingIndicator compact label="Loading replacement requests…" />
           ) : replacements.length === 0 ? (
             <EmptyState
               title="No replacement requests"
               message="Tutor requests for class replacements will appear here for Faculty Admin review."
             />
           ) : (
-            <>
+            <Spin spinning={loading} description="Refreshing replacement requests…">
               <div className="md:hidden divide-y divide-line">
                 {replacements.map((cr) => (
                   <div key={cr.id} className="p-4 space-y-3">
@@ -166,6 +170,7 @@ export const AdminReplacementsPage: React.FC = () => {
                         <Button
                           variant="primary"
                           size="sm"
+                          loading={busyId === cr.id && busyAction === 'Approved'}
                           disabled={busyId === cr.id}
                           onClick={() => handleDecision(cr, 'Approved')}
                         >
@@ -174,6 +179,7 @@ export const AdminReplacementsPage: React.FC = () => {
                         <Button
                           variant="secondary"
                           size="sm"
+                          loading={busyId === cr.id && busyAction === 'Rejected'}
                           disabled={busyId === cr.id}
                           onClick={() => {
                             setRejectTarget(cr);
@@ -249,6 +255,7 @@ export const AdminReplacementsPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
+                              loading={busyId === cr.id && busyAction === 'Approved'}
                               disabled={busyId === cr.id}
                               onClick={() => handleDecision(cr, 'Approved')}
                             >
@@ -257,6 +264,7 @@ export const AdminReplacementsPage: React.FC = () => {
                             <Button
                               variant="secondary"
                               size="sm"
+                              loading={busyId === cr.id && busyAction === 'Rejected'}
                               disabled={busyId === cr.id}
                               onClick={() => {
                                 setRejectTarget(cr);
@@ -277,7 +285,7 @@ export const AdminReplacementsPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            </>
+            </Spin>
           )}
         </Card>
       </Page>

@@ -6,10 +6,8 @@ import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { LinkRow } from '../components/common/Primitives';
 import { StatCard } from '../components/common/StatCard';
-import { LoadingIndicator } from '../components/common/LoadingIndicator';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { actionUrl } from '../services/portalOperations';
 
 export function PortalOverview() {
   const { user } = useAuth();
@@ -65,7 +63,14 @@ export function PortalOverview() {
             className="!rounded-xl"
           />
         ) : !counts ? (
-          <LoadingIndicator label="Loading your overview" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" role="status" aria-live="polite" aria-label="Loading your overview">
+            <StatCard
+              label={student ? 'Pending leave applications' : 'Pending replacement requests'}
+              value="—"
+              loading
+            />
+            <StatCard label="Unread in recent notifications" value="—" loading />
+          </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <StatCard
@@ -96,7 +101,7 @@ export function PortalOverview() {
             }
           />
           <LinkRow
-            to={actionUrl('GET /users/me')}
+            to="/account"
             title="My account"
             detail="View your account details"
           />

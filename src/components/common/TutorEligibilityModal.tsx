@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { Button, Checkbox, Input } from 'antd';
-import { LoadingIndicator } from './LoadingIndicator';
+import { LoadingIndicator, LoadingOverlay } from './LoadingIndicator';
 import { api } from '../../services/api';
 import { eligibilityCourseOptions, type TutorEligibility } from '../../services/tutorEligibility';
 
@@ -62,12 +62,13 @@ export const TutorEligibilityModal: React.FC<TutorEligibilityModalProps> = ({ tu
   return (
     <Modal isOpen onClose={close} title="Edit tutor eligibility" subtitle={`${tutor.name} · ${tutor.tutor_number}`} maxWidth="max-w-2xl">
       <form onSubmit={save}>
-        {loading || saving ? <LoadingIndicator label={saving ? 'Saving tutor eligibility' : 'Loading eligible course choices'} /> : loadError ? (
+        {loading ? <LoadingIndicator compact label="Loading eligible course choices…" /> : loadError ? (
           <div className="py-8 space-y-4">
             <p className="t-body text-ink-2" role="alert">{loadError}</p>
             <Button onClick={() => setRetry((value) => value + 1)}>Try again</Button>
           </div>
         ) : (
+          <LoadingOverlay spinning={saving} label="Saving tutor eligibility…">
           <div className="space-y-4">
             <p className="t-callout text-ink-2">Select all courses this tutor is eligible to teach.</p>
             <Input size="large" allowClear aria-label="Search courses" type="search" placeholder="Course code or name" value={query}
@@ -93,10 +94,11 @@ export const TutorEligibilityModal: React.FC<TutorEligibilityModalProps> = ({ tu
             </fieldset>
             {saveError && <p role="alert" className="t-callout text-attention">{saveError}</p>}
           </div>
+          </LoadingOverlay>
         )}
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 border-t border-line pt-4 mt-5 [&>*]:w-full sm:[&>*]:w-auto">
           <Button disabled={saving} onClick={close}>Cancel</Button>
-          <Button type="primary" htmlType="submit" disabled={loading || Boolean(loadError) || saving || !changed}>Save eligibility</Button>
+          <Button type="primary" htmlType="submit" loading={saving} disabled={loading || Boolean(loadError) || !changed}>Save eligibility</Button>
         </div>
       </form>
     </Modal>

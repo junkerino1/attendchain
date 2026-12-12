@@ -79,7 +79,7 @@ export const StudentDistributionModal: React.FC<{
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <span>Enrol students for:</span>
-            <Tag color="blue" className="font-mono !m-0">
+            <Tag variant="outlined" color="blue" className="font-mono !m-0">
               {academicLevel}
             </Tag>
           </div>
@@ -124,10 +124,10 @@ export const StudentDistributionModal: React.FC<{
             description={`${result.total_students} students in this level’s allocation`}
           />
           <div className="flex flex-wrap gap-2">
-            <Tag>{result.groups_created} groups created</Tag>
-            <Tag>{result.groups_reused} groups reused</Tag>
-            <Tag>{result.duplicates_skipped} duplicate entries skipped</Tag>
-            <Tag>{result.already_enrolled_skipped} already enrolled</Tag>
+            <Tag variant="outlined">{result.groups_created} groups created</Tag>
+            <Tag variant="outlined">{result.groups_reused} groups reused</Tag>
+            <Tag variant="outlined">{result.duplicates_skipped} duplicate entries skipped</Tag>
+            <Tag variant="outlined">{result.already_enrolled_skipped} already enrolled</Tag>
           </div>
           <Table
             rowKey="id"

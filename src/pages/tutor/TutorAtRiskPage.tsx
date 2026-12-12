@@ -3,6 +3,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { SelectField, TextField } from '../../components/common/Field';
 import { api } from '../../services/api';
@@ -10,10 +11,26 @@ import type { AnalyticsSummary } from '../../types';
 
 export function TutorAtRiskPage() {
   const [analytics, setAnalytics] = useState<AnalyticsSummary>();
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [course, setCourse] = useState('');
   const [reason, setReason] = useState('');
-  useEffect(() => { api.getAnalytics().then(setAnalytics); }, []);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api
+      .getAnalytics()
+      .then((data) => {
+        if (active) setAnalytics(data);
+      })
+      .catch(() => {
+        if (active) setAnalytics(undefined);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const students = analytics?.critical_low_attendance_students ?? [];
   const courses = [...new Set(students.map((student) => student.course))].sort();
@@ -41,8 +58,8 @@ export function TutorAtRiskPage() {
               <option value="">All reasons</option><option value="low">Below threshold</option><option value="late">Repeated lateness</option>
             </SelectField>
           </div>}
-          {!analytics ? <p role="status" className="t-callout text-ink-2">Loading student risk…</p>
-            : source === 'unavailable' ? <EmptyState title="Analytics unavailable" message="Check the connection and try again." />
+          {loading && !analytics ? <LoadingIndicator compact label="Loading student risk…" />
+            : !analytics || source === 'unavailable' ? <EmptyState title="Analytics unavailable" message="Check the connection and try again." />
             : source === 'empty' ? <EmptyState title="No verified attendance" message="Attendance records are needed to assess risk." />
             : visibleStudents.length === 0 ? <EmptyState title={students.length ? 'No matching students' : 'No students at risk'} />
             : <div className="overflow-x-auto">

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Alert } from 'antd';
+import { Alert, Spin } from 'antd';
 import { EyeOutlined, ReloadOutlined, SlidersOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -7,6 +7,7 @@ import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { TextField } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { AttachmentPreviewModal } from '../../components/leave/AttachmentPreviewModal';
 import { RejectConfirmModal } from '../../components/leave/RejectConfirmModal';
@@ -20,6 +21,7 @@ export const LeavesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<'Approved' | 'Rejected' | null>(null);
   const [rejectTarget, setRejectTarget] = useState<LeaveRequest | null>(null);
   const [rejectRemarks, setRejectRemarks] = useState('');
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -71,6 +73,7 @@ export const LeavesPage: React.FC = () => {
   ) => {
     const targetId = lv.backend_id ?? lv.id;
     setBusyId(lv.id);
+    setBusyAction(action);
     try {
       await api.updateLeaveStatus(targetId, action, remarks);
       setRejectTarget(null);
@@ -81,6 +84,7 @@ export const LeavesPage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Unable to update leave status.', 'error');
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   };
 
@@ -119,10 +123,10 @@ export const LeavesPage: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              disabled={loading}
+              loading={loading}
               onClick={() => void loadData()}
             >
-              <ReloadOutlined spin={loading} aria-hidden />
+              {!loading && <ReloadOutlined aria-hidden />}
               <span>Refresh</span>
             </Button>
             <Button
@@ -150,7 +154,7 @@ export const LeavesPage: React.FC = () => {
             title="Unable to load leave approvals"
             description={loadError}
             action={
-              <Button variant="outline" size="sm" onClick={() => void loadData()}>
+              <Button variant="outline" size="sm" loading={loading} onClick={() => void loadData()}>
                 Retry
               </Button>
             }
@@ -198,7 +202,7 @@ export const LeavesPage: React.FC = () => {
               onChange={(e) => setPolicyForm({ ...policyForm, carry_forward_days: Number(e.target.value) })}
             />
             <div>
-              <Button variant="secondary" type="submit" disabled={savingPolicy || loading} className="w-full h-11 sm:h-10">
+              <Button variant="secondary" type="submit" loading={savingPolicy} disabled={loading} className="w-full h-11 sm:h-10">
                 {savingPolicy ? 'Saving…' : 'Save quota policy'}
               </Button>
             </div>
@@ -207,14 +211,14 @@ export const LeavesPage: React.FC = () => {
 
         <Card padding="p-0">
           {loading && leaves.length === 0 ? (
-            <div className="p-6 t-callout text-ink-3">Loading leave applications…</div>
+            <LoadingIndicator compact label="Loading leave applications…" />
           ) : leaves.length === 0 ? (
             <EmptyState
               title="No leave applications"
               message="Student medical, compassionate, and academic event leave applications will appear here."
             />
           ) : (
-            <>
+            <Spin spinning={loading} description="Refreshing leave applications…">
               <div className="md:hidden divide-y divide-line">
                 {leaves.map((lv) => (
                   <div key={lv.id} className="p-4 space-y-3">
@@ -278,6 +282,7 @@ export const LeavesPage: React.FC = () => {
                         <Button
                           variant="primary"
                           size="sm"
+                          loading={busyId === lv.id && busyAction === 'Approved'}
                           disabled={busyId === lv.id}
                           onClick={() => handleLeaveDecision(lv, 'Approved')}
                         >
@@ -286,6 +291,7 @@ export const LeavesPage: React.FC = () => {
                         <Button
                           variant="secondary"
                           size="sm"
+                          loading={busyId === lv.id && busyAction === 'Rejected'}
                           disabled={busyId === lv.id}
                           onClick={() => {
                             setRejectTarget(lv);
@@ -388,6 +394,7 @@ export const LeavesPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
+                              loading={busyId === lv.id && busyAction === 'Approved'}
                               disabled={busyId === lv.id}
                               onClick={() => handleLeaveDecision(lv, 'Approved')}
                             >
@@ -396,6 +403,7 @@ export const LeavesPage: React.FC = () => {
                             <Button
                               variant="secondary"
                               size="sm"
+                              loading={busyId === lv.id && busyAction === 'Rejected'}
                               disabled={busyId === lv.id}
                               onClick={() => {
                                 setRejectTarget(lv);
@@ -416,7 +424,7 @@ export const LeavesPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            </>
+            </Spin>
           )}
         </Card>
       </Page>

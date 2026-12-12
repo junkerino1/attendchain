@@ -16,6 +16,7 @@ export function TutorAnalyticsPage() {
   const scope = useMemo(() => ({ course_offering_id: offering ? Number(offering) : undefined }), [offering]);
   const [options, setOptions] = useState<Awaited<ReturnType<typeof api.getAnalyticsFilters>>>();
   const [result, setResult] = useState<{ offering: string; analytics: AnalyticsSummary }>();
+  const [loading, setLoading] = useState(true);
   const live = api.isExternalBackendEnabled();
 
   useEffect(() => {
@@ -24,7 +25,18 @@ export function TutorAnalyticsPage() {
 
   useEffect(() => {
     let current = true;
-    api.getAnalytics(scope).then((analytics) => { if (current) setResult({ offering, analytics }); });
+    setLoading(true);
+    api
+      .getAnalytics(scope)
+      .then((analytics) => {
+        if (current) setResult({ offering, analytics });
+      })
+      .catch(() => {
+        if (current) setResult(undefined);
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
     return () => { current = false; };
   }, [scope, offering]);
 
@@ -45,11 +57,11 @@ export function TutorAnalyticsPage() {
             {options.course_offerings.map((entry) => <option key={entry.id} value={entry.id}>{entry.offering_code}</option>)}
           </SelectField>
         </div>}
-        {analytics?.source === 'backend' ? <div className="grid gap-4 sm:grid-cols-3">
-          <StatCard label="Turn-up rate" value={`${analytics.overall_turn_up_rate}%`} hint="Course scope" />
-          <StatCard label="Students monitored" value={analytics.total_students_monitored} />
-          <StatCard label="Below attendance threshold" value={analytics.barred_risk_students} to="/tutor/analytics/at-risk" />
-        </div> : <Card title={analytics ? 'Attendance summary unavailable' : 'Loading attendance summary'}
+        {loading || analytics?.source === 'backend' ? <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard loading={loading} label="Turn-up rate" value={analytics ? `${analytics.overall_turn_up_rate}%` : '—'} hint="Course scope" />
+          <StatCard loading={loading} label="Students monitored" value={analytics ? analytics.total_students_monitored : '—'} />
+          <StatCard loading={loading} label="Below attendance threshold" value={analytics ? analytics.barred_risk_students : '—'} to="/tutor/analytics/at-risk" />
+        </div> : <Card title="Attendance summary unavailable"
           subtitle="Summary rates appear when verified attendance is available." />}
         {live && <AttendanceTrendCard scope={scope} />}
       </Page>

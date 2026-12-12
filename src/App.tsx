@@ -5,7 +5,6 @@ import { ROLE_HOME } from './config/navigation';
 import { RequireAuth } from './components/auth/RequireAuth';
 
 import { api } from './services/api';
-import { ServicesPage } from './pages/ServicesPage';
 import { LiveAuditPage } from './pages/admin/LiveAuditPage';
 import { AuditAiForensicsPage } from './pages/admin/AuditAiForensicsPage';
 import { UsersManagementPage } from './pages/admin/UsersManagementPage';
@@ -100,7 +99,6 @@ export const App: React.FC = () => {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<RootRedirect />} />
 
-      <Route path="/services" element={guard(<ServicesPage />)} />
       <Route path="/account" element={guard(<AccountPage />)} />
       <Route path="/parent/link" element={guard(<ParentInvitationPage accept />)} />
 

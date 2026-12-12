@@ -8,22 +8,17 @@ export const TIMETABLE_STATES: { value: TimetableState; label: string }[] = [
   { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' },
 ];
 export const TimetableStateTag: React.FC<{ state: TimetableState }> = ({ state }) => (
-  <Tag color={state === 'active' ? 'green' : state === 'archived' ? 'gold' : 'processing'} style={{
-    margin: 0,
-    width: 80,
-    textAlign: 'center',
-    borderRadius: 6,
-    fontWeight: 500,
-    ...(state === 'active' ? {
-      color: '#389e0d',
-      background: '#f6ffed',
-      borderColor: '#b7eb8f',
-    } : state === 'archived' ? {
-      color: '#ad8b00',
-      background: '#fffbe6',
-      borderColor: '#ffe58f',
-    } : {}),
-  }}>
+  <Tag
+    variant="outlined"
+    color={state === 'active' ? 'success' : state === 'archived' ? 'warning' : 'processing'}
+    style={{
+      margin: 0,
+      width: 80,
+      textAlign: 'center',
+      borderRadius: 6,
+      fontWeight: 500,
+    }}
+  >
     {TIMETABLE_STATES.find((item) => item.value === state)?.label}
   </Tag>
 );

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert } from 'antd';
+import { Alert, Spin } from 'antd';
 import { ReloadOutlined, SendOutlined, SlidersOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -7,6 +7,7 @@ import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { TextField } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { AlertPolicyConfig, CriticalStudent } from '../../types';
@@ -15,6 +16,7 @@ import { useToast } from '../../context/ToastContext';
 export const AdminRiskPage: React.FC = () => {
   const [students, setStudents] = useState<CriticalStudent[]>([]);
   const [dataSource, setDataSource] = useState('loading');
+  const [loading, setLoading] = useState(true);
   const [policy, setPolicy] = useState<AlertPolicyConfig>({
     academic_term_id: null,
     min_attendance_percentage: 80,
@@ -27,32 +29,37 @@ export const AdminRiskPage: React.FC = () => {
   const { showToast } = useToast();
 
   const loadData = useCallback(async () => {
-    const a = await api.getAnalytics();
-    setDataSource(a.source ?? 'unavailable');
-    setStudents(a.critical_low_attendance_students);
-    if (a.active_policy) {
-      setPolicy(a.active_policy);
-    }
-    if (api.isExternalBackendEnabled()) {
-      try {
-        const policiesRes = await api.getAlertPolicies();
-        if (policiesRes.effective_global_policy) {
-          setPolicy((prev) => ({
-            ...prev,
-            min_attendance_percentage: Number(
-              policiesRes.effective_global_policy.min_attendance_percentage ?? prev.min_attendance_percentage
-            ),
-            late_warning_threshold: Number(
-              policiesRes.effective_global_policy.late_warning_threshold ?? prev.late_warning_threshold
-            ),
-            alert_cooldown_days: Number(
-              policiesRes.effective_global_policy.alert_cooldown_days ?? prev.alert_cooldown_days
-            ),
-          }));
-        }
-      } catch {
-        // Fallback to active_policy returned inside analytics overview
+    setLoading(true);
+    try {
+      const a = await api.getAnalytics();
+      setDataSource(a.source ?? 'unavailable');
+      setStudents(a.critical_low_attendance_students);
+      if (a.active_policy) {
+        setPolicy(a.active_policy);
       }
+      if (api.isExternalBackendEnabled()) {
+        try {
+          const policiesRes = await api.getAlertPolicies();
+          if (policiesRes.effective_global_policy) {
+            setPolicy((prev) => ({
+              ...prev,
+              min_attendance_percentage: Number(
+                policiesRes.effective_global_policy.min_attendance_percentage ?? prev.min_attendance_percentage
+              ),
+              late_warning_threshold: Number(
+                policiesRes.effective_global_policy.late_warning_threshold ?? prev.late_warning_threshold
+              ),
+              alert_cooldown_days: Number(
+                policiesRes.effective_global_policy.alert_cooldown_days ?? prev.alert_cooldown_days
+              ),
+            }));
+          }
+        } catch {
+          // Fallback to active_policy returned inside analytics overview
+        }
+      }
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -151,9 +158,9 @@ export const AdminRiskPage: React.FC = () => {
               variant="outline"
               size="sm"
               onClick={() => void loadData()}
-              disabled={dataSource === 'loading'}
+              loading={loading}
             >
-              <ReloadOutlined spin={dataSource === 'loading'} aria-hidden />
+              {!loading && <ReloadOutlined aria-hidden />}
               <span>Refresh</span>
             </Button>
             <Button
@@ -169,9 +176,10 @@ export const AdminRiskPage: React.FC = () => {
               variant="secondary"
               size="sm"
               onClick={handleBatchTrigger}
-              disabled={dispatchingKey === 'batch' || dataSource === 'unavailable' || dataSource === 'empty' || dataSource === 'loading'}
+              loading={dispatchingKey === 'batch'}
+              disabled={dataSource === 'unavailable' || dataSource === 'empty' || loading}
             >
-              <SendOutlined aria-hidden />
+              {dispatchingKey !== 'batch' && <SendOutlined aria-hidden />}
               <span>{dispatchingKey === 'batch' ? 'Dispatching…' : 'Notify all at-risk'}</span>
             </Button>
           </div>
@@ -194,7 +202,7 @@ export const AdminRiskPage: React.FC = () => {
             title="Analytics unavailable"
             description="Check the connection and try again."
             action={
-              <Button variant="outline" size="sm" onClick={() => void loadData()}>
+              <Button variant="outline" size="sm" loading={loading} onClick={() => void loadData()}>
                 Retry
               </Button>
             }
@@ -241,7 +249,7 @@ export const AdminRiskPage: React.FC = () => {
               className="font-mono tabular-nums"
             />
             <div>
-              <Button type="submit" variant="primary" size="md" className="w-full sm:w-auto h-11 sm:h-10" disabled={savingPolicy}>
+              <Button type="submit" variant="primary" size="md" className="w-full sm:w-auto h-11 sm:h-10" loading={savingPolicy}>
                 {savingPolicy ? 'Saving…' : 'Save policy'}
               </Button>
             </div>
@@ -249,13 +257,15 @@ export const AdminRiskPage: React.FC = () => {
         </Card>}
 
         <Card padding="p-0">
-          {students.length === 0 ? (
+          {loading && students.length === 0 ? (
+            <LoadingIndicator compact label="Loading at-risk students…" />
+          ) : students.length === 0 ? (
             <EmptyState
-              title={dataSource === 'loading' ? 'Loading attendance' : dataSource === 'unavailable' ? 'Analytics unavailable' : dataSource === 'empty' ? 'No attendance data' : 'No students at risk'}
+              title={dataSource === 'unavailable' ? 'Analytics unavailable' : dataSource === 'empty' ? 'No attendance data' : 'No students at risk'}
               message={dataSource === 'unavailable' ? 'Check the connection and try again.' : dataSource === 'empty' ? 'Attendance records are needed to assess risk.' : 'No at-risk students were returned.'}
             />
           ) : (
-            <>
+            <Spin spinning={loading} description="Refreshing at-risk students…">
               <div className="md:hidden divide-y divide-line">
                 {students.map((st) => {
                   const rowKey = `${st.id}-${st.course}`;
@@ -286,7 +296,7 @@ export const AdminRiskPage: React.FC = () => {
                         variant="secondary"
                         size="sm"
                         className="w-full"
-                        disabled={busy}
+                        loading={busy}
                         onClick={() => handleIssueNotice(st, Boolean(st.cooldown_active))}
                       >
                         {busy ? 'Sending…' : st.cooldown_active ? 'Force resend' : 'Send notice'}
@@ -345,7 +355,7 @@ export const AdminRiskPage: React.FC = () => {
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={busy}
+                            loading={busy}
                             onClick={() => handleIssueNotice(st, Boolean(st.cooldown_active))}
                           >
                             {busy ? 'Sending…' : st.cooldown_active ? 'Force resend' : 'Send notice'}
@@ -357,7 +367,7 @@ export const AdminRiskPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            </>
+            </Spin>
           )}
         </Card>
       </Page>

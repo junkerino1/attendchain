@@ -5,6 +5,7 @@ import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { TextField, SelectField, FormActions } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { api } from '../../services/api';
 import { Course, Tutor, Venue } from '../../types';
 import { useToast } from '../../context/ToastContext';
@@ -15,6 +16,8 @@ export const CreateTimetableSlotPage: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
   const [venues, setVenues] = useState<Venue[]>([]);
   const [tutors, setTutors] = useState<Tutor[]>([]);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
   const { showToast } = useToast();
 
@@ -31,24 +34,42 @@ export const CreateTimetableSlotPage: React.FC = () => {
   });
 
   useEffect(() => {
-    Promise.all([api.getCourses(), api.getVenues(), api.getTutors()]).then(([c, v, t]) => {
-      setCourses(c);
-      setVenues(v);
-      setTutors(t);
-    });
+    let active = true;
+    setLoadingOptions(true);
+    Promise.all([api.getCourses(), api.getVenues(), api.getTutors()])
+      .then(([c, v, t]) => {
+        if (!active) return;
+        setCourses(c);
+        setVenues(v);
+        setTutors(t);
+      })
+      .finally(() => {
+        if (active) setLoadingOptions(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const course = courses.find((c) => c.code === form.course_code);
-    await api.addTimetableSlot({
-      ...form,
-      course_name: course?.name || 'Academic Course',
-      day_idx: DAYS.indexOf(form.day) + 1,
-      color: form.type === 'Lecture' ? 'blue' : form.type === 'Practical' ? 'purple' : 'emerald',
-    });
-    showToast(`Scheduled ${form.course_code} on ${form.day} (${form.start_time}–${form.end_time}).`);
-    navigate('/admin/timetable');
+    if (saving) return;
+    setSaving(true);
+    try {
+      const course = courses.find((c) => c.code === form.course_code);
+      await api.addTimetableSlot({
+        ...form,
+        course_name: course?.name || 'Academic Course',
+        day_idx: DAYS.indexOf(form.day) + 1,
+        color: form.type === 'Lecture' ? 'blue' : form.type === 'Practical' ? 'purple' : 'emerald',
+      });
+      showToast(`Scheduled ${form.course_code} on ${form.day} (${form.start_time}–${form.end_time}).`);
+      navigate('/admin/timetable');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to schedule timetable slot.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -60,6 +81,9 @@ export const CreateTimetableSlotPage: React.FC = () => {
         width="narrow"
       >
         <Card>
+          {loadingOptions ? (
+            <LoadingIndicator compact label="Loading scheduling options…" />
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <SelectField
@@ -153,11 +177,12 @@ export const CreateTimetableSlotPage: React.FC = () => {
               <Button variant="secondary" href="/admin/timetable">
                 Cancel
               </Button>
-              <Button variant="primary" type="submit">
-                Schedule slot
+              <Button variant="primary" type="submit" loading={saving}>
+                {saving ? 'Scheduling…' : 'Schedule slot'}
               </Button>
             </FormActions>
           </form>
+          )}
         </Card>
       </Page>
     </AppLayout>

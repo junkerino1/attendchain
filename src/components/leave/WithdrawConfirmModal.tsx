@@ -44,7 +44,7 @@ export const WithdrawConfirmModal: React.FC<WithdrawConfirmModalProps> = ({
           <Button variant="secondary" disabled={busy} onClick={onCancel}>
             Keep request
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button variant="danger" loading={busy} disabled={busy} onClick={onConfirm}>
             {busy ? 'Withdrawing…' : 'Confirm withdraw'}
           </Button>
         </div>

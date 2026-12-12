@@ -7,6 +7,7 @@ import type { Credentials, Session } from '../../services/attendance';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { LoadingIndicator, LoadingOverlay } from '../common/LoadingIndicator';
 import { Modal } from '../common/Modal';
 import { Notice, time } from './AttendanceCommon';
 
@@ -244,16 +245,18 @@ export function TutorCredentials({ session, onChanged }: { session: Session; onC
 
         {valid && credentials ? (
           <div className="flex flex-col md:flex-row gap-6 items-start">
-            <div className="bg-white p-4 rounded-lg border border-line inline-flex shrink-0 max-w-full">
-              <QRCodeSVG
-                value={qrToken}
-                size={280}
-                marginSize={4}
-                level="M"
-                title="Scan to record attendance"
-                style={{ maxWidth: '100%', height: 'auto' }}
-              />
-            </div>
+            <LoadingOverlay spinning={busy} label="Regenerating QR…">
+              <div className="bg-white p-4 rounded-lg border border-line inline-flex shrink-0 max-w-full">
+                <QRCodeSVG
+                  value={qrToken}
+                  size={280}
+                  marginSize={4}
+                  level="M"
+                  title="Scan to record attendance"
+                  style={{ maxWidth: '100%', height: 'auto' }}
+                />
+              </div>
+            </LoadingOverlay>
 
             <div className="flex-1 min-w-0 space-y-4 w-full">
               <div className="space-y-2">
@@ -308,6 +311,7 @@ export function TutorCredentials({ session, onChanged }: { session: Session; onC
               <div className="pt-1 flex flex-wrap items-center gap-3">
                 <Button
                   variant="secondary"
+                  loading={busy}
                   disabled={busy || refreshing || cooldownSeconds > 0}
                   onClick={() => setConfirm(true)}
                 >
@@ -319,10 +323,12 @@ export function TutorCredentials({ session, onChanged }: { session: Session; onC
               </div>
             </div>
           </div>
+        ) : !(ended || reachesClassEnd) && refreshing ? (
+          <LoadingIndicator compact label="Refreshing live attendance QR code…" />
         ) : (
           <Notice>
-            {(ended || reachesClassEnd) ? 'Session ended.' : refreshing
-              ? 'Refreshing live attendance QR code…'
+            {(ended || reachesClassEnd)
+              ? 'Session ended.'
               : 'QR code is hidden while expired, refreshing, or unavailable.'}
           </Notice>
         )}
@@ -340,7 +346,7 @@ export function TutorCredentials({ session, onChanged }: { session: Session; onC
           <Button variant="secondary" disabled={busy} onClick={() => setConfirm(false)}>
             Cancel
           </Button>
-          <Button disabled={busy} onClick={() => void regenerate()}>
+          <Button loading={busy} disabled={busy} onClick={() => void regenerate()}>
             {busy ? 'Regenerating…' : 'Confirm regeneration'}
           </Button>
         </div>

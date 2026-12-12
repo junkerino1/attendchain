@@ -57,7 +57,7 @@ export const TimetablePage: React.FC = () => {
   const termOptions = [...new Set([...terms, ...(term ? [term] : [])])].map((value) => ({ value, label: value }));
   return <AppLayout heading="Timetable"><AcademicSurface>
     <Page title="Timetable" actions={<>
-      <Button icon={<ReloadOutlined />} disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
+      <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh</Button>
       <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/admin/timetable/new')}>Generate draft</Button>
     </>}>
       <div className="course-directory-toolbar flex flex-wrap gap-3 p-4">
@@ -68,7 +68,7 @@ export const TimetablePage: React.FC = () => {
       </div>
       <div aria-live="polite" aria-busy={loading}>
         {loading ? <LoadingIndicator label="Loading timetable versions" /> : error ? <Alert type="error" showIcon title="Could not load timetables" description={error}
-          action={<Button onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} /> : <Card className="course-directory-card" styles={{ body: { padding: 0 } }}>
+          action={<Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} /> : <Card className="course-directory-card" styles={{ body: { padding: 0 } }}>
           <div className="hidden lg:block"><Table<TimetableVersion> rowKey="id" columns={columns} dataSource={versions}
             pagination={versions.length > 10 ? { pageSize: 10, showSizeChanger: false } : false} locale={{ emptyText: <Empty description="No timetable versions found." /> }} /></div>
           <div className="lg:hidden divide-y divide-line">{versions.length ? versions.map((item) => <article key={item.id} className="p-5 space-y-4">

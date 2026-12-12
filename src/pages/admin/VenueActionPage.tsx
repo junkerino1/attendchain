@@ -610,9 +610,10 @@ const VenueFormView: React.FC<{ create: boolean }> = ({ create }) => {
                     variant="secondary"
                     size="sm"
                     onClick={handleUseCurrentLocation}
-                    disabled={locating || saving}
+                    loading={locating}
+                    disabled={saving}
                   >
-                    <Crosshair className="h-4 w-4" aria-hidden />
+                    {!locating && <Crosshair className="h-4 w-4" aria-hidden />}
                     {locating ? 'Locating…' : 'Use My Current Location'}
                   </Button>
 
@@ -648,7 +649,7 @@ const VenueFormView: React.FC<{ create: boolean }> = ({ create }) => {
               >
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={saving}>
+              <Button type="submit" variant="primary" loading={saving}>
                 {saving
                   ? create
                     ? 'Creating venue…'

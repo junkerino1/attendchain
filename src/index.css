@@ -38,11 +38,11 @@
 
   /* One colour, one meaning. */
   --attention: #c41230; /* TAR UMT crimson: absent, debarment (<80%), error, danger */
-  --attention-tint: #fff1f0;
+  --attention-tint: #fff1f2;
   --present: #1a7a39;
-  --present-tint: #f6ffed;
-  --late: #d97706;
-  --late-tint: #fffbe6;
+  --present-tint: #edfbf2;
+  --late: #b45309;
+  --late-tint: #fffbeb;
   --focus: #1677ff;
 
   --radius-card: 8px;

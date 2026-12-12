@@ -506,7 +506,7 @@ export const AdminParentLinksPage: React.FC = () => {
       render: (status: ParentInvitationStatus) => {
         const { color, label } = getInvitationTagProps(status);
         return (
-          <Tag variant="filled" color={color} className="!m-0">
+          <Tag variant="outlined" color={color} className="!m-0">
             {label}
           </Tag>
         );
@@ -580,7 +580,7 @@ export const AdminParentLinksPage: React.FC = () => {
             title="Picker options could not be loaded"
             description={optionsError}
             action={
-              <AntButton size="small" onClick={() => void loadOptions()}>
+              <AntButton size="small" loading={optionsLoading} onClick={() => void loadOptions()}>
                 Retry
               </AntButton>
             }
@@ -667,6 +667,7 @@ export const AdminParentLinksPage: React.FC = () => {
                 action={
                   <AntButton
                     size="small"
+                    loading={linksLoading}
                     onClick={() => setLinksReloadNonce((n) => n + 1)}
                   >
                     Retry
@@ -797,6 +798,7 @@ export const AdminParentLinksPage: React.FC = () => {
                 action={
                   <AntButton
                     size="small"
+                    loading={invLoading}
                     onClick={() => setInvReloadNonce((n) => n + 1)}
                   >
                     Retry

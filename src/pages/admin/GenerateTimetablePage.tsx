@@ -131,7 +131,7 @@ export const GenerateTimetablePage: React.FC = () => {
               showIcon
               title="Could not load options"
               description={loadError}
-              action={<Button onClick={() => setRetry((value) => value + 1)}>Try again</Button>}
+              action={<Button loading={loading} onClick={() => setRetry((value) => value + 1)}>Try again</Button>}
             />
           ) : (
             <Card
@@ -269,7 +269,7 @@ export const GenerateTimetablePage: React.FC = () => {
               </Form>
             </Card>
           )}
-          {saving && <LoadingIndicator label="Generating timetable draft" />}
+          {saving && <LoadingIndicator compact label="Generating timetable draft…" />}
           {error && <Alert type="error" showIcon title="Draft could not be generated" description={error} />}
           <Modal
             open={Boolean(result)}

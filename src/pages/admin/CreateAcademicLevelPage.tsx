@@ -40,6 +40,6 @@ export const CreateAcademicLevelPage: React.FC = () => {
       <SelectField label="Term" value={form.term} disabled={saving} onChange={(event) => setForm({ ...form, term: event.target.value })}>{terms.map((term) => <option key={term} value={term}>{formatTermCode(term)}</option>)}</SelectField>
       <TextField label="Intake code" value={form.intake_code} required disabled={saving} onChange={(event) => setForm({ ...form, intake_code: event.target.value })} />
       <TextField label="Teaching groups" type="number" min={1} step={1} required value={form.group_count} disabled={saving} onChange={(event) => setForm({ ...form, group_count: event.target.value })} />
-    </div></Card>{error && <p role="alert" className="text-attention">{error}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={saving} onClick={() => navigate(backTo)}>Cancel</Button><Button type="submit" disabled={saving || !form.level || !form.term}>{saving ? 'Saving…' : 'Prepare groups'}</Button></div></form>}
+    </div></Card>{error && <p role="alert" className="text-attention">{error}</p>}<div className="flex justify-end gap-2"><Button variant="ghost" disabled={saving} onClick={() => navigate(backTo)}>Cancel</Button><Button type="submit" loading={saving} disabled={!form.level || !form.term}>{saving ? 'Saving…' : 'Prepare groups'}</Button></div></form>}
   </Page></AppLayout>;
 };

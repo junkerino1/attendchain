@@ -41,7 +41,6 @@ export const NotFoundPage: React.FC = () => {
 
   const quickLinks = [
     { label: 'Notifications', to: '/notifications' },
-    { label: 'Actions', to: '/services' },
     { label: 'Sign in', to: '/login' },
   ];
 

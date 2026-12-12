@@ -520,9 +520,9 @@ export const UsersManagementPage: React.FC = () => {
 
   const roleBreakdownHint = stats
     ? `A: ${stats.by_role.admin} · T: ${stats.by_role.tutor} · S: ${stats.by_role.student} · P: ${stats.by_role.parent}`
-    : statsLoading
-      ? 'Loading role breakdown…'
-      : 'Role counts unavailable';
+    : !statsLoading
+      ? 'Role counts unavailable'
+      : undefined;
 
   const cohortSelectOptions = useMemo(
     () =>
@@ -688,7 +688,7 @@ export const UsersManagementPage: React.FC = () => {
       render: (status: BackendUserStatus | null) => {
         const { color, label } = getStatusTagProps(status);
         return (
-          <Tag variant="filled" color={color} className="!m-0">
+          <Tag variant="outlined" color={color} className="!m-0">
             {label}
           </Tag>
         );
@@ -830,11 +830,13 @@ export const UsersManagementPage: React.FC = () => {
           <StatCard
             label="Total Users"
             value={stats ? stats.total_users.toLocaleString() : '—'}
+            loading={statsLoading && !stats}
             hint={roleBreakdownHint}
           />
           <StatCard
             label="Active Accounts"
             value={stats ? stats.by_status.active.toLocaleString() : '—'}
+            loading={statsLoading && !stats}
             hint={
               stats
                 ? `${stats.active_last_7_days_count.toLocaleString()} signed in (7d)`
@@ -848,6 +850,7 @@ export const UsersManagementPage: React.FC = () => {
                 ? (stats.by_status.pending + stats.by_status.suspended).toLocaleString()
                 : '—'
             }
+            loading={statsLoading && !stats}
             trend={stats && stats.by_status.suspended > 0 ? 'down' : 'neutral'}
             change={
               stats && stats.by_status.suspended > 0
@@ -863,6 +866,7 @@ export const UsersManagementPage: React.FC = () => {
           <StatCard
             label="Parent-Student Links"
             value={stats ? stats.parent_student_links_count.toLocaleString() : '—'}
+            loading={statsLoading && !stats}
             hint={
               stats
                 ? `${stats.pending_parent_invitations_count.toLocaleString()} pending invites · ${stats.google_linked_count.toLocaleString()} Google`
@@ -944,7 +948,7 @@ export const UsersManagementPage: React.FC = () => {
             title="Unable to load user directory"
             description={loadError}
             action={
-              <AntButton size="small" onClick={handleRefresh}>
+              <AntButton size="small" loading={loading} onClick={handleRefresh}>
                 Retry
               </AntButton>
             }
@@ -1138,7 +1142,7 @@ export const UsersManagementPage: React.FC = () => {
               title="Directory options could not be loaded"
               description={optionsError}
               action={
-                <AntButton size="small" onClick={() => void loadProvisioningOptions()}>
+                <AntButton size="small" loading={optionsLoading} onClick={() => void loadProvisioningOptions()}>
                   Retry
                 </AntButton>
               }

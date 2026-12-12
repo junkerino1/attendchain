@@ -4,6 +4,7 @@ import { api } from '../../services/api';
 import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../common/LoadingIndicator';
 import { SelectField, TextField } from '../common/Field';
 import { Notice } from './AttendanceCommon';
 
@@ -29,7 +30,7 @@ export function RosterSubjectBrowser({ onSelect }: { onSelect: (courseId: number
     return [...grouped.values()].sort((a, b) => a.code.localeCompare(b.code));
   }, [result.data, term, search]);
 
-  return <Card title="Subjects" subtitle="Choose a subject to view its attendance sessions and student records." actions={<Button variant="secondary" onClick={result.reload} disabled={result.loading}>Refresh subjects</Button>}>
+  return <Card title="Subjects" subtitle="Choose a subject to view its attendance sessions and student records." actions={<Button variant="secondary" onClick={result.reload} loading={result.loading} disabled={result.loading}>Refresh subjects</Button>}>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
       <SelectField label="Academic term" value={term} onChange={event => setTerm(event.target.value)}>
         <option value="">All authorised terms</option>
@@ -38,15 +39,17 @@ export function RosterSubjectBrowser({ onSelect }: { onSelect: (courseId: number
       <TextField label="Find subject" value={search} onChange={event => setSearch(event.target.value)} />
     </div>
     {result.error && <Notice error>{result.error}</Notice>}
-    {result.loading && !result.data && <Notice>Loading your subjects...</Notice>}
-    <div className="space-y-3">{subjects.map(subject => <article key={subject.id} className="border border-line rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div className="space-y-1 min-w-0">
-        <strong className="font-mono">{subject.code}</strong>
-        <p className="text-sm">{subject.name}</p>
-        <p className="text-sm text-ink-2">{subject.classes.size} teaching {subject.classes.size === 1 ? 'class' : 'classes'} - {[...subject.terms].map(id => formatTermCode(result.data?.terms.find(item => item.id === id)?.code)).filter(Boolean).join(', ')}</p>
-      </div>
-      <Button variant="secondary" onClick={() => onSelect(subject.id)}>View subject roster</Button>
-    </article>)}</div>
+    {result.loading && !result.data && <LoadingIndicator compact label="Loading your subjects…" />}
+    <LoadingOverlay spinning={result.loading && Boolean(result.data)} label="Loading your subjects…">
+      <div className="space-y-3">{subjects.map(subject => <article key={subject.id} className="border border-line rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <strong className="font-mono">{subject.code}</strong>
+          <p className="text-sm">{subject.name}</p>
+          <p className="text-sm text-ink-2">{subject.classes.size} teaching {subject.classes.size === 1 ? 'class' : 'classes'} - {[...subject.terms].map(id => formatTermCode(result.data?.terms.find(item => item.id === id)?.code)).filter(Boolean).join(', ')}</p>
+        </div>
+        <Button variant="secondary" onClick={() => onSelect(subject.id)}>View subject roster</Button>
+      </article>)}</div>
+    </LoadingOverlay>
     {!result.loading && !result.error && subjects.length === 0 && <Notice>{term || search.trim() ? 'No subjects match these filters.' : 'No subjects are assigned to your attendance roster yet.'}</Notice>}
   </Card>;
 }

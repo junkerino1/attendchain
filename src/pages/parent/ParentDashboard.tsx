@@ -6,6 +6,7 @@ import { StatCard } from '../../components/common/StatCard';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { PopUpSelect } from '../../components/common/PopUpSelect';
 import { EmptyState, LinkRow } from '../../components/common/Primitives';
 import { api } from '../../services/api';
@@ -118,10 +119,18 @@ export const ParentDashboard: React.FC = () => {
   ) : undefined;
 
   if (!current) return (
-    <AppLayout heading="Parent overview"><Page title="Overview" actions={selector}><Card title={loading ? 'Loading linked students…' : error ? 'Unable to load students' : 'No linked students'}>
-      {error && <p role="alert" className="mb-3">{error}</p>}
-      {!loading && !students.length && <Button href="/parent/link">Link a student</Button>}
-    </Card></Page></AppLayout>
+    <AppLayout heading="Parent overview">
+      <Page title="Overview" actions={selector}>
+        {loading ? (
+          <LoadingIndicator label="Loading linked students…" />
+        ) : (
+          <Card title={error ? 'Unable to load students' : 'No linked students'}>
+            {error && <p role="alert" className="mb-3">{error}</p>}
+            {!students.length && <Button href="/parent/link">Link a student</Button>}
+          </Card>
+        )}
+      </Page>
+    </AppLayout>
   );
 
   const threshold = Number(overview?.policy?.min_attendance_percentage ?? 80);
@@ -135,6 +144,8 @@ export const ParentDashboard: React.FC = () => {
         description={`${current.name} (${current.id}) · ${current.programme}`}
         actions={selector}
       >
+        <LoadingOverlay spinning={loading} label="Loading student overview…">
+        <div className="space-y-5">
         {overview?.attendance_status === 'demo' && <Card title="Demo attendance" subtitle="These attendance figures are sample data." children={null} />}
         {attendanceUnavailable && <Card title="Attendance unavailable" subtitle="Attendance records have not been provided yet." children={null} />}
         {!attendanceUnavailable && belowThreshold && (
@@ -281,6 +292,8 @@ export const ParentDashboard: React.FC = () => {
             </Card>
           </>
         )}
+        </div>
+        </LoadingOverlay>
       </Page>
     </AppLayout>
   );

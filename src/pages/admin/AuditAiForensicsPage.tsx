@@ -12,6 +12,7 @@ import {
   Segmented,
   Select,
   Skeleton,
+  Spin,
   Table,
   Tabs,
   Tag,
@@ -93,7 +94,7 @@ function getStatusTagMeta(status: string | null | undefined): {
   label: string;
   icon: React.ReactNode;
 } {
-  switch ((status ?? '').toLowerCase()) {
+  switch ((status ?? '').trim().toLowerCase()) {
     case 'verified':
       return { color: 'success', label: 'Verified', icon: <CheckCircleOutlined /> };
     case 'unanchored':
@@ -114,7 +115,7 @@ function getStatusTagMeta(status: string | null | undefined): {
 }
 
 function getSeverityColor(severity: string | null | undefined): TagProps['color'] {
-  switch ((severity ?? '').toLowerCase()) {
+  switch ((severity ?? '').trim().toLowerCase()) {
     case 'critical':
     case 'high':
       return 'error';
@@ -130,7 +131,7 @@ function getSeverityColor(severity: string | null | undefined): TagProps['color'
 function getSeverityAlertType(
   severity: AiInvestigatePayload['overall_severity'] | string
 ): 'info' | 'warning' | 'error' {
-  switch ((severity ?? '').toLowerCase()) {
+  switch ((severity ?? '').trim().toLowerCase()) {
     case 'critical':
     case 'high':
       return 'error';
@@ -142,7 +143,7 @@ function getSeverityAlertType(
 }
 
 function getConfidenceColor(confidence: AiAskPayload['confidence'] | string): TagProps['color'] {
-  switch ((confidence ?? '').toLowerCase()) {
+  switch ((confidence ?? '').trim().toLowerCase()) {
     case 'high':
       return 'success';
     case 'medium':
@@ -464,7 +465,7 @@ export function AuditAiForensicsPage() {
       render: (status: string) => {
         const meta = getStatusTagMeta(status);
         return (
-          <Tag variant="filled" color={meta.color} icon={meta.icon} className="!text-[12px] !m-0">
+          <Tag variant="outlined" color={meta.color} icon={meta.icon} className="!text-[12px] !m-0">
             {meta.label}
           </Tag>
         );
@@ -504,7 +505,7 @@ export function AuditAiForensicsPage() {
       key: 'severity',
       width: 115,
       render: (sev: string) => (
-        <Tag variant="filled" color={getSeverityColor(sev)} className="!text-[12px] !m-0 uppercase">
+        <Tag variant="outlined" color={getSeverityColor(sev)} className="!text-[12px] !m-0 uppercase">
           {sev}
         </Tag>
       ),
@@ -676,6 +677,7 @@ export function AuditAiForensicsPage() {
       )}
 
       {digestResult && (
+        <Spin spinning={digestLoading} description="Generating compliance digest…">
         <div className="space-y-5">
           {/* Stats snapshot strip */}
           {digestResult.stats_snapshot && (
@@ -760,7 +762,7 @@ export function AuditAiForensicsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[14px] font-semibold text-ink">{sig.title}</span>
                       <Tag
-                        variant="filled"
+                        variant="outlined"
                         color={getSeverityColor(sig.severity)}
                         className="!text-[12px] !m-0 uppercase"
                       >
@@ -823,6 +825,7 @@ export function AuditAiForensicsPage() {
             fallback_reason={digestResult.fallback_reason}
           />
         </div>
+        </Spin>
       )}
     </div>
   );
@@ -954,6 +957,7 @@ export function AuditAiForensicsPage() {
       )}
 
       {investigateResult && (
+        <Spin spinning={investigateLoading} description="Running forensic investigation…">
         <div className="space-y-5">
           {/* Overall Severity Alert */}
           <Alert
@@ -1058,7 +1062,7 @@ export function AuditAiForensicsPage() {
                             )}
                           </span>
                           <Tag
-                            variant="filled"
+                            variant="outlined"
                             color={statusMeta.color}
                             icon={statusMeta.icon}
                             className="!text-[12px] !m-0"
@@ -1162,6 +1166,7 @@ export function AuditAiForensicsPage() {
             fallback_reason={investigateResult.fallback_reason}
           />
         </div>
+        </Spin>
       )}
     </div>
   );
@@ -1282,6 +1287,7 @@ export function AuditAiForensicsPage() {
       )}
 
       {askResult && (
+        <Spin spinning={askLoading} description="Querying audit logs…">
         <div className="space-y-5">
           {/* Grounded Answer Card */}
           <AntCard
@@ -1290,7 +1296,7 @@ export function AuditAiForensicsPage() {
             extra={
               <div className="flex flex-wrap items-center gap-2">
                 <Tag
-                  variant="filled"
+                  variant="outlined"
                   color={getConfidenceColor(askResult.confidence)}
                   className="!text-[12px] !m-0 uppercase"
                 >
@@ -1362,7 +1368,7 @@ export function AuditAiForensicsPage() {
                             </span>
                           </div>
                           <Tag
-                            variant="filled"
+                            variant="outlined"
                             color={statusMeta.color}
                             icon={statusMeta.icon}
                             className="!text-[12px] !m-0"
@@ -1404,6 +1410,7 @@ export function AuditAiForensicsPage() {
             fallback_reason={askResult.fallback_reason}
           />
         </div>
+        </Spin>
       )}
     </div>
   );

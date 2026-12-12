@@ -72,12 +72,12 @@ export const VenuesPage: React.FC = () => {
   const query = search.trim().toLowerCase();
   const filtered = venues.filter((venue) => `${venue.code} ${venue.venue_type}`.toLowerCase().includes(query));
   return <AppLayout heading="Venues"><AcademicSurface><Page title="Venues" actions={<>
-    <Button variant="outline" disabled={loading} onClick={() => setRefresh((value) => value + 1)}><ReloadOutlined />Refresh</Button>
+    <Button variant="outline" loading={loading} onClick={() => setRefresh((value) => value + 1)}>{!loading && <ReloadOutlined aria-hidden />}Refresh</Button>
     <Button onClick={() => navigate('/admin/venues/new')}><PlusOutlined />Add venue</Button>
   </>}>
     <div className="course-directory-toolbar p-4"><Input size="large" allowClear prefix={<SearchOutlined className="text-ink-3" />} placeholder="Search venues" aria-label="Search venues" className="w-full sm:!w-80" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
     <div aria-live="polite" aria-busy={loading}>
-      {loading ? <LoadingIndicator label="Loading venues" /> : error ? <Alert type="error" showIcon title="Could not load venues" description={error} action={<Button onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} /> : <Card className="course-directory-card" padding="p-0">
+      {loading ? <LoadingIndicator label="Loading venues" /> : error ? <Alert type="error" showIcon title="Could not load venues" description={error} action={<Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} /> : <Card className="course-directory-card" padding="p-0">
         <div className="hidden lg:block"><Table<VenueRecord> rowKey="id" columns={columns} dataSource={filtered}
           expandable={{ rowExpandable: (venue) => venue.unavailabilities.length > 0, expandedRowRender: closures }}
           pagination={filtered.length > 10 ? { pageSize: 10, showSizeChanger: false } : false} locale={{ emptyText: <Empty description="No venues found." /> }} /></div>

@@ -45,7 +45,7 @@ export const CourseStaffModal: React.FC<{
   };
   return (
     <Modal isOpen onClose={() => { if (!saving) onClose(); }} title="Assign teaching staff" subtitle={offering.offering_code} maxWidth="max-w-xl">
-      {loading ? <LoadingIndicator label="Loading eligible staff" /> : loadError ? (
+      {loading ? <LoadingIndicator compact label="Loading eligible staff…" /> : loadError ? (
         <div className="space-y-4"><p role="alert" className="t-body text-attention">{loadError}</p>
           <Button onClick={() => setRetry((value) => value + 1)}>Try again</Button></div>
       ) : (
@@ -60,7 +60,7 @@ export const CourseStaffModal: React.FC<{
           {saveError && <p role="alert" className="t-body text-attention">{saveError}</p>}
           <div className="flex justify-end gap-2 pt-4 border-t border-line">
             <Button onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="primary" htmlType="submit" disabled={saving || people.length === 0}>{saving ? 'Saving…' : 'Save assignments'}</Button>
+            <Button type="primary" htmlType="submit" loading={saving} disabled={people.length === 0}>{saving ? 'Saving…' : 'Save assignments'}</Button>
           </div>
         </form>
       )}

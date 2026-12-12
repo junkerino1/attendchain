@@ -4,6 +4,7 @@ import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { SelectField } from '../../components/common/Field';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { Notice, time } from '../../components/attendance/AttendanceCommon';
 import { formatTermCode } from '../../config/academic';
@@ -105,7 +106,11 @@ export const ParentAttendancePage: React.FC = () => {
   </SelectField></div> : undefined;
   return <AppLayout heading="Attendance"><Page title="Attendance" description={current ? `${current.name} (${current.id})` : 'Attendance for your linked student'} actions={selector}>
     {error && <Notice error>{error}</Notice>}
-    {loading && !current && <Card><Notice>Loading attendance...</Notice></Card>}
-    {current && overview ? <ParentAttendanceDetails key={overview.student.id} overview={overview} /> : !loading && !error && <Card><EmptyState title={current ? 'No attendance records' : 'No linked student'} message={current ? 'Attendance records will appear here once available.' : 'Link a student to view attendance.'} /></Card>}
+    {loading && !current && <Card><LoadingIndicator compact label="Loading attendance…" /></Card>}
+    {current && overview ? (
+      <LoadingOverlay spinning={loading} label="Loading attendance…">
+        <ParentAttendanceDetails key={overview.student.id} overview={overview} />
+      </LoadingOverlay>
+    ) : !loading && !error && <Card><EmptyState title={current ? 'No attendance records' : 'No linked student'} message={current ? 'Attendance records will appear here once available.' : 'Link a student to view attendance.'} /></Card>}
   </Page></AppLayout>;
 };

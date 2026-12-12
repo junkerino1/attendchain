@@ -127,7 +127,7 @@ export const PersonalTimetablePage: React.FC<Props> = (props) => {
         {loading ? <LoadingIndicator label="Loading your timetable" /> : error ? <Alert type="error" showIcon title="Could not load your timetable" description={error}
           action={<Button onClick={() => void load(term, selectedWeek)}>Retry</Button>} /> : !hasSlots ? <div className="course-directory-empty"><Empty description={`No timetable is available for ${timetableName || 'your account'} in term ${viewedTerm} · Week ${week}.`} /></div>
           : <div className="space-y-5">{timetables.filter((timetable) => timetable.slots.length > 0).map((timetable) => <section key={timetable.id} className="space-y-3 academic-timetable">
-            {timetables.length > 1 && <div><Tag>Term {timetable.term}</Tag><Tag>Version {timetable.version}</Tag></div>}
+            {timetables.length > 1 && <div className="flex flex-wrap gap-1.5"><Tag variant="outlined" className="!m-0">Term {timetable.term}</Tag><Tag variant="outlined" className="!m-0">Version {timetable.version}</Tag></div>}
             <TimetableMatrix slots={timetable.slots} showTutor showStatus dayLabels={calendarDayLabels(timetable)} days={WEEK.filter((day) => Boolean(calendarDayLabels(timetable)[day]))} />
           </section>)}</div>}
       </div>

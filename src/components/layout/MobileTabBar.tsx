@@ -99,7 +99,21 @@ export const MobileTabBar: React.FC = () => {
             <AntBadge
               count={badge}
               size="small"
-              color={urgent ? (isDark ? '#ff6b7e' : '#c41230') : isDark ? '#595959' : '#8c8c8c'}
+              style={
+                urgent
+                  ? {
+                      backgroundColor: isDark ? '#2a1418' : '#fff1f2',
+                      color: isDark ? '#ff6b7e' : '#c41230',
+                      boxShadow: isDark ? '0 0 0 1px #5c2630' : '0 0 0 1px #fecdd3',
+                      fontWeight: 600,
+                    }
+                  : {
+                      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#f5f6f8',
+                      color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#4b5563',
+                      boxShadow: isDark ? '0 0 0 1px rgba(255, 255, 255, 0.16)' : '0 0 0 1px #d9d9d9',
+                      fontWeight: 500,
+                    }
+              }
             />
           ) : null}
         </Link>
@@ -154,7 +168,7 @@ export const MobileTabBar: React.FC = () => {
                   overflowCount={99}
                   size="small"
                   offset={[6, -2]}
-                  color={urgent ? (isDark ? '#ff6b7e' : '#c41230') : '#1677ff'}
+                  color={urgent ? (isDark ? '#e11d48' : '#c41230') : isDark ? '#1668dc' : '#1677ff'}
                 >
                   <Icon className="w-5 h-5" strokeWidth={active ? 2.1 : 1.75} aria-hidden />
                 </AntBadge>

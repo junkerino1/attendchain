@@ -4,6 +4,7 @@ import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { NotificationItem } from '../../types';
@@ -11,9 +12,10 @@ import { useMonitoredStudent } from './ParentDashboard';
 import { useToast } from '../../context/ToastContext';
 
 export const ParentAlertsPage: React.FC = () => {
-  const { current, overview } = useMonitoredStudent();
+  const { current, overview, loading: studentLoading } = useMonitoredStudent();
   const [inboxAlerts, setInboxAlerts] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState('');
   const { showToast } = useToast();
@@ -36,14 +38,19 @@ export const ParentAlertsPage: React.FC = () => {
   }, [overview, inboxAlerts, readIds]);
 
   const handleMarkRead = async (notif: NotificationItem) => {
+    setBusyId(notif.id);
     try {
       await api.markNotificationRead(notif.id);
       setReadIds(prev => new Set(prev).add(notif.id));
       showToast('Marked alert as read.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to mark alert as read.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
+
+  const isLoading = loading || studentLoading;
 
   return (
     <AppLayout heading="Parent Alerts">
@@ -53,12 +60,15 @@ export const ParentAlertsPage: React.FC = () => {
       >
         {loadError && notifications.length > 0 && <p role="status">{loadError}</p>}
         <Card padding="p-0">
-          {notifications.length === 0 ? (
+          {isLoading && notifications.length === 0 ? (
+            <LoadingIndicator compact label="Loading alerts…" />
+          ) : notifications.length === 0 ? (
             <EmptyState
-              title={loading ? 'Loading alerts…' : loadError ? 'Alerts unavailable' : 'No alerts'}
+              title={loadError ? 'Alerts unavailable' : 'No alerts'}
               message={loadError || 'Official threshold notices and leave updates will appear here.'}
             />
           ) : (
+            <LoadingOverlay spinning={isLoading} label="Refreshing alerts…">
             <div className="divide-y divide-line">
               {notifications.map((notif) => (
                 <div key={notif.id} className="p-5 space-y-1.5">
@@ -83,7 +93,7 @@ export const ParentAlertsPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <span className="t-caption font-mono text-ink-3 tabular-nums">{notif.timestamp}</span>
                       {!notif.is_read && (
-                        <Button variant="secondary" size="sm" onClick={() => handleMarkRead(notif)}>
+                        <Button variant="secondary" size="sm" loading={busyId === notif.id} onClick={() => handleMarkRead(notif)}>
                           Mark read
                         </Button>
                       )}
@@ -94,6 +104,7 @@ export const ParentAlertsPage: React.FC = () => {
                 </div>
               ))}
             </div>
+            </LoadingOverlay>
           )}
         </Card>
       </Page>

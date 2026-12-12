@@ -5,6 +5,7 @@ import { trendPercentage } from '../../services/attendanceTrend';
 import type { SummaryRow } from '../../services/attendance';
 import { Card } from '../../components/common/Card';
 import { SelectField, TextField } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { EmptyState } from '../../components/common/Primitives';
 
 type Report = Awaited<ReturnType<typeof api.getClassTurnUp>>;
@@ -109,7 +110,7 @@ export function AttendanceBreakdown({ byCourse = false, tutor = false }: { byCou
         </SelectField>
       </div>
       {!live || current?.failed ? <EmptyState title="Attendance report unavailable" message="Connect to the attendance service to view verified results." />
-        : !current ? <p role="status" className="t-callout text-ink-2">Loading attendance…</p>
+        : !current ? <LoadingIndicator compact label="Loading attendance…" />
         : incomplete ? <EmptyState title="Narrow the attendance report" message="Select a term or course to see complete totals." />
         : rows.length === 0 ? <EmptyState title="No matching attendance" message="Try a different search or scope." />
         : <>
@@ -187,7 +188,7 @@ function ClassStudents({ row, tutor }: { row: Row; tutor: boolean }) {
   return <div ref={panel} id="class-students" className="scroll-mt-24"><Card title={`Student attendance · ${row.code} ${row.name}`}
     actions={<Link className={linkClass} to={`${tutor ? '/tutor/analytics' : '/analytics'}?course_offering_id=${row.offering}&class_id=${row.id}`}>View class trend</Link>}>
     <div className="max-w-sm mb-4"><TextField label="Find student" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-    {!result ? <p role="status" className="t-callout text-ink-2">Loading students…</p>
+    {!result ? <LoadingIndicator compact label="Loading students…" />
       : result.error ? <EmptyState title="Student attendance unavailable" message={result.error} />
       : matches.length === 0 ? <EmptyState title="No matching students" message="Search by student name or number." />
       : <div className="overflow-x-auto"><table className="data-table">

@@ -11,7 +11,6 @@ import {
   CalendarDays,
   ChartLine,
   ClipboardCheck,
-  Compass,
   FileText,
   GraduationCap,
   LibraryBig,
@@ -195,10 +194,6 @@ export const NAVIGATION: Record<UserRole, NavSection[]> = {
     },
   ],
 };
-
-for (const sections of Object.values(NAVIGATION)) {
-  sections.push({ items: [{ label: 'Actions', to: '/services', icon: Compass }] });
-}
 
 export const ROLE_HOME: Record<UserRole, string> = {
   admin: '/admin',

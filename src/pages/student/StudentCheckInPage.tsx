@@ -5,6 +5,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { AttendanceCamera } from '../../components/attendance/AttendanceCamera';
 import { Notice, Status, time } from '../../components/attendance/AttendanceCommon';
 import { api } from '../../services/api';
@@ -143,25 +144,26 @@ export const StudentCheckInPage = () => {
           </Card>
         ) : (
           <Card title="Attendance Check-In" subtitle="Scan the live classroom QR code">
-            <div className="space-y-4">
-              <p className="t-callout text-ink-2">
-                Allow camera and location access when prompted to verify classroom check-in.
-              </p>
-              <AttendanceCamera onDecoded={scan} disabled={unavailable} resumeKey={resumeKey} ignoredText={ignoredText} />
-              {busy && <Notice>Submitting attendance to the server…</Notice>}
-              {error && <Notice error>{error}</Notice>}
-              {retryAvailable && <Button variant="secondary" onClick={() => {
-                setRetryAvailable(false);
-                setError('');
-                setIgnoredText('');
-                setResumeKey(key => key + 1);
-              }}>Try Again</Button>}
-              {cooldownSeconds > 0 && (
-                <Notice>
-                  Please wait <span className="font-mono tabular-nums">{cooldownSeconds}s</span> before scanning again.
-                </Notice>
-              )}
-            </div>
+            <LoadingOverlay spinning={busy} label="Submitting attendance…">
+              <div className="space-y-4">
+                <p className="t-callout text-ink-2">
+                  Allow camera and location access when prompted to verify classroom check-in.
+                </p>
+                <AttendanceCamera onDecoded={scan} disabled={unavailable} resumeKey={resumeKey} ignoredText={ignoredText} />
+                {error && <Notice error>{error}</Notice>}
+                {retryAvailable && <Button variant="secondary" onClick={() => {
+                  setRetryAvailable(false);
+                  setError('');
+                  setIgnoredText('');
+                  setResumeKey(key => key + 1);
+                }}>Try Again</Button>}
+                {cooldownSeconds > 0 && (
+                  <Notice>
+                    Please wait <span className="font-mono tabular-nums">{cooldownSeconds}s</span> before scanning again.
+                  </Notice>
+                )}
+              </div>
+            </LoadingOverlay>
           </Card>
         )}
 

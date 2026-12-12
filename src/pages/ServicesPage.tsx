@@ -235,7 +235,7 @@ function ActionForm({ action, initial, auto }: { action: Action; initial: Values
               type="submit"
               size="md"
               variant={action.method === 'DELETE' ? 'danger' : 'primary'}
-              disabled={busy}
+              loading={busy}
               className="w-full sm:w-auto"
             >
               {busy ? 'Working…' : action.method === 'GET' ? 'View results' : action.title}
@@ -311,11 +311,7 @@ export function ServicesPage({ operation, title, description, initial = {}, auto
   const filtered = directoryItems.filter((a) => `${a.title} ${a.group}`.toLowerCase().includes(query));
   const groups = Array.from(new Set(filtered.map((a) => a.group)));
 
-  // Preserve Page SubNav on top-level/tabbed routes; only show Back when opened from /services.
-  const resolvedBack =
-    back === null
-      ? undefined
-      : back ?? (!operation && selectedParam ? { to: '/services', label: 'All actions' } : undefined);
+  const resolvedBack = back === null ? undefined : back;
   const resolvedWidth = width ?? (selectedParam ? 'narrow' : 'default');
 
   return (

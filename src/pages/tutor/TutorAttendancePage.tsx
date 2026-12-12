@@ -5,6 +5,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { SessionBrowser } from '../../components/attendance/SessionBrowser';
 import { OpenAttendance } from '../../components/attendance/OpenAttendance';
 import { TutorCredentials } from '../../components/attendance/TutorCredentials';
@@ -26,8 +27,8 @@ export const TutorAttendancePage = () => {
   function select(next: number, flagged?: boolean) { setAction(null); setHistory(false); if (flagged) { window.location.assign(`/tutor/session/roster?session=${next}&flagged=1`); return; } setParams({ session: String(next) }); }
   return <AppLayout heading="Class session"><Page title="Attendance session" actions={<Button href={`/tutor/session/roster${id ? `?session=${id}` : ''}`} variant="secondary">Attendance roster</Button>}>
     {id > 0 && <Card title={session ? `${session.course_code} · ${session.class_code}` : 'Session details'}>
-      {detail.error && <Notice error>{detail.error}</Notice>}{detail.loading && !session && <Notice>Loading session…</Notice>}
-      {session && <div className="space-y-4"><p>{session.course_name} · {session.tutor_name} · {session.venue_code ?? 'Venue unavailable'}</p>
+      {detail.error && <Notice error>{detail.error}</Notice>}{detail.loading && !session && <LoadingIndicator compact label="Loading session…" />}
+      {session && <LoadingOverlay spinning={detail.loading} label="Refreshing session…"><div className="space-y-4"><p>{session.course_name} · {session.tutor_name} · {session.venue_code ?? 'Venue unavailable'}</p>
         <p className="font-mono text-sm">{time(session.starts_at)} — {time(session.ends_at)} · Malaysia time</p>
         <div className="flex flex-wrap gap-2"><Status value={session.attendance_status} /><Status value={session.verification_status} />{session.window?.is_demonstration && <span className="text-sm">Synthetic demonstration evidence</span>}</div>
         <div className="flex flex-wrap items-center gap-2"><Button variant="secondary" href={`/tutor/session/roster?session=${id}&checked_in=1`}>{session.attendance_counts?.checked_in !== undefined ? `${session.attendance_counts.checked_in} checked in` : 'View checked-in students'}</Button>{(session.attendance_counts?.flagged ?? 0) > 0 && <Button variant="secondary" href={`/tutor/session/roster?session=${id}&flagged=1`}>{session.attendance_counts?.flagged} flagged</Button>}<span className="text-sm">{session.class_location?.configured ? `Geofence: ${session.class_location.radius_meters} m` : 'No venue GPS configured'}</span></div>
@@ -37,10 +38,10 @@ export const TutorAttendancePage = () => {
           {session.capabilities.close && <Button variant="secondary" onClick={() => setAction('close')}>Close attendance</Button>}
           {session.capabilities.review && <Button variant="secondary" onClick={() => setAction('review')}>Review suspension</Button>}
           {session.window && <Button variant="secondary" onClick={() => setHistory(true)}>Session history</Button>}
-          <Button variant="ghost" disabled={detail.loading} onClick={detail.reload}>Refresh details</Button>
+          <Button variant="ghost" loading={detail.loading} disabled={detail.loading} onClick={detail.reload}>Refresh details</Button>
         </div></>
         {!session.capabilities.open && !session.window && <Notice>Opening requires a valid assigned session between 15 minutes before class start and class end. Server decisions remain authoritative.</Notice>}
-      </div>}
+      </div></LoadingOverlay>}
     </Card>}
     {session?.capabilities.credentials && <TutorCredentials key={id} session={session} onChanged={detail.reload} />}
     <SessionBrowser selected={id} onSelect={select} todayOnly />

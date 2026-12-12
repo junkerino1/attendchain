@@ -76,14 +76,13 @@ const COMMANDS: CommandItem[] = [
   { id: 'ana-tb', title: 'Attendance by time of day', category: 'Analytics', url: '/analytics/time-bands', roleLabel: 'All' },
   { id: 'ana-wl', title: 'Faculty debarment watchlist', category: 'Analytics', url: '/analytics/watchlist', roleLabel: 'All' },
   { id: 'notifs', title: 'Notifications inbox', category: 'Communication', url: '/notifications', roleLabel: 'All' },
-  { id: 'actions', title: 'All actions', category: 'Directory', url: '/services', roleLabel: 'All' },
 ];
 
 const ROLE_TAG_COLORS: Record<string, TagProps['color']> = {
   Admin: 'blue',
   Tutor: 'cyan',
-  Student: 'green',
-  Parent: 'gold',
+  Student: 'success',
+  Parent: 'warning',
   All: 'default',
 };
 
@@ -205,7 +204,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
                 <div className="t-caption text-ink-3">{item.category}</div>
               </div>
               <Tag
-                variant="filled"
+                variant="outlined"
                 color={ROLE_TAG_COLORS[item.roleLabel] ?? 'default'}
                 className="shrink-0 ml-3 font-medium"
                 style={{ marginInlineEnd: 0, fontSize: 12 }}

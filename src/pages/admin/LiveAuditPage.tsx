@@ -15,6 +15,7 @@ import {
   Select,
   Skeleton,
   Space,
+  Spin,
   Table,
   Tag,
   Timeline,
@@ -93,7 +94,7 @@ function getIntegrityMeta(status: string | null | undefined): {
   icon: React.ReactNode;
   alertType: 'success' | 'warning' | 'error' | 'info';
 } {
-  switch ((status ?? '').toLowerCase()) {
+  switch ((status ?? '').trim().toLowerCase()) {
     case 'verified':
       return {
         color: 'success',
@@ -641,7 +642,7 @@ export function LiveAuditPage() {
         return (
           <div className="min-w-0 space-y-1">
             <div className="text-[13px] font-medium text-ink truncate max-w-[165px]">{actorName}</div>
-            <Tag variant="filled" color="default" className="!text-[12px] !m-0">
+            <Tag variant="outlined" color="default" className="!text-[12px] !m-0">
               {roleText}
             </Tag>
           </div>
@@ -703,7 +704,7 @@ export function LiveAuditPage() {
       render: (status: string) => {
         const meta = getIntegrityMeta(status);
         return (
-          <Tag variant="filled" color={meta.color} icon={meta.icon} className="!text-[12px] !m-0">
+          <Tag variant="outlined" color={meta.color} icon={meta.icon} className="!text-[12px] !m-0">
             {meta.label}
           </Tag>
         );
@@ -729,7 +730,7 @@ export function LiveAuditPage() {
   // Drawer helpers
   const detailStatusMeta = getIntegrityMeta(detail?.verification_status);
   const canReAnchor = Boolean(
-    detail && ['unanchored', 'pending', 'failed'].includes((detail.verification_status ?? '').toLowerCase())
+    detail && ['unanchored', 'pending', 'failed'].includes((detail.verification_status ?? '').trim().toLowerCase())
   );
   const detailAiBadge = getAiProviderBadge(detail?.ai_provider, detail?.ai_summary_status);
   const verificationsList: AuditVerificationEntry[] = Array.isArray(detail?.verifications)
@@ -774,17 +775,19 @@ export function LiveAuditPage() {
                 variant="outlined"
                 className="!inline-flex !items-center !gap-2 !px-2.5 !py-1 !text-[12px] !m-0 bg-surface"
               >
-                <AntBadge
-                  status={
-                    health
-                      ? health.reachable
-                        ? 'success'
+                {loadingHealth && !health ? (
+                  <Spin size="small" />
+                ) : (
+                  <AntBadge
+                    status={
+                      health
+                        ? health.reachable
+                          ? 'success'
+                          : 'error'
                         : 'error'
-                      : loadingHealth
-                        ? 'processing'
-                        : 'error'
-                  }
-                />
+                    }
+                  />
+                )}
                 <span className="font-medium text-ink">{driverLabel}</span>
                 {blockHeight !== undefined && (
                   <span className="font-mono tabular-nums text-ink-2">
@@ -845,7 +848,7 @@ export function LiveAuditPage() {
                       <Tooltip key={d.log_id} title={d.reason || d.status || 'Inspect discrepancy'}>
                         <Link to={`/admin/ledger/${d.log_id}`} className="no-underline">
                           <Tag
-                            variant="filled"
+                            variant="outlined"
                             color="error"
                             className="cursor-pointer font-mono tabular-nums !text-[12px] !m-0"
                           >
@@ -881,6 +884,7 @@ export function LiveAuditPage() {
           <StatCard
             label="Total Audit Records"
             value={hasSummaryCounts ? totalRecords.toLocaleString() : '—'}
+            loading={loadingHealth && !hasSummaryCounts}
             hint={
               stats?.total_verifications !== undefined
                 ? `${stats.total_verifications.toLocaleString()} verification checks`
@@ -890,6 +894,7 @@ export function LiveAuditPage() {
           <StatCard
             label="Verified on Chain"
             value={hasSummaryCounts ? verifiedRecords.toLocaleString() : '—'}
+            loading={loadingHealth && !hasSummaryCounts}
             change={
               hasSummaryCounts && totalRecords > 0
                 ? `${Math.round((verifiedRecords / totalRecords) * 100)}%`
@@ -901,6 +906,7 @@ export function LiveAuditPage() {
           <StatCard
             label="Unanchored / Pending"
             value={hasSummaryCounts ? unanchoredRecords.toLocaleString() : '—'}
+            loading={loadingHealth && !hasSummaryCounts}
             change={unanchoredRecords > 0 ? 'Awaiting anchor' : undefined}
             trend="neutral"
             hint="Queued or unconfirmed entries"
@@ -908,6 +914,7 @@ export function LiveAuditPage() {
           <StatCard
             label="Tampered / Flagged"
             value={hasSummaryCounts ? flaggedRecords.toLocaleString() : '—'}
+            loading={loadingHealth && !hasSummaryCounts}
             change={flaggedRecords > 0 ? 'Attention' : hasSummaryCounts ? 'Intact' : undefined}
             trend={flaggedRecords > 0 ? 'down' : 'up'}
             hint={flaggedRecords > 0 ? 'Requires immediate forensic review' : 'No hash discrepancies'}
@@ -978,7 +985,8 @@ export function LiveAuditPage() {
                 </AntButton>
               )}
               <AntButton
-                icon={<ReloadOutlined spin={loadingList || loadingHealth} />}
+                icon={<ReloadOutlined />}
+                loading={loadingList || loadingHealth}
                 onClick={refreshAll}
               >
                 Refresh
@@ -1061,7 +1069,7 @@ export function LiveAuditPage() {
             </span>
             {detail && (
               <Tag
-                variant="filled"
+                variant="outlined"
                 color={detailStatusMeta.color}
                 icon={detailStatusMeta.icon}
                 className="!text-[12px] !m-0"
@@ -1113,7 +1121,7 @@ export function LiveAuditPage() {
               description={
                 detail.latest_verification?.discrepancy_reason
                   ? detail.latest_verification.discrepancy_reason
-                  : detail.verification_status === 'verified'
+                  : (detail.verification_status ?? '').trim().toLowerCase() === 'verified'
                     ? 'Computed SHA-256 payload hash, previous chain link, and ledger anchor match.'
                     : canReAnchor
                       ? 'Record hash is stored locally and awaiting blockchain anchor confirmation.'
@@ -1190,7 +1198,7 @@ export function LiveAuditPage() {
                     {detailAiBadge.label}
                   </Tag>
                   {detail.ai_summary_status && (
-                    <Tag variant="filled" className="font-mono !text-[12px] !m-0">
+                    <Tag variant="outlined" className="font-mono !text-[12px] !m-0">
                       {detail.ai_summary_status}
                     </Tag>
                   )}
@@ -1246,7 +1254,7 @@ export function LiveAuditPage() {
                               ? 'Internal Service'
                               : 'System')}
                         </span>
-                        <Tag variant="filled" className="!text-[12px] !m-0">
+                        <Tag variant="outlined" className="!text-[12px] !m-0">
                           {formatActorRole(detail.actor_role, detail.actor?.role)}
                         </Tag>
                       </div>
@@ -1408,7 +1416,7 @@ export function LiveAuditPage() {
                       <div className="space-y-1.5 pb-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Tag
-                            variant="filled"
+                            variant="outlined"
                             color={entry.is_valid ? 'success' : 'error'}
                             className="!text-[12px] !m-0"
                           >

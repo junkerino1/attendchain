@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
+import { LoadingIndicator, LoadingOverlay } from '../components/common/LoadingIndicator';
 import { SelectField, TextArea } from '../components/common/Field';
 import { AppLayout } from '../components/layout/AppLayout';
 import { Page } from '../components/layout/Page';
@@ -40,7 +41,7 @@ function MessageForm({ onSend, reply = false }: { onSend: Send; reply?: boolean 
   return <form onSubmit={submit} className="space-y-3">
     <TextArea label={reply ? 'Reply' : 'Message'} value={body} maxLength={2000} required disabled={sending} error={error}
       onChange={event => { pendingId.current = null; setBody(event.target.value); }} />
-    <Button type="submit" disabled={!body.trim() || sending}>{sending ? 'Sending…' : reply ? 'Send reply' : 'Send message'}</Button>
+    <Button type="submit" loading={sending} disabled={!body.trim() || sending}>{sending ? 'Sending…' : reply ? 'Send reply' : 'Send message'}</Button>
   </form>;
 }
 
@@ -52,7 +53,7 @@ function NewConversation({ onCreated }: { onCreated: (id: number) => void }) {
 
   return <Card title="New message">
     <div className="space-y-4">
-      {options.loading && <p role="status">Loading assigned tutors…</p>}
+      {options.loading && <LoadingIndicator compact label="Loading assigned tutors…" />}
       {options.error && <p role="alert">{options.error}</p>}
       {!options.loading && !options.error && !course && <p>No assigned tutors are available for your classes.</p>}
       {course && <>
@@ -92,10 +93,10 @@ function Conversation({ id, role, summary, onReply }: { id: number; role: Contac
     subtitle={summary && `${classLabel(summary)} · ${counterpart}`}>
     <div className="min-w-0 space-y-4">
       {thread.error ? <p role="alert">{thread.error}</p> : <>
-        {thread.loading && !thread.data && <p role="status">Loading messages…</p>}
-        {thread.data?.before && <Button variant="secondary" onClick={() => setBefore(thread.data!.before)}>Older messages</Button>}
-        {before && <Button variant="secondary" onClick={openLatest}>Latest messages</Button>}
-        {thread.data && <div
+        {thread.loading && !thread.data && <LoadingIndicator compact label="Loading messages…" />}
+        {thread.data?.before && <Button variant="secondary" disabled={thread.loading} onClick={() => setBefore(thread.data!.before)}>Older messages</Button>}
+        {before && <Button variant="secondary" disabled={thread.loading} onClick={openLatest}>Latest messages</Button>}
+        {thread.data && <LoadingOverlay spinning={thread.loading} label="Loading messages…"><div
           ref={messageList}
           role="region"
           aria-label="Message history"
@@ -115,7 +116,7 @@ function Conversation({ id, role, summary, onReply }: { id: number; role: Contac
               <p className="mb-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>
             </li>)}
           </ol>
-        </div>}
+        </div></LoadingOverlay>}
         {thread.data && <div className="border-t border-line pt-4"><MessageForm reply onSend={async draft => {
           await tutorContact.reply(id, draft);
           openLatest();
@@ -142,22 +143,24 @@ export function TutorContactPage({ role }: { role: ContactRole }) {
   return <AppLayout heading={title}>
     <Page title={title} actions={role === 'student' && selected > 0 && <Button variant="secondary" onClick={() => open(0)}>New message</Button>}>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-        <Card title="Conversations" actions={<Button size="sm" variant="secondary" onClick={inbox.reload}>Refresh</Button>}>
+        <Card title="Conversations" actions={<Button size="sm" variant="secondary" loading={inbox.loading} disabled={inbox.loading} onClick={inbox.reload}>Refresh</Button>}>
           {inbox.error && <p role="alert">{inbox.error}</p>}
-          {inbox.loading && !inbox.data && <p role="status">Loading conversations…</p>}
+          {inbox.loading && !inbox.data && <LoadingIndicator compact label="Loading conversations…" />}
           {!inbox.loading && !inbox.error && conversations.length === 0 && <p>No conversations yet.</p>}
-          <ul className="space-y-2">
-            {conversations.map(thread => <li key={thread.id}>
-              <button type="button" aria-pressed={selected === thread.id} onClick={() => open(thread.id)}
-                className={`min-h-11 w-full rounded-lg border border-line p-3 text-left text-ink hover:bg-surface-2 ${selected === thread.id ? 'bg-surface-2' : ''}`}>
-                <span className="block font-medium">{thread.student_name} · {thread.course_code}</span>
-                <span className="t-caption text-ink-2">{role === 'student' ? thread.tutor_name : thread.course_name} · {thread.class_code}</span>
-              </button>
-            </li>)}
-          </ul>
+          <LoadingOverlay spinning={inbox.loading && Boolean(inbox.data)} label="Loading conversations…">
+            <ul className="space-y-2">
+              {conversations.map(thread => <li key={thread.id}>
+                <button type="button" aria-pressed={selected === thread.id} onClick={() => open(thread.id)}
+                  className={`min-h-11 w-full rounded-lg border border-line p-3 text-left text-ink hover:bg-surface-2 ${selected === thread.id ? 'bg-surface-2' : ''}`}>
+                  <span className="block font-medium">{thread.student_name} · {thread.course_code}</span>
+                  <span className="t-caption text-ink-2">{role === 'student' ? thread.tutor_name : thread.course_name} · {thread.class_code}</span>
+                </button>
+              </li>)}
+            </ul>
+          </LoadingOverlay>
           {(page > 1 || inbox.data?.has_more) && <div className="mt-3 flex gap-2">
-            <Button size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
-            <Button size="sm" variant="secondary" disabled={!inbox.data?.has_more} onClick={() => setPage(page + 1)}>Next</Button>
+            <Button size="sm" variant="secondary" disabled={inbox.loading || page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+            <Button size="sm" variant="secondary" disabled={inbox.loading || !inbox.data?.has_more} onClick={() => setPage(page + 1)}>Next</Button>
           </div>}
         </Card>
         {Number.isSafeInteger(selected) && selected > 0

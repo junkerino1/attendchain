@@ -6,6 +6,7 @@ import { StatCard } from '../../components/common/StatCard';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { AttachmentPreviewModal } from '../../components/leave/AttachmentPreviewModal';
 import { WithdrawConfirmModal } from '../../components/leave/WithdrawConfirmModal';
@@ -100,24 +101,27 @@ export const StudentLeavePage: React.FC = () => {
             label="General leave quota"
             value={`${remainingDays} / ${effectiveLimit} days`}
             hint={`Used: ${usedDays}d · Pending: ${pendingDays}d`}
+            loading={loading && !quota}
           />
 
           <StatCard
             label="Medical leave quota"
             value={`${medicalRemaining} / ${medicalCap} days`}
             hint={`Used: ${medicalUsed}d · Pending: ${medicalPending}d`}
+            loading={loading && !quota}
           />
 
           <StatCard
             label="Compassionate quota"
             value={`${emergencyRemaining} / ${emergencyCap} days`}
             hint={`Used: ${emergencyUsed}d · Pending: ${emergencyPending}d`}
+            loading={loading && !quota}
           />
         </div>
 
         <Card title="Leave applications" padding="p-0">
           {loading && leaves.length === 0 ? (
-            <div className="p-6 t-callout text-ink-3">Loading leave applications…</div>
+            <LoadingIndicator compact label="Loading leave applications…" />
           ) : leaves.length === 0 ? (
             <EmptyState
               title="No leave applications"
@@ -129,7 +133,7 @@ export const StudentLeavePage: React.FC = () => {
               }
             />
           ) : (
-            <>
+            <LoadingOverlay spinning={loading} label="Refreshing leave applications…">
               <div className="md:hidden divide-y divide-line">
                 {leaves.map((l) => (
                   <div key={l.id} className="p-4 space-y-3">
@@ -187,7 +191,7 @@ export const StudentLeavePage: React.FC = () => {
                         variant="secondary"
                         size="sm"
                         className="w-full"
-                        disabled={busyId === l.id}
+                        loading={busyId === l.id}
                         onClick={() => setConfirmLeave(l)}
                       >
                         Withdraw
@@ -273,7 +277,7 @@ export const StudentLeavePage: React.FC = () => {
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={busyId === l.id}
+                            loading={busyId === l.id}
                             onClick={() => setConfirmLeave(l)}
                           >
                             Withdraw
@@ -289,7 +293,7 @@ export const StudentLeavePage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            </>
+            </LoadingOverlay>
           )}
         </Card>
       </Page>

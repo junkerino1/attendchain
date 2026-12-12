@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert } from 'antd';
+import { Alert, Skeleton, Spin } from 'antd';
 import { ArrowRightOutlined, CheckSquareOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -16,12 +16,26 @@ import { Course, AnalyticsSummary } from '../../types';
 export const AdminDashboard: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([api.isExternalBackendEnabled() ? [] : api.getCourses(), api.getAnalytics()]).then(([c, a]) => {
-      setCourses(c);
-      setAnalytics(a);
-    });
+    let active = true;
+    setLoading(true);
+    Promise.all([api.isExternalBackendEnabled() ? Promise.resolve([]) : api.getCourses(), api.getAnalytics()])
+      .then(([c, a]) => {
+        if (!active) return;
+        setCourses(c);
+        setAnalytics(a);
+      })
+      .catch(() => {
+        // Keep safe fallback state on unexpected failure
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const hasAttendance = analytics?.source === 'backend' || analytics?.source === 'demo';
@@ -39,7 +53,7 @@ export const AdminDashboard: React.FC = () => {
           </Button>
         }
       >
-        {analytics?.source === 'demo' && (
+        {!loading && analytics?.source === 'demo' && (
           <Alert
             type="info"
             showIcon
@@ -48,7 +62,7 @@ export const AdminDashboard: React.FC = () => {
             className="!rounded-xl"
           />
         )}
-        {analytics && !hasAttendance && (
+        {!loading && analytics && !hasAttendance && (
           <Alert
             type={analytics.source === 'empty' ? 'warning' : 'error'}
             showIcon
@@ -61,21 +75,24 @@ export const AdminDashboard: React.FC = () => {
           <StatCard
             label="Turn-up rate"
             value={hasAttendance ? `${overallRate}%` : '—'}
+            loading={loading}
             to="/admin/attendance/classes"
           >
-            {analytics?.source === 'demo' && <RegisterStrip marks={marksFromRate(overallRate, 'focs-overall', 14, 11)} size="sm" />}
+            {!loading && analytics?.source === 'demo' && <RegisterStrip marks={marksFromRate(overallRate, 'focs-overall', 14, 11)} size="sm" />}
           </StatCard>
 
           <StatCard
             label="Students monitored"
             value={hasAttendance && analytics ? analytics.total_students_monitored.toLocaleString() : '—'}
+            loading={loading}
             to="/admin/attendance"
           />
 
           <StatCard
             label={'Below ' + (analytics?.active_policy?.min_attendance_percentage ?? 80) + '% threshold'}
             value={hasAttendance && analytics ? analytics.barred_risk_students : '—'}
-            change="Needs review"
+            loading={loading}
+            change={hasAttendance && analytics ? 'Needs review' : undefined}
             trend="down"
             hint="Senate Rule 4.2 exam debarment risk"
             to="/admin/risk"
@@ -101,6 +118,12 @@ export const AdminDashboard: React.FC = () => {
             <div className="sm:hidden px-5 py-2.5 border-t border-b border-line bg-surface-2/60">
               <RegisterLegend />
             </div>
+            {loading && courses.length === 0 ? (
+              <div className="p-5">
+                <Skeleton active paragraph={{ rows: 4 }} />
+              </div>
+            ) : (
+            <Spin spinning={loading} description="Refreshing course attendance…">
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead className="bg-surface-2/70">
@@ -132,6 +155,8 @@ export const AdminDashboard: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </Spin>
+            )}
           </Card>
         )}
 

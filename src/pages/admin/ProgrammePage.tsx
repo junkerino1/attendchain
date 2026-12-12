@@ -70,7 +70,7 @@ export const ProgrammePage: React.FC = () => {
           width="wide"
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Button icon={<ReloadOutlined />} disabled={loading} onClick={() => setRefresh((value) => value + 1)}>
+              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>
                 Refresh
               </Button>
               <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setAdding(true)}>
@@ -89,7 +89,7 @@ export const ProgrammePage: React.FC = () => {
                 role="alert"
                 title="Could not load programmes"
                 description={error}
-                action={<Button onClick={() => setRefresh((value) => value + 1)}>Retry</Button>}
+                action={<Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>Retry</Button>}
                 className="!rounded-xl"
               />
             ) : programmes.length === 0 ? (

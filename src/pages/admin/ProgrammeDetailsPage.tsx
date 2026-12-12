@@ -69,7 +69,7 @@ export const ProgrammeDetailsPage: React.FC = () => {
           width="wide"
           back={{ to: '/admin/programmes', label: 'Programmes' }}
           actions={
-            <Button icon={<ReloadOutlined />} disabled={loading} onClick={() => setRetry((value) => value + 1)}>
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRetry((value) => value + 1)}>
               Refresh
             </Button>
           }
@@ -84,7 +84,7 @@ export const ProgrammeDetailsPage: React.FC = () => {
                 role="alert"
                 title="Could not load programme"
                 description={error}
-                action={<Button onClick={() => setRetry((value) => value + 1)}>Retry</Button>}
+                action={<Button loading={loading} onClick={() => setRetry((value) => value + 1)}>Retry</Button>}
                 className="!rounded-xl"
               />
             ) : programme && (

@@ -7,6 +7,7 @@ import { Page } from '../../components/layout/Page';
 import { Button } from '../../components/common/Button';
 import { SelectField } from '../../components/common/Field';
 import { Notice } from '../../components/attendance/AttendanceCommon';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { StudentAttendanceOverview } from '../../components/attendance/StudentAttendanceOverview';
 import { StudentAttendanceHistory } from '../../components/attendance/StudentAttendanceHistory';
 import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
@@ -21,9 +22,12 @@ export const StudentAttendancePage = () => {
   return <AppLayout heading="My Attendance"><Page title="My Attendance" actions={<Button href="/student/check-in">Attendance Check-In</Button>}>
     <div className="flex flex-wrap gap-3 items-center justify-between"><div role="tablist" aria-label="My Attendance" className="segmented-bar">{(['overview', 'history'] as const).map(t => <button key={t} id={`attendance-${t}-tab`} role="tab" type="button" aria-selected={history === (t === 'history')} aria-controls={`attendance-${t}-panel`} className={`segmented-item min-h-11 ${history === (t === 'history') ? 'segmented-item-active' : ''}`} tabIndex={history === (t === 'history') ? 0 : -1} onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = e.key === 'Home' ? 'overview' : e.key === 'End' ? 'history' : t === 'overview' ? 'history' : 'overview'; tab(next); document.getElementById('attendance-' + next + '-tab')?.focus(); } }} onClick={() => tab(t)}>{t === 'overview' ? 'Overview' : 'History'}</button>)}</div>
     <div className="w-full sm:w-64"><SelectField label="Academic term" value={term ?? result.data?.selected_term_id ?? ''} onChange={e => setParams(p => { const q = new URLSearchParams(p); q.set('academic_term_id', e.target.value); q.delete('course_id'); q.delete('history_week'); q.delete('date_from'); q.delete('date_to'); q.delete('record'); return q; })}>{result.data?.terms.map(t => <option key={t.id} value={t.id}>{formatTermCode(t.code)}</option>)}</SelectField></div></div>
-    {result.error && <Notice error>{result.error}</Notice>}{result.loading && !result.data && <Notice>Loading your attendance…</Notice>}
+    {result.error && <Notice error>{result.error}</Notice>}
+    {result.loading && !result.data && <LoadingIndicator compact label="Loading your attendance…" />}
     <div role="tabpanel" id={`attendance-${history ? 'history' : 'overview'}-panel`} aria-labelledby={`attendance-${history ? 'history' : 'overview'}-tab`} className="space-y-5">
+    <LoadingOverlay spinning={result.loading && Boolean(result.data)} label="Loading attendance…">
     {history ? <StudentAttendanceHistory key={term ?? result.data?.selected_term_id ?? 'all'} term={term ?? result.data?.selected_term_id ?? undefined} overview={result.data} /> : result.data && <StudentAttendanceOverview data={result.data} onSubject={id => setParams(p => { const q = new URLSearchParams(p); q.set('tab', 'history'); q.set('course_id', String(id)); if (result.data?.selected_term_id) q.set('academic_term_id', String(result.data.selected_term_id)); return q; })} />}
+    </LoadingOverlay>
     </div>
   </Page></AppLayout>;
 };

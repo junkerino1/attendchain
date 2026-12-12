@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert } from 'antd';
+import { Alert, Spin } from 'antd';
 import { ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
@@ -45,8 +45,8 @@ export const BlockchainAuditPage: React.FC = () => {
         description="Cryptographic attendance check-ins, manual tutor overrides, and leave approvals anchored to Polygon PoS."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
-              <ReloadOutlined spin={loading} aria-hidden />
+            <Button variant="outline" size="sm" loading={loading} onClick={() => setRefresh((n) => n + 1)}>
+              {!loading && <ReloadOutlined aria-hidden />}
               <span>Refresh</span>
             </Button>
             <Badge variant="success">Block #18,920,412</Badge>
@@ -61,7 +61,7 @@ export const BlockchainAuditPage: React.FC = () => {
             title="Unable to load audit ledger"
             description={error}
             action={
-              <Button variant="outline" size="sm" onClick={() => setRefresh((n) => n + 1)}>
+              <Button variant="outline" size="sm" loading={loading} onClick={() => setRefresh((n) => n + 1)}>
                 Retry
               </Button>
             }
@@ -74,14 +74,15 @@ export const BlockchainAuditPage: React.FC = () => {
           subtitle="Select any record to inspect its state transition diff and verify its Merkle proof."
           padding="p-0"
         >
-          {loading ? (
-            <LoadingIndicator label="Loading audit ledger" />
+          {loading && logs.length === 0 ? (
+            <LoadingIndicator compact label="Loading audit ledger…" />
           ) : logs.length === 0 ? (
             <EmptyState
               title="No audit transactions"
               message="Recorded attendance check-ins, tutor overrides, and leave approvals will appear here."
             />
           ) : (
+            <Spin spinning={loading} description="Refreshing audit ledger…">
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead className="bg-surface-2/70">
@@ -126,6 +127,7 @@ export const BlockchainAuditPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </Spin>
           )}
         </Card>
       </Page>

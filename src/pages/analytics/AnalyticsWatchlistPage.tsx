@@ -3,6 +3,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { CriticalStudent } from '../../types';
@@ -12,7 +13,18 @@ export const AnalyticsWatchlistPage: React.FC = () => {
   const [dataSource, setDataSource] = useState('loading');
 
   useEffect(() => {
-    api.getAnalytics().then((a) => { setStudents(a.critical_low_attendance_students); setDataSource(a.source ?? 'unavailable'); });
+    let active = true;
+    api
+      .getAnalytics()
+      .then((a) => {
+        if (!active) return;
+        setStudents(a.critical_low_attendance_students);
+        setDataSource(a.source ?? 'unavailable');
+      })
+      .catch(() => {
+        if (active) setDataSource('unavailable');
+      });
+    return () => { active = false; };
   }, []);
 
   return (
@@ -24,7 +36,14 @@ export const AnalyticsWatchlistPage: React.FC = () => {
       >
         {dataSource === 'demo' && <Card title="Demo data" subtitle="Sample students are shown." children={null} />}
         <Card padding="p-0">
-          {students.length === 0 ? <EmptyState title={dataSource === 'loading' ? 'Loading attendance' : dataSource === 'unavailable' ? 'Analytics unavailable' : dataSource === 'empty' ? 'No attendance data' : 'No students at risk'} message={dataSource === 'unavailable' ? 'Check the connection and try again.' : 'No at-risk records are available.'} /> :
+          {dataSource === 'loading' ? (
+            <LoadingIndicator compact label="Loading attendance watchlist…" />
+          ) : students.length === 0 ? (
+            <EmptyState
+              title={dataSource === 'unavailable' ? 'Analytics unavailable' : dataSource === 'empty' ? 'No attendance data' : 'No students at risk'}
+              message={dataSource === 'unavailable' ? 'Check the connection and try again.' : 'No at-risk records are available.'}
+            />
+          ) :
           <>
             <div className="md:hidden divide-y divide-line">
               {students.map((st) => (

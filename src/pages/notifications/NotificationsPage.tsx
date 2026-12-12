@@ -7,6 +7,7 @@ import { Page } from '../../components/layout/Page';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
+import { LoadingIndicator, LoadingOverlay } from '../../components/common/LoadingIndicator';
 import { Code, EmptyState } from '../../components/common/Primitives';
 import { api } from '../../services/api';
 import { NotificationItem } from '../../types';
@@ -21,6 +22,7 @@ export const NotificationsPage: React.FC = () => {
   const [filter, setFilter] = useState('all');
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
   const { showToast } = useToast();
 
   const live = api.isExternalBackendEnabled();
@@ -69,12 +71,15 @@ export const NotificationsPage: React.FC = () => {
   }, [scope, currentRole, filter, page, revision, live]);
 
   const handleMarkAllRead = async () => {
+    setMarkingAll(true);
     try {
       await api.markAllNotificationsRead();
       setRevision(n => n + 1);
       showToast('Marked your inbox notifications as read.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to mark notifications read.', 'error');
+    } finally {
+      setMarkingAll(false);
     }
   };
 
@@ -134,8 +139,8 @@ export const NotificationsPage: React.FC = () => {
                 </button>
               </div>
             )}
-            <Button variant="secondary" size="sm" onClick={handleMarkAllRead}>
-              <CheckOutlined aria-hidden />
+            <Button variant="secondary" size="sm" loading={markingAll} onClick={handleMarkAllRead}>
+              {!markingAll && <CheckOutlined aria-hidden />}
               <span>Mark all read</span>
             </Button>
           </div>
@@ -173,12 +178,15 @@ export const NotificationsPage: React.FC = () => {
         )}
 
         <Card padding="p-0">
-          {loading ? <p role="status" className="p-5 t-callout text-ink-2">Loading notifications…</p> : notifications.length === 0 ? (
+          {loading && notifications.length === 0 ? (
+            <LoadingIndicator compact label="Loading notifications…" />
+          ) : notifications.length === 0 ? (
             <EmptyState
               title={loadError ? 'Notifications unavailable' : 'No notifications in this category'}
               message={loadError || (filter === 'all' ? 'Updates sent to your account will appear here.' : 'Select All to return to your inbox.')}
             />
           ) : (
+            <LoadingOverlay spinning={loading} label="Loading notifications…">
             <div className="divide-y divide-line">
               {notifications.map((item) => {
                 const isBusy = busyId === item.id;
@@ -239,7 +247,7 @@ export const NotificationsPage: React.FC = () => {
                         <Button
                           variant="danger"
                           size="sm"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => handleRetryEmail(item)}
                         >
                           {isBusy ? 'Retrying…' : 'Retry email'}
@@ -249,7 +257,7 @@ export const NotificationsPage: React.FC = () => {
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={isBusy}
+                          loading={isBusy}
                           onClick={() => handleMarkRead(item)}
                         >
                           Mark read
@@ -267,6 +275,7 @@ export const NotificationsPage: React.FC = () => {
                 );
               })}
             </div>
+            </LoadingOverlay>
           )}
         </Card>
         {live && !loadError && lastPage > 1 && (

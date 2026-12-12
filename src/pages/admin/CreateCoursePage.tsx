@@ -8,6 +8,7 @@ import { AcademicSurface } from '../../components/common/AcademicSurface';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { TextField, SelectField, FormActions } from '../../components/common/Field';
+import { LoadingIndicator } from '../../components/common/LoadingIndicator';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
@@ -217,6 +218,8 @@ const LiveCreateCoursePage: React.FC = () => {
 const DemoCreateCoursePage: React.FC = () => {
   const [tutors, setTutors] = useState<Tutor[]>([]);
   const [venues, setVenues] = useState<Venue[]>([]);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -232,27 +235,45 @@ const DemoCreateCoursePage: React.FC = () => {
   });
 
   useEffect(() => {
-    Promise.all([api.getTutors(), api.getVenues()]).then(([t, v]) => {
-      setTutors(t);
-      setVenues(v);
-    });
+    let active = true;
+    setLoadingOptions(true);
+    Promise.all([api.getTutors(), api.getVenues()])
+      .then(([t, v]) => {
+        if (!active) return;
+        setTutors(t);
+        setVenues(v);
+      })
+      .finally(() => {
+        if (active) setLoadingOptions(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!form.code.trim() || !form.name.trim()) {
       setError('Enter both a course code and a subject title.');
       return;
     }
-    await api.createCourse({
-      code: form.code.trim().toUpperCase(),
-      name: form.name.trim(),
-      credit_hours: Number(form.credit_hours),
-      tutor: form.tutor,
-      programme: form.programme,
-    });
-    showToast(`Created ${form.code.toUpperCase()} (${form.name}).`);
-    navigate('/admin/courses');
+    setSaving(true);
+    try {
+      await api.createCourse({
+        code: form.code.trim().toUpperCase(),
+        name: form.name.trim(),
+        credit_hours: Number(form.credit_hours),
+        tutor: form.tutor,
+        programme: form.programme,
+      });
+      showToast(`Created ${form.code.toUpperCase()} (${form.name}).`);
+      navigate('/admin/courses');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save course.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -264,6 +285,9 @@ const DemoCreateCoursePage: React.FC = () => {
         width="narrow"
       >
         <Card>
+          {loadingOptions ? (
+            <LoadingIndicator compact label="Loading tutors and venues…" />
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <TextField
@@ -340,11 +364,12 @@ const DemoCreateCoursePage: React.FC = () => {
               <Button variant="secondary" href="/admin/courses">
                 Cancel
               </Button>
-              <Button variant="primary" type="submit">
-                Save course
+              <Button variant="primary" type="submit" loading={saving}>
+                {saving ? 'Saving…' : 'Save course'}
               </Button>
             </FormActions>
           </form>
+          )}
         </Card>
       </Page>
     </AppLayout>
