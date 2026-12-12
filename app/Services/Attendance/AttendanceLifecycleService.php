@@ -231,7 +231,9 @@ class AttendanceLifecycleService
                 $leave = $approved === null ? $this->leaves->applicable($record) : $this->leaves->fromSnapshot($record, $approved);
                 $record->forceFill(['outcome' => $leave ? 'excused' : 'absent', 'recording_method' => $leave ? 'leave' : 'automatic',
                     'leave_request_id' => $leave?->id, 'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor?->id,
-                    'verification_status' => 'pending', 'version' => $record->version + 1])->save();
+                    'verification_status' => $leave ? 'verified' : 'pending',
+                    'verified_at' => $leave ? CarbonImmutable::now('UTC') : null,
+                    'verified_by_user_id' => null, 'version' => $record->version + 1])->save();
                 $this->history->record($window, $record, $actor, $leave ? 'attendance.excused' : 'attendance.absence_recorded',
                     $before, $this->history->snapshot($record), $reason, $operation);
             }
@@ -280,8 +282,9 @@ class AttendanceLifecycleService
         $before = $this->history->snapshot($record);
         $record->forceFill(['outcome' => $outcome, 'recording_method' => $record->recording_method ?? 'manual',
             'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor->id,
-            'leave_request_id' => $leave?->id, 'verification_status' => 'pending',
-            'verified_by_user_id' => null, 'verified_at' => null, 'version' => $record->version + 1])->save();
+            'leave_request_id' => $leave?->id, 'verification_status' => $leave ? 'verified' : 'pending',
+            'verified_by_user_id' => null, 'verified_at' => $leave ? CarbonImmutable::now('UTC') : null,
+            'version' => $record->version + 1])->save();
         // checked_in_at and original QR/PIN method survive corrections; old verification remains in before_values.
         $this->history->record($window, $record, $actor, $event, $before, $this->history->snapshot($record), $reason);
 

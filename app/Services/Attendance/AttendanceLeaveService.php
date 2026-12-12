@@ -7,6 +7,7 @@ namespace App\Services\Attendance;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
 use App\Models\LeaveRequest;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -34,7 +35,9 @@ class AttendanceLeaveService
     /** Caller owns window/record locks. Present and Late are genuine evidence and remain untouched. */
     public function reconcileRecord(AttendanceWindow $window, AttendanceRecord $record, ?array $approved = null): bool
     {
-        if ($record->outcome?->value !== 'absent' || $record->classSession->status === 'cancelled') {
+        if (! in_array($record->outcome?->value, ['absent', 'excused'], true)
+            || ($record->outcome?->value === 'excused' && $record->verification_status->value === 'verified')
+            || $record->classSession->status === 'cancelled') {
             return false;
         }
         $leave = $this->applicable($record, $approved === null ? null : $this->confirmedIds($record, $approved));
@@ -43,7 +46,7 @@ class AttendanceLeaveService
         }
         $before = $this->history->snapshot($record);
         $record->forceFill(['outcome' => 'excused', 'leave_request_id' => $leave->id,
-            'verification_status' => 'pending', 'verified_at' => null, 'verified_by_user_id' => null,
+            'verification_status' => 'verified', 'verified_at' => CarbonImmutable::now('UTC'), 'verified_by_user_id' => null,
             'version' => $record->version + 1])->save();
         $this->history->record($window, $record, null, 'attendance.leave_reconciled', $before,
             $this->history->snapshot($record), 'Committed approved leave reconciled.');
@@ -131,7 +134,7 @@ class AttendanceLeaveService
         $query->chunkById(100, function ($windows) use (&$changed, $leaveId, $remote, &$snapshots): void {
             if ($remote) {
                 $records = AttendanceRecord::whereIn('attendance_window_id', $windows->modelKeys())
-                    ->where('outcome', 'absent')->orderBy('id')->get();
+                    ->where(fn ($q) => $q->where('outcome', 'absent')->orWhere(fn ($pending) => $pending->where('outcome', 'excused')->where('verification_status', 'pending')))->orderBy('id')->get();
                 foreach ($records as $record) {
                     $term = (int) ($record->academic_snapshot['academic_term_id'] ?? 0);
                     $key = $record->student_id.':'.$term;
@@ -152,7 +155,7 @@ class AttendanceLeaveService
                     ClassSessionLock::acquire($item->class_session_id);
                     $window = AttendanceWindow::whereKey($item->id)->lockForUpdate()->firstOrFail();
                     $count = 0;
-                    foreach ($window->records()->where('outcome', 'absent')->orderBy('id')->lockForUpdate()->get() as $record) {
+                    foreach ($window->records()->where(fn ($q) => $q->where('outcome', 'absent')->orWhere(fn ($pending) => $pending->where('outcome', 'excused')->where('verification_status', 'pending')))->orderBy('id')->lockForUpdate()->get() as $record) {
                         if ($leaveId !== null && $this->applicable($record)?->id !== $leaveId) {
                             continue;
                         }

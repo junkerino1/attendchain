@@ -342,7 +342,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame($outcome, AttendanceRecord::first()->outcome->value);
     }
 
-    public function test_leave_reconciliation_resets_verified_absence_idempotently_without_new_windows(): void
+    public function test_leave_reconciliation_automatically_confirms_excused_without_new_windows(): void
     {
         $this->open();
         $this->endAndClose();
@@ -352,7 +352,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame(1, app(AttendanceLeaveService::class)->reconcile($leave->id));
         $record = AttendanceRecord::first();
         $this->assertSame('excused', $record->outcome->value);
-        $this->assertSame('pending', $record->verification_status->value);
+        $this->assertSame('verified', $record->verification_status->value);
+        $this->assertNull($record->verified_by_user_id);
         $this->assertSame($leave->id, $record->leave_request_id);
         $count = AttendanceRecordChange::count();
         $this->assertSame(0, app(AttendanceLeaveService::class)->reconcile());

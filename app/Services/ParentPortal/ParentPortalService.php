@@ -81,10 +81,9 @@ class ParentPortalService
         $policy = $policyGateway->getEffectivePolicy($academicTermId);
 
         $courses = collect($attendance['courses']);
-        $totalSessions = (int) $courses->sum('total_sessions');
         $attendedSessions = (int) $courses->sum('present_count')
-            + (int) $courses->sum('late_count')
-            + (int) $courses->sum('excused_count');
+            + (int) $courses->sum('late_count');
+        $totalSessions = $attendedSessions + (int) $courses->sum('absent_count');
         $overallPercentage = $totalSessions > 0
             ? round(($attendedSessions / $totalSessions) * 100, 2)
             : null;

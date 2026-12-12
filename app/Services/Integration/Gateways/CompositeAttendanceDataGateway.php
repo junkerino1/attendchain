@@ -68,9 +68,18 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
                 $allowed = $enrollmentRows->mapWithKeys(fn ($row) => [$row['class_id'].':'.$row['student_id'] => true]);
                 $rows = $rows->filter(fn ($row) => $allowed->has(($row['class_id'] ?? '').':'.($row['student_id'] ?? '')));
             }
+            $rows = $rows->map(function (array $row): array {
+                $present = (int) ($row['present_count'] ?? 0);
+                $late = (int) ($row['late_count'] ?? 0);
+                $total = $present + $late + (int) ($row['absent_count'] ?? 0);
+
+                return array_replace($row, ['total_sessions' => $total,
+                    'attendance_percentage' => $total > 0 ? round(($present + $late) / $total * 100, 2) : null]);
+            });
+
             return [
                 'source' => 'module2_api',
-                'records' => $rows->filter(fn ($row) => ($row['total_sessions'] ?? 0) > 0)->values()->all(),
+                'records' => $rows->filter(fn ($row) => ($row['total_sessions'] ?? 0) > 0 || ($row['excused_count'] ?? 0) > 0)->values()->all(),
                 'recent_sessions' => $payload['recent_sessions'] ?? [],
             ];
         }
@@ -88,8 +97,9 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
                 $totalSessions
             );
 
-            $attended = $breakdown['present'] + $breakdown['late'] + $breakdown['excused'];
-            $rate = round(($attended / $totalSessions) * 100, 2);
+            $totalSessions = $breakdown['present'] + $breakdown['late'] + $breakdown['absent'];
+            $attended = $breakdown['present'] + $breakdown['late'];
+            $rate = $totalSessions > 0 ? round(($attended / $totalSessions) * 100, 2) : null;
 
             return array_merge($row, [
                 'total_sessions' => $totalSessions,
@@ -159,12 +169,12 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             ->groupBy('course_offering_id')
             ->map(function (Collection $items): array {
                 $first = $items->first();
-                $total = (int) $items->sum('total_sessions');
                 $present = (int) $items->sum('present_count');
                 $late = (int) $items->sum('late_count');
                 $absent = (int) $items->sum('absent_count');
                 $excused = (int) $items->sum('excused_count');
-                $percentage = $total > 0 ? round((($present + $late + $excused) / $total) * 100, 2) : 100.00;
+                $total = $present + $late + $absent;
+                $percentage = $total > 0 ? round((($present + $late) / $total) * 100, 2) : null;
 
                 return [
                     'course_offering_id' => $first['course_offering_id'],

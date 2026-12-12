@@ -45,7 +45,8 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
 
         $enrollmentRows = $this->structureGateway->getEnrollmentRows($filter);
         $attendanceData = $this->attendanceGateway->getAttendanceSummaries($filter, $enrollmentRows);
-        $records = collect($attendanceData['records']);
+        $records = collect($attendanceData['records'])->filter(fn ($row) =>
+            (int) ($row['present_count'] ?? 0) + (int) ($row['late_count'] ?? 0) + (int) ($row['absent_count'] ?? 0) > 0);
         $policiesByTerm = $filter->academicTermId !== null
             ? [$filter->academicTermId => $policy]
             : $records->pluck('academic_term_id')->unique()->mapWithKeys(
@@ -58,13 +59,13 @@ class LowAttendanceRiskStrategy implements AnalyticsReportStrategy
                 $first = $items->first();
                 $termPolicy = $policiesByTerm[$first['academic_term_id']] ?? $policy;
                 $minimum = $filter->thresholdOverride ?? $termPolicy['min_attendance_percentage'];
-                $totalSessions = (int) $items->sum('total_sessions');
                 $present = (int) $items->sum('present_count');
                 $late = (int) $items->sum('late_count');
                 $absent = (int) $items->sum('absent_count');
                 $excused = (int) $items->sum('excused_count');
 
-                $attended = $present + $late + $excused;
+                $totalSessions = $present + $late + $absent;
+                $attended = $present + $late;
                 $percentage = $totalSessions > 0 ? round(($attended / $totalSessions) * 100, 2) : 100.0;
 
                 $isLowAttendance = $percentage < $minimum;

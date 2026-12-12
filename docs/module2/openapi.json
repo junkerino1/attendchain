@@ -971,6 +971,16 @@
                         },
                         "description": "Optional integrity flag filter. Restricted to tutor and admin roles; returns 403 Forbidden for students and parents.",
                         "example": true
+                    },
+                    {
+                        "name": "checked_in",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        },
+                        "description": "Filter by whether an actual check-in timestamp is recorded, within the authorised record scope. Manual attendance alone is not a check-in.",
+                        "example": true
                     }
                 ],
                 "responses": {
@@ -1953,6 +1963,16 @@
                         },
                         "description": "Optional integrity flag filter. Restricted to tutor and admin roles; returns 403 Forbidden for students and parents.",
                         "example": true
+                    },
+                    {
+                        "name": "checked_in",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        },
+                        "description": "Filter by whether an actual check-in timestamp is recorded, within the authorised record scope. Manual attendance alone is not a check-in.",
+                        "example": true
                     }
                 ],
                 "responses": {
@@ -2769,6 +2789,16 @@
                         },
                         "description": "Optional per page control/filter within authorised scope.",
                         "example": 20
+                    },
+                    {
+                        "name": "checked_in",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        },
+                        "description": "Filter by whether an actual check-in timestamp is recorded, within the authorised record scope. Manual attendance alone is not a check-in.",
+                        "example": true
                     }
                 ],
                 "responses": {
@@ -10699,10 +10729,12 @@
                     },
                     "total_sessions": {
                         "type": "integer",
+                        "description": "Applicable present, late and absent sessions. Approved excused leave is excluded from the attendance denominator.",
                         "minimum": 0
                     },
                     "attendance_percentage": {
                         "type": "number",
+                        "description": "(Present + late) / applicable sessions * 100. Null when there are no applicable sessions; excused leave neither raises nor lowers the rate.",
                         "nullable": true
                     },
                     "punctuality_percentage": {

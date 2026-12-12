@@ -95,6 +95,11 @@ class AttendanceReportingService
         if (isset($filters['verification_status'])) {
             $query->where('verification_status', $filters['verification_status']);
         }
+        if (isset($filters['checked_in'])) {
+            filter_var($filters['checked_in'], FILTER_VALIDATE_BOOLEAN)
+                ? $query->whereNotNull('checked_in_at')
+                : $query->whereNull('checked_in_at');
+        }
         if (array_key_exists('flagged', $filters) && $filters['flagged'] !== null) {
             if (! $internal && ! in_array($actor?->getRawOriginal('role'), ['tutor', 'admin'], true)) {
                 abort(403, 'You are not permitted to filter by attendance flags.');
@@ -190,7 +195,7 @@ class AttendanceReportingService
                 foreach ($eligible as $record) {
                     $counts[$record->outcome->value]++;
                 }
-                $total = $eligible->count();
+                $total = $counts['present'] + $counts['late'] + $counts['absent'];
                 $groupNumber = $snapshot['group_number'] ?? $group?->group_number;
 
                 return [
@@ -212,8 +217,8 @@ class AttendanceReportingService
                     'total_sessions' => $total, 'present_count' => $counts['present'], 'late_count' => $counts['late'],
                     'absent_count' => $counts['absent'], 'excused_count' => $counts['excused'],
                     'punctuality_percentage' => ($counts['present'] + $counts['late']) > 0 ? round($counts['present'] / ($counts['present'] + $counts['late']) * 100, 2) : null,
-                    'low_attendance' => $total > 0 && ($counts['present'] + $counts['late'] + $counts['excused']) / $total * 100 < (float) ($filters['threshold'] ?? 80),
-                    'attendance_percentage' => $total > 0 ? round(($counts['present'] + $counts['late'] + $counts['excused']) / $total * 100, 2) : null,
+                    'low_attendance' => $total > 0 && ($counts['present'] + $counts['late']) / $total * 100 < (float) ($filters['threshold'] ?? 80),
+                    'attendance_percentage' => $total > 0 ? round(($counts['present'] + $counts['late']) / $total * 100, 2) : null,
                     'pending_verification_sessions' => $items->filter(fn ($r) => ! $this->reportable($r) && $r->classSession->status !== 'cancelled')->count(),
                     'reportable_sessions' => $total,
                 ];
@@ -278,8 +283,8 @@ class AttendanceReportingService
             foreach ($items as $r) {
                 $counts[$r->outcome->value]++;
             }
-            $n = count($items);
-            $attended = $counts['present'] + $counts['late'] + $counts['excused'];
+            $n = $counts['present'] + $counts['late'] + $counts['absent'];
+            $attended = $counts['present'] + $counts['late'];
             $checkins = $counts['present'] + $counts['late'];
 
             return $counts + ['total_sessions' => $n, 'attendance_percentage' => $n ? round($attended / $n * 100, 2) : null,
