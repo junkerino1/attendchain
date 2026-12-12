@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use App\Models\ParentLinkInvitation;
 use App\Models\User;
 use App\Services\ApiJwt;
 use App\Services\GoogleIdentity;
@@ -34,9 +35,34 @@ class GoogleLoginController extends Controller
         $domain = substr(strrchr($email, '@'), 1);
 
         [$user, $token] = DB::transaction(function () use ($claims, $email, $domain, $jwt): array {
-            // Stable Google identity wins; only pre-provisioned emails can link on first login.
+            // Stable Google identity wins; pre-provisioned emails or actively invited parents can link on first login.
             $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
                 ?? User::whereRaw('LOWER(email) = ?', [$email])->lockForUpdate()->first();
+
+            if ($user === null && Schema::hasTable('parent_link_invitations')) {
+                $hasActiveParentInvite = ParentLinkInvitation::query()
+                    ->activePending()
+                    ->whereRaw('LOWER(parent_email) = ?', [$email])
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($hasActiveParentInvite) {
+                    $rawName = is_string($claims->name ?? null) ? trim(strip_tags($claims->name)) : '';
+                    $fallbackName = ucfirst((string) (strstr($email, '@', true) ?: 'Parent'));
+                    $resolvedName = mb_strlen($rawName) >= 2 ? mb_substr($rawName, 0, 255) : $fallbackName;
+
+                    $user = User::query()->create([
+                        'name' => $resolvedName,
+                        'email' => $email,
+                    ]);
+                    $user->forceFill([
+                        'role' => UserRole::Parent,
+                        'status' => UserStatus::Active,
+                        'email_verified_at' => now(),
+                    ])->save();
+                }
+            }
+
             abort_unless($user && $user->getRawOriginal('status') === UserStatus::Active->value
                 && UserRole::tryFrom((string) $user->getRawOriginal('role')) !== null
                 && ($user->google_sub === null || $user->google_sub === $claims->sub),
