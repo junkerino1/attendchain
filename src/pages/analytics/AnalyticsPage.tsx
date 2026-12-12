@@ -34,10 +34,12 @@ export const AnalyticsPage: React.FC = () => {
     terms: [],
     faculties: [],
     course_offerings: [],
+    tutors: [],
   });
   const [termId, setTermId] = useState('');
   const [facultyId, setFacultyId] = useState('');
   const [offeringId, setOfferingId] = useState('');
+  const [tutorId, setTutorId] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [exportStrategy, setExportStrategy] = useState<ExportStrategy>('low_attendance');
   const [exporting, setExporting] = useState(false);
@@ -55,18 +57,21 @@ export const AnalyticsPage: React.FC = () => {
   }, []);
 
   const activeFilters = useMemo(() => {
-    const f: { academic_term_id?: number; faculty_id?: number; course_offering_id?: number } = {};
+    const f: NonNullable<Parameters<typeof api.getAnalytics>[0]> = {};
     if (termId) f.academic_term_id = Number(termId);
     if (facultyId) f.faculty_id = Number(facultyId);
     if (offeringId) f.course_offering_id = Number(offeringId);
+    if (tutorId) f.tutor_id = Number(tutorId);
     return f;
-  }, [termId, facultyId, offeringId]);
+  }, [termId, facultyId, offeringId, tutorId]);
 
   useEffect(() => {
+    let current = true;
     setAnalytics((prev) => ({ ...prev, source: 'loading' }));
     api.getAnalytics(activeFilters).then((a) => {
-      if (a && a.monthly_trend) setAnalytics(a);
+      if (current && a && a.monthly_trend) setAnalytics(a);
     });
+    return () => { current = false; };
   }, [activeFilters]);
 
   const filteredOfferings = useMemo(() => {
@@ -215,7 +220,7 @@ export const AnalyticsPage: React.FC = () => {
         }
       >
         {hasFilters && showFilters && (
-          <Card title="Filter scope" subtitle="Narrow attendance reports by term, faculty, or course.">
+          <Card title="Filter scope" subtitle={filterOptions.tutors.length ? "Narrow reports and exports by term, faculty, course, or tutor." : "Narrow attendance reports by term, faculty, or course."}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <PopUpSelect
                 ariaLabel="Filter by academic term"
@@ -261,6 +266,18 @@ export const AnalyticsPage: React.FC = () => {
                   }),
                 ]}
               />
+              {filterOptions.tutors.length > 0 && (
+                <PopUpSelect
+                  ariaLabel="Filter by tutor"
+                  value={tutorId}
+                  onChange={setTutorId}
+                  size="sm"
+                  options={[
+                    { value: '', label: 'All tutors' },
+                    ...filterOptions.tutors.map((tutor) => ({ value: String(tutor.id), label: tutor.name })),
+                  ]}
+                />
+              )}
             </div>
           </Card>
         )}

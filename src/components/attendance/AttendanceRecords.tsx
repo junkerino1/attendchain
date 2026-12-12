@@ -8,10 +8,10 @@ import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { SelectField, TextField } from '../common/Field';
 import { HistoryDialog, Notice, Pager, RecordFilters, Status, time } from './AttendanceCommon';
-export function AttendanceRecords({ student = false, evidence = false }: { student?: boolean; evidence?: boolean }) {
+export function AttendanceRecords({ student = false, evidence = false, tutorId }: { student?: boolean; evidence?: boolean; tutorId?: string }) {
   const [filters, setFilters] = useState<Filters>({ page: 1, per_page: 20 }); const [history, setHistory] = useState<number | null>(null);
   const terms = useAttendanceQuery('record-terms', signal => api.attendance.sessions({ per_page: 1 }, signal));
-  const result = useAttendanceQuery(`records:${student}:${JSON.stringify(filters)}`, signal => student ? api.attendance.mine(filters, signal) : api.attendance.records(filters, signal));
+  const result = useAttendanceQuery(`records:${student}:${tutorId}:${JSON.stringify(filters)}`, signal => student ? api.attendance.mine(filters, signal) : api.attendance.records({ ...filters, tutor_id: tutorId }, signal));
   function exportPage() {
     if (!result.data) return;
     const cell = (value: unknown) => { let text = String(value ?? ''); if (/^[=+\-@]/.test(text)) text = `'${text}`; return `"${text.replace(/"/g, '""')}"`; };

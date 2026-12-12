@@ -1793,6 +1793,7 @@ export const api = {
     academic_term_id?: number;
     faculty_id?: number;
     course_offering_id?: number;
+    tutor_id?: number;
   }): Promise<AnalyticsSummary> {
     const fallback = store.analytics.get();
     const role = getActiveRole();
@@ -1816,6 +1817,7 @@ export const api = {
   async getAnalyticsFilters(): Promise<{
     terms: Array<{ id: number; code: string; start_date?: string; end_date?: string }>;
     faculties: Array<{ id: number; code: string; name: string }>;
+    tutors: Array<{ id: number; name: string }>;
     course_offerings: Array<{
       id: number;
       offering_code: string;
@@ -1831,6 +1833,7 @@ export const api = {
       data: {
         terms: Array<{ id: number; code: string; start_date?: string; end_date?: string }>;
         faculties: Array<{ id: number; code: string; name: string }>;
+        tutors?: Array<{ id: number; name: string }>;
         course_offerings: Array<{
           id: number;
           offering_code: string;
@@ -1842,7 +1845,7 @@ export const api = {
         }>;
       };
     }>('/analytics/filters');
-    return res.data;
+    return { ...res.data, tutors: res.data.tutors ?? [] };
   },
 
   async getAlertPolicies(): Promise<{
@@ -1896,6 +1899,7 @@ export const api = {
       academic_term_id?: number;
       faculty_id?: number;
       course_offering_id?: number;
+      tutor_id?: number;
     }
   ): Promise<string> {
     if (!API_BASE_URL) {

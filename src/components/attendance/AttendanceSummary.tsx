@@ -7,10 +7,10 @@ import { Button } from '../common/Button';
 import { SelectField, TextField } from '../common/Field';
 import { Badge } from '../common/Badge';
 import { Notice, rate } from './AttendanceCommon';
-export function AttendanceSummary({ student = false }: { student?: boolean }) {
+export function AttendanceSummary({ student = false, tutorId }: { student?: boolean; tutorId?: string }) {
   const [term, setTerm] = useState(''); const [search, setSearch] = useState('');
   const terms = useAttendanceQuery('summary-terms', signal => api.attendance.sessions({ per_page: 1 }, signal));
-  const result = useAttendanceQuery(`summary:${term}`, signal => api.attendance.summary({ academic_term_id: term, limit: 500 }, signal));
+  const result = useAttendanceQuery(`summary:${term}:${tutorId}`, signal => api.attendance.summary({ academic_term_id: term, tutor_id: tutorId, limit: 500 }, signal));
   const rows = result.data?.records.filter(r => `${r.course_code} ${r.course_name} ${r.class_code} ${student ? '' : r.student_name + ' ' + r.student_number}`.toLowerCase().includes(search.toLowerCase())) ?? [];
   return <Card title="Official attendance summary" actions={<Button variant="secondary" disabled={result.loading} onClick={result.reload}>Refresh summary</Button>}>
     <Notice>Only ended, finalised, non-cancelled sessions with a fully Verified roster count. Late and approved Excused count as attended. No official denominator means no percentage.</Notice>
