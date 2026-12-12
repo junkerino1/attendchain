@@ -956,7 +956,7 @@ export const api = {
     const user = readSession();
     if (!user || user.role !== 'admin') throw new Error('Please sign in as an admin to view course assignments.');
     if (!code.trim()) throw new Error('Select a valid course.');
-    const selectedTerm = term ?? await api.catalogue.currentTerm(signal);
+    const selectedTerm = "202611";
     const query = new URLSearchParams({ term: selectedTerm, code });
     const response = await apiRequest(`/course/tutor?${query}`, { signal });
     return parseCourseTutorAssignments(await response.json());
