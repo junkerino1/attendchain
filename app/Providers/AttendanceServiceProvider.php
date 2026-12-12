@@ -18,6 +18,8 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Events\RouteMatched;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
@@ -37,6 +39,14 @@ class AttendanceServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Event::listen(RouteMatched::class, function (RouteMatched $event): void {
+            if (config('attendance.audit_delivery_enabled', true)
+                && str_starts_with((string) $event->route->getName(), 'attendance.')) {
+                // M2's per-change outbox owns these routes. Suppress the coarser M6 per-request
+                // middleware without changing M6 or disabling audit for any other module.
+                $event->request->attributes->set('attendchain_audit_recorded', true);
+            }
+        });
         // Laravel renders routing exceptions inside its pipeline; register a narrowly scoped M2 boundary.
         $handler = $this->app->make(ExceptionHandler::class);
         $isStorageFailure = static fn (\Throwable $exception): bool => $exception instanceof QueryException
@@ -63,6 +73,7 @@ class AttendanceServiceProvider extends ServiceProvider
         $this->app->afterResolving(Schedule::class, function (Schedule $schedule): void {
             $schedule->command('attendance:finalize-expired')->everyMinute()->withoutOverlapping();
             $schedule->command('attendance:reconcile-leave')->everyFiveMinutes()->withoutOverlapping();
+            $schedule->command('attendance:deliver-audits')->everyMinute()->withoutOverlapping();
         });
     }
 }

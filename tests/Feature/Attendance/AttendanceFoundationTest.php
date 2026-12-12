@@ -27,7 +27,7 @@ class AttendanceFoundationTest extends AttendanceTestCase
     {
         $window = $this->open();
         $record = $window->records()->firstOrFail();
-        $event = $window->changes()->firstOrFail();
+        $event = $window->changes()->where('event_type', 'attendance.opened')->firstOrFail();
         $this->assertSame('2026-12-06 02:15:00', $window->late_deadline_at->format('Y-m-d H:i:s'));
         $this->assertSame('2026-12-16 04:00:00', $window->correction_deadline_at->format('Y-m-d H:i:s'));
         $this->assertSame($this->student->student->id, $record->student_id);
@@ -54,7 +54,7 @@ class AttendanceFoundationTest extends AttendanceTestCase
         $this->actingAs($this->tutor)->postJson($this->api('/'.$this->session->id.'/open'))->assertStatus(409);
         $this->assertSame(1, AttendanceWindow::count());
         $this->assertSame(1, AttendanceRecord::count());
-        $this->assertSame(1, AttendanceRecordChange::count());
+        $this->assertSame(2, AttendanceRecordChange::count()); // Window opening and its new roster record.
         $this->assertTrue($first->first_opened_at->equalTo($first->fresh()->first_opened_at));
     }
 

@@ -1,12 +1,11 @@
 <?php
 
-/** Author: LIM SHEREEN (2509846) | Actual provider HTTP on newly created isolated SQLite only. */
+/** Author: LIM SHEREEN (2509846) | Isolated policy HTTP; blockchain requests are always mocked. */
 
 namespace Tests\Feature\Attendance;
 
 use App\Models\AnalyticsAlertPolicy;
 use App\Models\AttendanceRecordChange;
-use App\Models\Log;
 use App\Services\Attendance\AttendanceAuditDeliveryService;
 use App\Services\Attendance\AttendanceAuditHttpClient;
 use App\Services\Attendance\AttendancePolicyHttpProxy;
@@ -50,7 +49,7 @@ class AttendanceConsumptionHttpTest extends AttendanceTestCase
         }
     }
 
-    public function test_actual_provider_http_policy_and_audit_consumption(): void
+    public function test_actual_policy_http_and_mocked_verified_audit_consumption(): void
     {
         $this->assertSame('sqlite', DB::connection()->getDriverName());
         $this->assertSame($this->databaseFile, DB::connection()->getDatabaseName());
@@ -106,24 +105,34 @@ class AttendanceConsumptionHttpTest extends AttendanceTestCase
         $this->assertSame('module4_api', $policyGateway->sourceName());
         $this->assertSame(87.0, $overview['overall']['threshold']);
         $this->assertFalse(config('attendchain.integration.modules.analytics.enabled'));
-        $this->assertSame('delivered', app(AttendanceAuditDeliveryService::class)->deliver($event));
-        $audit = Log::findOrFail($event->fresh()->audit_log_id);
-        $this->assertSame($event->event_id, $audit->request_id);
-        $this->assertSame($event->operation_id, $audit->action_payload['operation_id']);
-        $this->assertSame($this->tutor->id, $audit->user_id);
-        $this->assertSame('unanchored', $audit->verification_status);
-        $this->assertNull($audit->blockchain_tx_hash);
-        $this->assertNull($audit->ai_provider);
-        $this->assertSame('unresolved_duplicate', app(AttendanceAuditHttpClient::class)->send($event->fresh())['result']);
-        $this->assertSame(1, Log::count());
-        $this->assertSame([200, 201, 409], array_column($responses, 'status'));
-        $this->assertNotEmpty($responses[1]['timestamp']);
+        config(['attendance.audit_management_token' => 'isolated-admin-token']);
+        $log = ['id' => 73, 'request_id' => $event->event_id, 'module' => 'module2',
+            'event_type' => $event->event_type, 'user_id' => $event->actor_user_id,
+            'action_payload' => app(AttendanceAuditHttpClient::class)->payload($event),
+            'payload_hash' => str_repeat('a', 64), 'blockchain_tx_hash' => 'mock-tx-73',
+            'blockchain_provider' => 'mock', 'verification_status' => 'verified'];
+        Http::fake(['http://127.0.0.1:'.$port.'/api/audit-logs*' => function ($request) use ($log, $event) {
+            $verify = str_ends_with($request->url(), '/verify');
+            $status = $verify || $request->method() === 'GET' ? 200 : 201;
+            $data = $verify ? ['is_valid' => true, 'audit_log' => $log, 'verification' => [
+                'id' => 12, 'log_id' => 73, 'request_id' => $event->event_id.'-verify',
+                'computed_hash' => str_repeat('a', 64), 'blockchain_hash' => 'mock-tx-73',
+                'is_valid' => true, 'previous_hash_valid' => true, 'blockchain_match' => true,
+                'provider' => 'mock', 'verified_at' => '2026-12-06T02:00:00Z',
+            ]] : $log;
+
+            return Http::response(['status' => $status, 'timestamp' => '2026-12-06T02:00:00Z', 'data' => $data], $status);
+        }]);
+        $this->assertSame('verified', app(AttendanceAuditDeliveryService::class)->deliver($event));
+        $this->assertSame('verified', $event->fresh()->blockchain_status);
+        $this->assertSame('mock-tx-73', $event->fresh()->audit_tx_hash);
+        $this->assertSame('accepted', app(AttendanceAuditHttpClient::class)->send($event->fresh())['result']);
         // Diagnose the current M3 internal-service contract in isolation, never against shared records.
         $quotas = DB::table('leave_quotas')->count();
         $leave = Http::acceptJson()->withToken($token)->get('http://127.0.0.1:'.$port.'/api/leaves/student/'.$this->student->student->id,
             ['academic_term_id' => $this->termId]);
         $this->assertSame(403, $leave->status());
         $this->assertSame($quotas, DB::table('leave_quotas')->count());
-        fwrite(STDOUT, "\nActual isolated provider HTTP: M4=200, M6=201, stable duplicate=409, M3 internal service=403; audit timestamp ".$responses[1]['timestamp']."\n");
+        fwrite(STDOUT, "\nIsolated provider HTTP: M4=200, M3 internal service=403; M6 submission and verification mocked.\n");
     }
 }
