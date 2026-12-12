@@ -10,7 +10,7 @@ import type { Sessions } from '../../src/services/attendance';
 vi.mock('../../src/components/common/Card', () => ({ Card: ({ title, subtitle, children }: React.PropsWithChildren<{ title: string; subtitle?: string }>) => <section><h2>{title}</h2><p>{subtitle}</p>{children}</section> }));
 vi.mock('../../src/components/common/Button', () => ({ Button: ({ children, href, onClick, disabled }: React.PropsWithChildren<{ href?: string; onClick?: () => void; disabled?: boolean }>) => href ? <a href={href}>{children}</a> : <button onClick={onClick} disabled={disabled}>{children}</button> }));
 vi.mock('../../src/components/common/Field', () => ({
-  SelectField: ({ label, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement> & { label: string }) => <label>{label}<select {...props}>{children}</select></label>,
+  SelectField: ({ label, children, hint, ...props }: React.SelectHTMLAttributes<HTMLSelectElement> & { label: string; hint?: string }) => <label>{label}<select aria-label={label} {...props}>{children}</select>{hint && <span>{hint}</span>}</label>,
   TextField: ({ label, hint: _hint, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) => <label>{label}<input {...props} /></label>,
 }));
 vi.mock('../../src/components/attendance/AttendanceCommon', () => ({
@@ -110,5 +110,39 @@ describe('Subject-based roster browsing', () => {
     render(<RosterSubjectBrowser onSelect={vi.fn()} />);
     expect(await screen.findByText('No subjects are assigned to your attendance roster yet.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'View subject roster' })).toBeNull();
+  });
+});
+
+describe('Academic term and week filters', () => {
+  const terms = [
+    { id: 1, code: '2026-10', start_date: '2026-12-01', end_date: '2026-12-31', current_week: 2, is_current: true },
+    { id: 2, code: '202701', start_date: '2027-01-01', end_date: '2027-01-07', current_week: 0, is_current: false },
+  ];
+  it('selects the current term, enables actual semester weeks and sends the chosen week', async () => {
+    const sessions = vi.spyOn(api.attendance, 'sessions').mockResolvedValue({ ...empty, terms });
+    render(<SessionBrowser onSelect={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText('Academic term')).toHaveProperty('value', '1'));
+    expect(screen.getByLabelText('Academic week')).toHaveProperty('disabled', false);
+    expect(screen.queryByText('Select a term first.')).toBeNull();
+    expect(screen.getByRole('option', { name: 'Week 5 (2026-12-29 to 2026-12-31)' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Academic week'), { target: { value: '2' } });
+    await waitFor(() => expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ academic_term_id: 1, academic_week: '2', page: 1 }), expect.any(AbortSignal)));
+    fireEvent.change(screen.getByLabelText('Academic week'), { target: { value: '' } });
+    await waitFor(() => expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ academic_term_id: 1, academic_week: '' }), expect.any(AbortSignal)));
+  });
+  it('resets the week when terms change and only shows the missing-term hint for all terms', async () => {
+    const sessions = vi.spyOn(api.attendance, 'sessions').mockResolvedValue({ ...empty, terms });
+    render(<SessionBrowser onSelect={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText('Academic term')).toHaveProperty('value', '1'));
+    fireEvent.change(screen.getByLabelText('Academic week'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Academic term'), { target: { value: '2' } });
+    expect(screen.getByLabelText('Academic week')).toHaveProperty('value', '');
+    expect(screen.getByRole('option', { name: 'Week 1 (2027-01-01 to 2027-01-07)' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /^Week 2/ })).toBeNull();
+    await waitFor(() => expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ academic_term_id: '2', academic_week: undefined }), expect.any(AbortSignal)));
+    fireEvent.change(screen.getByLabelText('Academic term'), { target: { value: '' } });
+    expect(screen.getByLabelText('Academic week')).toHaveProperty('disabled', true);
+    expect(screen.getByText('Select a term first.')).toBeTruthy();
+    await waitFor(() => expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ academic_term_id: undefined, academic_week: undefined }), expect.any(AbortSignal)));
   });
 });

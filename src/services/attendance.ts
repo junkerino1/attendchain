@@ -274,6 +274,7 @@ export function createAttendanceApi(transport: (path: string, init?: RequestInit
     review: (id: number, reason: string) => request<AttendanceWindow>(`/sessions/${id}/review`, 'POST', { reason }),
     manual: (id: number, student_id: number, outcome: Outcome, reason: string) => request<AttendanceRecord>(`/sessions/${id}/manual-records`, 'POST', { student_id, outcome, reason }),
     verify: (id: number) => request<{ records: AttendanceRecord[] }>(`/records/${id}/verify`, 'POST', {}),
+    verifySelected: (id: number, records: { id: number; version: number }[]) => request<{ records: AttendanceRecord[] }>(`/sessions/${id}/verify`, 'POST', { records }),
     verifyAll: (id: number) => request<{ records: AttendanceRecord[] }>(`/sessions/${id}/verify`, 'POST', {}),
     correct: (id: number, outcome: Outcome, reason: string, version: number) => request<AttendanceRecord>(`/records/${id}`, 'PATCH', { outcome, reason, version }),
     cancel: (id: number, reason: string, version: number, mark_absent?: boolean | null) =>
