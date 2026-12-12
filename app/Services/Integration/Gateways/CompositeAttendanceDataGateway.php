@@ -20,15 +20,40 @@ use Illuminate\Support\Collection;
 
 class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
 {
+    private bool $batchCacheEnabled = false;
+
+    /** @var array<string, array<string, mixed>> */
+    private array $batchSummaryCache = [];
+
     public function __construct(
         private readonly AttendChainApiProxy $apiProxy,
         private readonly AcademicStructureGatewayInterface $structureGateway
     ) {
     }
 
+    public function beginBatchCache(): void
+    {
+        $this->batchCacheEnabled = true;
+        $this->batchSummaryCache = [];
+    }
+
+    public function endBatchCache(): void
+    {
+        $this->batchCacheEnabled = false;
+        $this->batchSummaryCache = [];
+    }
+
     public function getAttendanceSummaries(AnalyticsFilter $filter, Collection $enrollmentRows): array
     {
         $actor = request()->user();
+        $cacheKey = null;
+        if ($this->batchCacheEnabled) {
+            $cacheKey = ($actor?->id ?? 'guest').'|'.($filter->scheduledCheck ? '1' : '0').'|'.($filter->studentId ?? 'all').'|'.json_encode($filter->toArray());
+            if (array_key_exists($cacheKey, $this->batchSummaryCache)) {
+                return $this->batchSummaryCache[$cacheKey];
+            }
+        }
+
         $query = $filter->toArray();
         $query['official_only'] = 1;
         if ($filter->studentId !== null) {
@@ -43,13 +68,19 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
             && Schema::hasTable('attendance_records')
             && ($actor || $filter->scheduledCheck)) {
             $query['limit'] = PHP_INT_MAX;
+            $query['include_recent'] = $filter->studentId !== null;
             $payload = app(AttendanceReportingService::class)->summary($actor, $filter->scheduledCheck, $query);
         }
 
         if (is_array($payload['records'] ?? null)) {
             $rows = collect($payload['records']);
             if (($payload['pagination']['truncated'] ?? false) || $rows->contains(fn ($row) => ($row['demonstration_records'] ?? 0) > 0)) {
-                return ['source' => 'unavailable', 'records' => []];
+                $result = ['source' => 'unavailable', 'records' => []];
+                if ($cacheKey !== null) {
+                    $this->batchSummaryCache[$cacheKey] = $result;
+                }
+
+                return $result;
             }
             if ($actor?->getRawOriginal('role') === 'admin' && $this->apiProxy->isModuleHttpEnabled('attendance') && ! request()->bearerToken()) {
                 // A session-only user reaches the remote service via its internal credential.
@@ -68,11 +99,16 @@ class CompositeAttendanceDataGateway implements AttendanceDataGatewayInterface
                 $allowed = $enrollmentRows->mapWithKeys(fn ($row) => [$row['class_id'].':'.$row['student_id'] => true]);
                 $rows = $rows->filter(fn ($row) => $allowed->has(($row['class_id'] ?? '').':'.($row['student_id'] ?? '')));
             }
-            return [
+            $result = [
                 'source' => 'module2_api',
                 'records' => $rows->filter(fn ($row) => ($row['total_sessions'] ?? 0) > 0)->values()->all(),
                 'recent_sessions' => $payload['recent_sessions'] ?? [],
             ];
+            if ($cacheKey !== null) {
+                $this->batchSummaryCache[$cacheKey] = $result;
+            }
+
+            return $result;
         }
 
         if (! config('attendchain.integration.demo_fixtures', false)) {

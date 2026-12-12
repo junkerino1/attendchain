@@ -23,13 +23,20 @@ class AnalyticsContext
 
     private ?AnalyticsReportStrategy $activeStrategy = null;
 
+    /** @var array<int, object> */
+    private array $batchCacheable = [];
+
     /**
      * @param  iterable<int, AnalyticsReportStrategy>  $strategies
+     * @param  iterable<int, object>  $batchCacheable
      */
-    public function __construct(iterable $strategies = [])
+    public function __construct(iterable $strategies = [], iterable $batchCacheable = [])
     {
         foreach ($strategies as $strategy) {
             $this->registerStrategy($strategy);
+        }
+        foreach ($batchCacheable as $service) {
+            $this->batchCacheable[] = $service;
         }
     }
 
@@ -75,8 +82,22 @@ class AnalyticsContext
     {
         $results = [];
 
-        foreach ($this->strategies as $key => $strategy) {
-            $results[$key] = $strategy->calculate($filter);
+        foreach ($this->batchCacheable as $service) {
+            if (method_exists($service, 'beginBatchCache')) {
+                $service->beginBatchCache();
+            }
+        }
+
+        try {
+            foreach ($this->strategies as $key => $strategy) {
+                $results[$key] = $strategy->calculate($filter);
+            }
+        } finally {
+            foreach ($this->batchCacheable as $service) {
+                if (method_exists($service, 'endBatchCache')) {
+                    $service->endBatchCache();
+                }
+            }
         }
 
         return $results;
