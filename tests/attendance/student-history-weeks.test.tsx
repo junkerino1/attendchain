@@ -134,3 +134,25 @@ it('shows a useful empty state when the semester has no academic weeks', () => {
   expect(screen.getByText('No academic weeks are available for this semester.')).toBeTruthy();
   expect(screen.queryByRole('img')).toBeNull();
 });
+
+it('adapts the chart to a short semester and labels its actual week dates', () => {
+  render(<WeeklyAttendanceChart data={overview} />);
+  expect(screen.getByText('Semester 202610: 3 academic weeks (1 Dec 2026 to 21 Dec 2026)')).toBeTruthy();
+  expect(screen.getByText('Week 2 of 3')).toBeTruthy();
+  expect(screen.queryByText('W4')).toBeNull();
+  expect(screen.getByText(/to 14 Dec/)).toBeTruthy();
+});
+
+it('updates the number of weeks and current-week marker when the semester changes', () => {
+  const view = render(<WeeklyAttendanceChart data={overview} />);
+  const shortTerm = { ...overview, server_time: '2026-12-22T00:00:00Z',
+    terms: [{ ...overview.terms[0], end_date: '2026-12-09' }],
+    weekly: [overview.weekly[0], { ...overview.weekly[1], to: '2026-12-09' }],
+  };
+  view.rerender(<WeeklyAttendanceChart data={shortTerm} />);
+  expect(screen.getByText('Semester 202610: 2 academic weeks (1 Dec 2026 to 9 Dec 2026)')).toBeTruthy();
+  expect(screen.getByText('Semester ended')).toBeTruthy();
+  expect(screen.queryByText('Now')).toBeNull();
+  expect(screen.queryByText('W3')).toBeNull();
+  expect(screen.getByText(/to 9 Dec/, { selector: 'span' })).toBeTruthy();
+});
