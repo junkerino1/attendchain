@@ -153,8 +153,9 @@ class Module3LeaveAndQuotaApiTest extends TestCase
 
         Http::fake([
             '127.0.0.1:8002/api/attendance/excuse-from-leave*' => Http::response([
-                'status' => 'ok',
-                'excused_sessions_updated' => 2,
+                'result' => 'reconciled',
+                'synced' => true,
+                'changed_records' => 2,
             ], 200),
         ]);
 
@@ -178,7 +179,6 @@ class Module3LeaveAndQuotaApiTest extends TestCase
                 'end_date' => '2026-12-09',
                 'reason' => '<script>alert(1)</script>Dengue fever observation at clinic.',
                 'attachment_name' => '../../secret/mc_slip.exe',
-                'attachment_reference' => '../uploads/mc_slip_20261208.pdf',
             ]);
 
         $storeResponse->assertStatus(201);
@@ -191,6 +191,7 @@ class Module3LeaveAndQuotaApiTest extends TestCase
         $this->assertStringNotContainsString('<script>', (string) $storeData['reason']);
         $this->assertStringNotContainsString('..', (string) $storeData['attachment_name']);
         $this->assertStringEndsWith('.pdf', (string) $storeData['attachment_name']);
+        $this->assertNull($storeData['attachment_reference']);
 
         $quotaAfterSubmit = $quotaBefore->fresh();
         $medicalPoolBefore = $quotaBefore->categoryPoolSummary();
@@ -207,6 +208,8 @@ class Module3LeaveAndQuotaApiTest extends TestCase
         $approveData = $this->extractPayloadData($approveResponse);
         $this->assertSame('approved', $approveData['status']);
         $this->assertSame('module2_api', $approveData['metadata']['attendance_sync']['source'] ?? null);
+        $this->assertTrue($approveData['metadata']['attendance_sync']['synced'] ?? false);
+        $this->assertNotNull($approveData['attendance_synced_at']);
 
         $quotaAfterApprove = $quotaBefore->fresh();
         $medicalPoolAfterApprove = $quotaAfterApprove->categoryPoolSummary();
@@ -222,13 +225,18 @@ class Module3LeaveAndQuotaApiTest extends TestCase
                 && $request['outcome'] === 'excused';
         });
 
-        // Verify Module 5 notifications were created for both Student Wei and linked Parent Lim
+        // Student, linked parent and the tutor of the affected class receive a decision.
         $decisionNotifications = NotificationRecord::query()
             ->where('leave_request_id', $leaveId)
             ->where('event_type', NotificationRecord::EVENT_LEAVE_DECISION)
             ->get();
 
-        $this->assertGreaterThanOrEqual(2, $decisionNotifications->count());
+        $this->assertGreaterThanOrEqual(3, $decisionNotifications->count());
+        $tutorUser = User::where('email', 'tutor.ong@tarc.edu.my')->firstOrFail();
+        $tutorNotice = $decisionNotifications->firstWhere('recipient_user_id', $tutorUser->id);
+        $this->assertNotNull($tutorNotice);
+        $this->assertSame('tutor', $tutorNotice->metadata['audience'] ?? null);
+        $this->assertStringNotContainsString('Dengue fever', $tutorNotice->message);
         Mail::assertSent(AttendChainAlertMail::class);
 
         // 3. Re-approving or cancelling an already-approved leave returns 409 Conflict (State Pattern)
@@ -256,6 +264,83 @@ class Module3LeaveAndQuotaApiTest extends TestCase
             $medicalPoolAfterApprove['medical_used_days'],
             $personalQuota->categoryPoolSummary()['medical_used_days']
         );
+    }
+
+    public function test_deferred_attendance_response_keeps_approved_leave_unsynced(): void
+    {
+        Mail::fake();
+        config()->set('attendchain.integration.mode', 'auto');
+        config()->set('attendchain.integration.modules.attendance.enabled', true);
+        Http::fake([
+            '127.0.0.1:8002/api/attendance/excuse-from-leave*' => Http::response([
+                'result' => 'deferred',
+                'synced' => false,
+                'changed_records' => 0,
+            ], 202),
+        ]);
+
+        $pendingLeave = LeaveRequest::query()->where('status', LeaveRequest::STATUS_PENDING)->firstOrFail();
+        $response = $this->withToken($this->tokenFor('admin'))
+            ->postJson("/api/leaves/{$pendingLeave->id}/approve");
+
+        $response->assertOk();
+        $data = $this->extractPayloadData($response);
+        $this->assertSame('approved', $data['status']);
+        $this->assertFalse($data['metadata']['attendance_sync']['synced']);
+        $this->assertSame('deferred', $data['metadata']['attendance_sync']['result']);
+        $this->assertNull($data['attendance_synced_at']);
+        Http::assertSent(fn ($request) => $request['leave_request_id'] === $pendingLeave->id);
+    }
+
+    public function test_stale_reviewers_cannot_charge_the_same_general_quota_twice(): void
+    {
+        Mail::fake();
+        $pending = LeaveRequest::query()->where('leave_type', 'academic_event')
+            ->where('status', 'pending')->firstOrFail();
+        $firstView = LeaveRequest::findOrFail($pending->id);
+        $secondView = LeaveRequest::findOrFail($pending->id);
+        $quota = LeaveQuota::resolveOrCreateForStudent($pending->student_id, $pending->academic_term_id);
+        $usedBefore = $quota->used_days;
+        $pendingBefore = $quota->pending_days;
+        $admin = User::where('email', 'admin@tarc.edu.my')->firstOrFail();
+
+        app(\App\Services\Leave\LeaveManagementService::class)->approveLeaveRequest($firstView, $admin);
+        try {
+            app(\App\Services\Leave\LeaveManagementService::class)->approveLeaveRequest($secondView, $admin);
+            $this->fail('A stale second approval must be rejected.');
+        } catch (\DomainException) {
+            // The state is reread under the database lock.
+        }
+
+        $this->assertSame('approved', $pending->fresh()->status);
+        $this->assertSame($usedBefore + $pending->total_days, $quota->fresh()->used_days);
+        $this->assertSame($pendingBefore - $pending->total_days, $quota->fresh()->pending_days);
+    }
+
+    public function test_client_supplied_attachment_path_cannot_be_attached_to_a_new_leave(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('leave-attachments/another-student.pdf', 'private');
+        $offering = CourseOffering::query()->where('offering_code', 'BMIT3173-202610')->firstOrFail();
+
+        $this->withToken($this->tokenFor('student-wei'))->postJson('/api/leaves', [
+            'course_offering_id' => $offering->id,
+            'leave_type' => 'medical',
+            'start_date' => '2026-12-19',
+            'end_date' => '2026-12-19',
+            'reason' => 'Attempting to claim another stored attachment.',
+            'attachment_reference' => 'leave-attachments/another-student.pdf',
+        ])->assertStatus(422);
+
+        $legacy = LeaveRequest::query()->where('student_id',
+            Student::where('student_number', '25WMR09801')->firstOrFail()->id)
+            ->where('status', 'pending')->firstOrFail();
+        $legacy->forceFill(['attachment_reference' => 'leave-attachments/another-student.pdf'])->save();
+        $show = $this->withToken($this->tokenFor('student-wei'))
+            ->getJson("/api/leaves/{$legacy->id}")->assertOk();
+        $this->assertNull($this->extractPayloadData($show)['attachment_url']);
+        $this->withToken($this->tokenFor('student-wei'))
+            ->getJson("/api/leaves/{$legacy->id}/attachment")->assertNotFound();
     }
 
     public function test_reject_and_cancel_release_reserved_pending_quota_days_and_admin_can_upsert_quota_policy(): void

@@ -107,6 +107,23 @@ class LeaveRequest extends Model
         };
     }
 
+    public function hasServerStoredAttachment(): bool
+    {
+        $attachment = is_array($this->metadata) ? ($this->metadata['attachment'] ?? null) : null;
+        $path = $this->attachment_reference;
+
+        return is_array($attachment)
+            && is_string($path)
+            && str_starts_with($path, 'leave-attachments/')
+            && ! str_contains($path, '..')
+            && is_string($attachment['disk'] ?? null)
+            && ($attachment['disk'] ?? '') !== ''
+            && is_string($attachment['mime_type'] ?? null)
+            && is_numeric($attachment['size_bytes'] ?? null)
+            && (int) $attachment['size_bytes'] >= 0
+            && (! isset($attachment['path']) || $attachment['path'] === $path);
+    }
+
     public function student(): BelongsTo
     {
         return $this->belongsTo(Student::class, 'student_id');

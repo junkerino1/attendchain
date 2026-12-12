@@ -151,11 +151,7 @@ class LeaveRequestApiController extends Controller
         $disk = is_string($metaDisk) && $metaDisk !== '' ? $metaDisk : $configuredDisk;
 
         $exists = false;
-        if (
-            $path !== ''
-            && str_starts_with($path, 'leave-attachments/')
-            && ! str_contains($path, '..')
-        ) {
+        if ($leaveRequest->hasServerStoredAttachment()) {
             try {
                 $exists = Storage::disk($disk)->exists($path);
             } catch (\Throwable) {

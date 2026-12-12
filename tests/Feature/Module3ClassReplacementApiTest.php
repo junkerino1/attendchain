@@ -12,6 +12,7 @@ namespace Tests\Feature;
 
 use App\Mail\AttendChainAlertMail;
 use App\Models\ClassReplacementRequest;
+use App\Models\ClassSessionRequest;
 use App\Models\ClassSession;
 use App\Models\NotificationRecord;
 use App\Models\Tutor;
@@ -178,6 +179,19 @@ class Module3ClassReplacementApiTest extends TestCase
             'recipient_user_id' => $tutorOng->user_id,
         ]);
 
+        $enrolledStudents = $targetSession->timetableSlot->class->academicGroups()
+            ->with('students.user')->get()
+            ->flatMap(fn ($group) => $group->students)->unique('id');
+        $this->assertNotEmpty($enrolledStudents);
+        foreach ($enrolledStudents as $student) {
+            $this->assertDatabaseHas('notifications', [
+                'class_replacement_request_id' => $replacementId,
+                'event_type' => NotificationRecord::EVENT_REPLACEMENT_DECISION,
+                'recipient_user_id' => $student->user_id,
+                'student_id' => $student->id,
+            ]);
+        }
+
         Mail::assertSent(AttendChainAlertMail::class);
 
         // 3. Re-approving or rejecting an already-approved replacement returns 409 Conflict
@@ -217,6 +231,51 @@ class Module3ClassReplacementApiTest extends TestCase
         $this->assertSame(
             (int) $trendsData['leave_summary']['total'],
             (int) ($module4Data['summary']['leave']['total'] ?? $module4Response->json('data.summary.leave.total'))
+        );
+    }
+
+    public function test_module3_trends_include_the_timetable_replacement_request_source(): void
+    {
+        $before = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/leaves/analytics-trends')->assertOk();
+        $beforeData = $this->extractPayloadData($before);
+        $session = ClassSession::query()->where('status', 'scheduled')->firstOrFail();
+        $class = $session->timetableSlot->class;
+        $tutorUserId = $class->tutor->user_id;
+
+        ClassSessionRequest::query()->create([
+            'class_session_id' => $session->id,
+            'type' => 'replacement',
+            'status' => 'approved',
+            'requested_by' => $tutorUserId,
+            'reason' => 'Timetable replacement included in Module 3 analytics.',
+            'venue_id' => $session->venue_id ?? $session->timetableSlot->venue_id,
+            'starts_at' => '2026-12-18 09:00:00',
+            'ends_at' => '2026-12-18 11:00:00',
+        ]);
+
+        $after = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/leaves/analytics-trends?course_offering_id='.$class->course_offering_id)
+            ->assertOk();
+        $all = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/leaves/analytics-trends')->assertOk();
+        $afterData = $this->extractPayloadData($after);
+        $allData = $this->extractPayloadData($all);
+
+        $this->assertSame(
+            $beforeData['replacement_summary']['total'] + 1,
+            $allData['replacement_summary']['total'],
+        );
+        $this->assertGreaterThanOrEqual(1, $afterData['replacement_summary']['approved']);
+        $this->assertGreaterThanOrEqual(1, $afterData['by_course'][0]['replacement_approved']);
+
+        $module4 = $this->withToken($this->tokenFor('admin'))
+            ->getJson('/api/analytics/leave-replacement-trends?course_offering_id='.$class->course_offering_id)
+            ->assertOk();
+        $module4Data = $this->extractPayloadData($module4);
+        $this->assertSame(
+            $afterData['replacement_summary']['total'],
+            $module4Data['summary']['replacement']['total'],
         );
     }
 

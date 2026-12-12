@@ -542,10 +542,6 @@ class ClassReplacementManagementService
         $tutor?->loadMissing('user');
         $recipientUser = $tutor?->user;
 
-        if ($recipientUser === null) {
-            return;
-        }
-
         $courseCode = $replacementRequest->courseOffering?->course?->code
             ?? $replacementRequest->courseOffering?->offering_code
             ?? 'Course';
@@ -565,23 +561,64 @@ class ClassReplacementManagementService
             (string) ($replacementRequest->review_remarks ?? 'N/A')
         );
 
-        $this->notificationService->dispatchToUser(
-            recipient: $recipientUser,
-            eventType: NotificationRecord::EVENT_REPLACEMENT_DECISION,
-            subject: $subject,
-            message: $message,
-            channel: NotificationRecord::CHANNEL_BOTH,
-            courseOfferingId: $replacementRequest->course_offering_id,
-            academicTermId: $replacementRequest->courseOffering?->academic_term_id,
-            classReplacementRequestId: $replacementRequest->id,
-            metadata: [
-                'reference_code' => $replacementRequest->reference_code,
-                'decision' => $decision,
-                'course_code' => $courseCode,
-                'proposed_date' => $replacementRequest->proposed_date?->toDateString(),
-                'venue_code' => $venueCode,
-            ],
-        );
+        if ($recipientUser !== null) {
+            $this->notificationService->dispatchToUser(
+                recipient: $recipientUser,
+                eventType: NotificationRecord::EVENT_REPLACEMENT_DECISION,
+                subject: $subject,
+                message: $message,
+                channel: NotificationRecord::CHANNEL_BOTH,
+                courseOfferingId: $replacementRequest->course_offering_id,
+                academicTermId: $replacementRequest->courseOffering?->academic_term_id,
+                classReplacementRequestId: $replacementRequest->id,
+                metadata: [
+                    'reference_code' => $replacementRequest->reference_code,
+                    'decision' => $decision,
+                    'course_code' => $courseCode,
+                    'proposed_date' => $replacementRequest->proposed_date?->toDateString(),
+                    'venue_code' => $venueCode,
+                ],
+            );
+        }
+
+        if ($decision !== 'approved') {
+            return;
+        }
+
+        $replacementRequest->loadMissing('classSession.timetableSlot.class.academicGroups.students.user');
+        $groups = $replacementRequest->classSession?->timetableSlot?->class?->academicGroups ?? collect();
+        $students = $groups->flatMap(fn ($group) => $group->students)
+            ->filter(fn ($student) => $student->user !== null)
+            ->unique('user_id');
+
+        foreach ($students as $student) {
+            $this->notificationService->dispatchToUser(
+                recipient: $student->user,
+                eventType: NotificationRecord::EVENT_REPLACEMENT_DECISION,
+                subject: "Class Replacement Approved: {$courseCode}",
+                message: sprintf(
+                    'Your %s class has an approved replacement on %s from %s to %s at %s.',
+                    $courseCode,
+                    $replacementRequest->proposed_date?->toDateString(),
+                    $replacementRequest->proposed_start_time,
+                    $replacementRequest->proposed_end_time,
+                    $venueCode,
+                ),
+                channel: NotificationRecord::CHANNEL_BOTH,
+                studentId: $student->id,
+                courseOfferingId: $replacementRequest->course_offering_id,
+                academicTermId: $replacementRequest->courseOffering?->academic_term_id,
+                classReplacementRequestId: $replacementRequest->id,
+                metadata: [
+                    'reference_code' => $replacementRequest->reference_code,
+                    'decision' => $decision,
+                    'course_code' => $courseCode,
+                    'proposed_date' => $replacementRequest->proposed_date?->toDateString(),
+                    'venue_code' => $venueCode,
+                    'audience' => 'student',
+                ],
+            );
+        }
     }
 
     private function normalizeTimeString(string $value): string

@@ -13,7 +13,6 @@ namespace App\Http\Resources;
 use App\Models\LeaveRequest;
 use App\Patterns\State\RequestStateContext;
 use App\Services\Storage\S3MediaStorageService;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -34,6 +33,7 @@ class LeaveRequestResource extends JsonResource
         $metadata = is_array($this->metadata) ? $this->metadata : [];
 
         $attachmentPath = $this->attachment_reference;
+        $hasStoredReference = $this->hasServerStoredAttachment();
         $configuredDisk = (string) config('attendchain.storage.attachments_disk', config('filesystems.default', 'local'));
         $metaDisk = $metadata['attachment']['disk'] ?? null;
         $attachmentDisk = is_string($metaDisk) && $metaDisk !== '' ? $metaDisk : $configuredDisk;
@@ -41,9 +41,7 @@ class LeaveRequestResource extends JsonResource
 
         $hasAttachmentFile = false;
         if (
-            is_string($attachmentPath)
-            && str_starts_with($attachmentPath, 'leave-attachments/')
-            && ! str_contains($attachmentPath, '..')
+            $hasStoredReference
         ) {
             try {
                 $diskInstance = Storage::disk($attachmentDisk);
@@ -58,7 +56,7 @@ class LeaveRequestResource extends JsonResource
             }
         }
 
-        $safeAttachmentPath = is_string($attachmentPath)
+        $safeAttachmentPath = $hasStoredReference && is_string($attachmentPath)
             && $storage->isSafePath($attachmentPath, ['leave-attachments']);
 
         $responseOptions = $storage->inlineResponseOptions(
@@ -95,50 +93,11 @@ class LeaveRequestResource extends JsonResource
                 $attachmentUrlExpiresAt = null;
                 $attachmentUrlTtlSeconds = null;
             }
-        } elseif (is_string($attachmentPath) && $attachmentPath !== '') {
-            $trimmedAttachmentPath = trim($attachmentPath);
-            if (preg_match('/^(?:https?|s3):\/\//i', $trimmedAttachmentPath) === 1) {
-                $s3SigningDisk = $storage->isS3Disk($attachmentDisk) ? $attachmentDisk : 's3';
-                $signedUrl = $storage->signUrlIfS3(
-                    $trimmedAttachmentPath,
-                    ['leave-attachments', 'images', 'pdfs', 'documents'],
-                    $s3SigningDisk,
-                    null,
-                    $responseOptions
-                );
-
-                if (is_string($signedUrl) && $signedUrl !== '') {
-                    if ($signedUrl !== $trimmedAttachmentPath) {
-                        $attachmentUrl = $signedUrl;
-                        $ttlSeconds = S3MediaStorageService::DEFAULT_SIGNED_URL_TTL_MINUTES * 60;
-                        $expiresAt = null;
-                        $queryString = (string) parse_url($signedUrl, PHP_URL_QUERY);
-                        if ($queryString !== '') {
-                            parse_str($queryString, $queryParams);
-                            if (isset($queryParams['X-Amz-Expires']) && is_numeric($queryParams['X-Amz-Expires'])) {
-                                $ttlSeconds = max(1, (int) $queryParams['X-Amz-Expires']);
-                            }
-                            if (isset($queryParams['X-Amz-Date']) && is_string($queryParams['X-Amz-Date'])) {
-                                try {
-                                    $parsedDate = CarbonImmutable::createFromFormat('Ymd\THis\Z', $queryParams['X-Amz-Date'], 'UTC');
-                                    if ($parsedDate instanceof CarbonImmutable) {
-                                        $expiresAt = $parsedDate->addSeconds($ttlSeconds)->format('Y-m-d\TH:i:s\Z');
-                                    }
-                                } catch (\Throwable) {
-                                    $expiresAt = null;
-                                }
-                            }
-                        }
-                        $attachmentUrlTtlSeconds = $ttlSeconds;
-                        $attachmentUrlExpiresAt = $expiresAt ?? CarbonImmutable::now('UTC')->addSeconds($ttlSeconds)->format('Y-m-d\TH:i:s\Z');
-                    } elseif (preg_match('/^https?:\/\//i', $trimmedAttachmentPath) === 1) {
-                        $attachmentUrl = $signedUrl;
-                    }
-                }
-            }
         }
 
         if (
+            $hasStoredReference
+            &&
             isset($metadata['attachment'])
             && is_array($metadata['attachment'])
             && isset($metadata['attachment']['url'])
@@ -187,7 +146,7 @@ class LeaveRequestResource extends JsonResource
             'total_days' => (int) $this->total_days,
             'reason' => $this->reason,
             'attachment_name' => $this->attachment_name,
-            'attachment_reference' => $this->attachment_reference,
+            'attachment_reference' => $hasStoredReference ? $this->attachment_reference : null,
             'has_attachment_file' => $hasAttachmentFile,
             'attachment_mime' => is_string($attachmentMime) ? $attachmentMime : null,
             'attachment_url' => $attachmentUrl,

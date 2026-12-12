@@ -34,7 +34,8 @@ class StoreLeaveRequest extends FormRequest
             'end_date' => ['required', 'date', 'after_or_equal:start_date'],
             'reason' => ['required', 'string', 'min:5', 'max:2000'],
             'attachment_name' => ['nullable', 'string', 'max:255'],
-            'attachment_reference' => ['nullable', 'string', 'max:255'],
+            // A stored path is assigned by the server after a real upload.
+            'attachment_reference' => ['prohibited'],
             'attachment' => [
                 'nullable',
                 'file',
