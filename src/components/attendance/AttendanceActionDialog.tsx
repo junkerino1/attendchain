@@ -41,7 +41,8 @@ export function AttendanceActionDialog({ action, session, record, eligible = [],
       {['close', 'finalize'].includes(action) && <Notice>Unresolved eligible attendance will become Absent or applicable Excused. This does not verify the roster.</Notice>}
       {['verify', 'bulk'].includes(action) && <Notice>Verify only after reviewing the actual evidence. Official totals require the entire finalised roster to be Verified.</Notice>}
       {action === 'review' && <Notice>The server can resume this window only if the original frozen schedule and authority are restored.</Notice>}
-      {action === 'correct' && <Notice>Current outcome: {label(record?.outcome)}. Version {record?.version}. A correction preserves evidence and returns the record to Pending.</Notice>}
+      {action === 'correct' && <Notice>Current outcome: {label(record?.outcome)}. Version {record?.version}. A correction preserves evidence and is automatically verified under your tutor account.</Notice>}
+      {['manual', 'cancel'].includes(action) && <Notice>This action is automatically verified under your tutor account.</Notice>}
       {action === 'manual' && !record && <SelectField label="Eligible student" value={student} disabled={busy} onChange={e => setStudent(e.target.value)}><option value="">Select a student</option>{eligible.map(s => <option key={s.student_id} value={s.student_id}>{s.student_number} · {s.student_name}</option>)}</SelectField>}
       {['manual', 'correct'].includes(action) && <SelectField label="Attendance outcome" value={outcome} disabled={busy} onChange={e => setOutcome(e.target.value as Outcome)}>{['present', 'late', 'absent', 'excused'].map(v => <option key={v} value={v}>{label(v)}</option>)}</SelectField>}
       {outcome === 'excused' && ['manual', 'correct'].includes(action) && <p className="text-sm text-ink-2">Excused requires approved leave and does not require tutor verification.</p>}
