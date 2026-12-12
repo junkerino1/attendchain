@@ -43,7 +43,7 @@ export const TutorAttendancePage = () => {
       </div>}
     </Card>}
     {session?.capabilities.credentials && <TutorCredentials key={id} session={session} onChanged={detail.reload} />}
-    <SessionBrowser selected={id} onSelect={select} />
+    <SessionBrowser selected={id} onSelect={select} todayOnly />
     {action && session && <AttendanceActionDialog action={action} session={session} onClose={() => setAction(null)} onDone={() => { setAction(null); detail.reload(); showToast('Attendance updated.'); }} />}
     {history && <HistoryDialog session={id} onClose={() => setHistory(false)} />}
   </Page></AppLayout>;

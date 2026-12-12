@@ -103,7 +103,7 @@ export interface AttendanceWindow {
 }
 export interface EligibleStudent { student_id: number; student_number: string; student_name: string }
 export interface Session {
-  session_id: number; class_id: number; class_code: string; course_code: string; course_name: string;
+  session_id: number; class_id: number; course_id?: number; class_code: string; course_code: string; course_name: string;
   academic_term_id: number; academic_term_code: string; academic_week: number;
   academic_groups: { id: number; label: string }[]; tutor_name: string | null; venue_code: string | null;
   academic_status: string; attendance_status: string; verification_status: string;

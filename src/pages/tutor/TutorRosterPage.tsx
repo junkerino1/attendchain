@@ -7,6 +7,7 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { FlagFilter, StaffFlags } from '../../components/attendance/StaffFlags';
 import { SessionBrowser } from '../../components/attendance/SessionBrowser';
+import { RosterSubjectBrowser } from '../../components/attendance/RosterSubjectBrowser';
 import { AttendanceActionDialog, type TutorAction } from '../../components/attendance/AttendanceActionDialog';
 import { HistoryDialog, Notice, Pager, RecordFilters, Status, time } from '../../components/attendance/AttendanceCommon';
 import { api } from '../../services/api';
@@ -15,6 +16,7 @@ import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
 import { useToast } from '../../context/ToastContext';
 export const TutorRosterPage = () => {
   const [params, setParams] = useSearchParams(); const id = Number(params.get('session')) || 0;
+  const courseId = Number(params.get('course')) || 0;
   const [filters, setFilters] = useState<Filters>({ page: 1, per_page: 20, ...(params.get('flagged') === '1' ? { flagged: 1 } : {}) });
   const [action, setAction] = useState<{ type: TutorAction; record?: AttendanceRecord } | null>(null);
   const flaggedParam = params.get('flagged') === '1';
@@ -27,7 +29,12 @@ export const TutorRosterPage = () => {
   const refresh = () => { detail.reload(); roster.reload(); };
   const setFlagged = (value: boolean) => { setFilters(f => ({ ...f, flagged: value ? 1 : undefined, page: 1 })); const next = new URLSearchParams(params); if (value) next.set('flagged', '1'); else next.delete('flagged'); setParams(next); };
   return <AppLayout heading="Attendance roster"><Page title="Attendance roster" actions={<Button href={`/tutor/session${id ? `?session=${id}` : ''}`} variant="secondary">Check-in code</Button>}>
-    {!id && <SessionBrowser onSelect={(next, flagged) => { setFilters(f => ({ ...f, flagged: flagged ? 1 : undefined, page: 1 })); setParams({ session: String(next), ...(flagged ? { flagged: "1" } : {}) }); }} />}
+    {!id && !courseId && <RosterSubjectBrowser onSelect={course => setParams({ course: String(course) })} />}
+    {(id > 0 || courseId > 0) && <div className="flex flex-wrap gap-2 mb-4">
+      <Button variant="secondary" onClick={() => setParams({})}>All subjects</Button>
+      {id > 0 && (courseId || session?.course_id) && <Button variant="secondary" onClick={() => setParams({ course: String(courseId || session?.course_id) })}>Subject sessions</Button>}
+    </div>}
+    {!id && courseId > 0 && <SessionBrowser key={courseId} courseId={courseId} onSelect={(next, flagged) => { setFilters(f => ({ ...f, flagged: flagged ? 1 : undefined, page: 1 })); setParams({ course: String(courseId), session: String(next), ...(flagged ? { flagged: '1' } : {}) }); }} />}
     {id > 0 && <><Card title={session ? `${session.course_code} · ${session.class_code}` : 'Session roster'} actions={<Button variant="secondary" onClick={refresh} disabled={detail.loading || roster.loading}>Refresh roster</Button>}>
       {detail.error && <Notice error>{detail.error}</Notice>}{roster.error && <Notice error>{roster.error}</Notice>}{detail.loading && !session && <Notice>Loading session…</Notice>}
       {session && <div className="space-y-4"><p className="text-sm">{time(session.starts_at)} · {session.venue_code ?? 'Venue unavailable'} · Correction deadline {time(session.correction_deadline_at)}</p>
