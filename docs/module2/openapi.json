@@ -11,6 +11,35 @@
         }
     ],
     "paths": {
+        "/attendance/browse": {
+            "get": {
+                "operationId": "attendance.browse",
+                "tags": ["12. Attendance Recording & Verification"],
+                "summary": "Browse faculty students, courses, classes or tutors before attendance details",
+                "description": "Faculty administrator read-only directory derived from authorised published sessions and frozen historical rosters. Filters never expand faculty scope. Student and tutor IDs use profile IDs. Courses can be narrowed by student; classes by tutor. Academic weeks are anchored to the selected term start. Results are paginated; tutor options remain available while filtering by tutor.",
+                "security": [{"bearerAuth": []}],
+                "x-portal-roles": ["faculty_admin"],
+                "parameters": [
+                    {"name": "kind", "in": "query", "required": true, "schema": {"type": "string", "enum": ["students", "courses", "classes", "tutors"]}},
+                    {"name": "academic_term_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "academic_week", "in": "query", "description": "Requires academic_term_id; omit for all weeks.", "schema": {"type": "integer", "minimum": 1, "maximum": 60}},
+                    {"name": "student_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "tutor_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "class_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "course_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "search", "in": "query", "schema": {"type": "string", "maxLength": 100}},
+                    {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+                    {"name": "per_page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100}}
+                ],
+                "responses": {
+                    "200": {"description": "Faculty-scoped items (id, name, code, description), tutor options and pagination in the standard attendance envelope."},
+                    "401": {"description": "Authentication required."},
+                    "403": {"description": "Faculty administrator assignment required."},
+                    "422": {"description": "Invalid directory or filter."},
+                    "500": {"description": "Attendance directory unavailable."}
+                }
+            }
+        },
         "/attendance/sessions": {
             "get": {
                 "operationId": "attendance.sessions.index",
@@ -27,6 +56,18 @@
                 ],
                 "description": "Token possession alone never grants resource access. Only published consistent academic sessions. academic_week requires academic_term_id, anchored to term start in seven-day intervals. Default ascending scheduled start. Metadata is authorised filter data, not a global academic directory.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
                 "parameters": [
+                    {
+                        "name": "student_id",
+                        "in": "query",
+                        "description": "Faculty administrator only. Narrows authorised sessions to frozen historical membership or eligible unopened sessions for this student profile ID.",
+                        "schema": {"type": "integer", "minimum": 1}
+                    },
+                    {
+                        "name": "tutor_id",
+                        "in": "query",
+                        "description": "Faculty administrator only. Current or frozen historical tutor profile ID. Does not expand faculty scope.",
+                        "schema": {"type": "integer", "minimum": 1}
+                    },
                     {
                         "name": "academic_term_id",
                         "in": "query",
@@ -1763,9 +1804,10 @@
                 "x-portal-roles": [
                     "student",
                     "tutor",
-                    "faculty_admin"
+                    "faculty_admin",
+                    "parent"
                 ],
-                "description": "Token possession alone never grants resource access. Includes pending/unresolved rows; not all are official. Official totals use summary/overview. Default date descending, ID tie-break. The optional `flagged` query parameter is restricted to `tutor` and `admin` roles and returns `403 Forbidden` for students and parents. Flag and check-in telemetry fields are omitted from student and parent responses.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
+                "description": "Linked parents may read only their own linked children's records and history. Parent responses omit staff flags and check-in telemetry; full rosters and mutations remain unavailable. Token possession alone never grants resource access. Includes pending/unresolved rows; not all are official. Official totals use summary/overview. Default date descending, ID tie-break. The optional `flagged` query parameter is restricted to `tutor` and `admin` roles and returns `403 Forbidden` for students and parents. Flag and check-in telemetry fields are omitted from student and parent responses.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
                 "parameters": [
                     {
                         "name": "academic_term_id",
@@ -3082,9 +3124,10 @@
                 "x-portal-roles": [
                     "student",
                     "tutor",
-                    "faculty_admin"
+                    "faculty_admin",
+                    "parent"
                 ],
-                "description": "Token possession alone never grants resource access. Own record/scoped staff only. Immutable events ordered descending ID. Only page/per_page affect event retrieval. No credential or blockchain proof claims. Additional shared AttendanceReportRequest query fields are validated under their original constraints but do not filter this operation unless listed above.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
+                "description": "Linked parents may read only their own linked children's records and history. Parent responses omit staff flags and check-in telemetry; full rosters and mutations remain unavailable. Token possession alone never grants resource access. Own record/scoped staff only. Immutable events ordered descending ID. Only page/per_page affect event retrieval. No credential or blockchain proof claims. Additional shared AttendanceReportRequest query fields are validated under their original constraints but do not filter this operation unless listed above.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
                 "parameters": [
                     {
                         "name": "record",
@@ -7569,9 +7612,10 @@
                 "x-portal-roles": [
                     "student",
                     "tutor",
-                    "faculty_admin"
+                    "faculty_admin",
+                    "parent"
                 ],
-                "description": "Token possession alone never grants resource access. FLAT merge of record/resource and session evidence, not record/session wrapper. Own student or scoped staff policy.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
+                "description": "Linked parents may read only their own linked children's records and history. Parent responses omit staff flags and check-in telemetry; full rosters and mutations remain unavailable. Token possession alone never grants resource access. FLAT merge of record/resource and session evidence, not record/session wrapper. Own student or scoped staff policy.\n\nRequires a student, an authorised tutor, a faculty administrator bearer authentication. Faculty administrators are restricted to their faculty and have read-only attendance access. Student access is restricted to the authenticated student’s own eligible attendance. Tutors are restricted to assigned or historically authorised classes.\n\nUse `Accept: application/json`. The existing route limit is 60 requests per minute.",
                 "parameters": [
                     {
                         "name": "record",

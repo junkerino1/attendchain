@@ -6,6 +6,7 @@ namespace App\Policies;
 
 use App\Models\AttendanceRecord;
 use App\Models\User;
+use Illuminate\Support\Facades\Gate;
 
 class AttendanceRecordPolicy
 {
@@ -15,6 +16,9 @@ class AttendanceRecordPolicy
     {
         if ($actor->getRawOriginal('role') === 'student') {
             return $actor->student !== null && (int) $record->student_id === (int) $actor->student->id;
+        }
+        if ($actor->getRawOriginal('role') === 'parent') {
+            return Gate::forUser($actor)->allows('viewChild', $record->student);
         }
 
         return $this->windows->viewRoster($actor, $record->classSession);

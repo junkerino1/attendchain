@@ -13,6 +13,16 @@ use Tests\TestCase;
 
 class AttendanceOpenApiTest extends TestCase
 {
+    public function test_parent_contract_allows_only_child_scoped_record_reads(): void
+    {
+        $source = json_decode(file_get_contents(base_path('docs/module2/openapi.json')), true, 512, JSON_THROW_ON_ERROR);
+        foreach (['/attendance/records', '/attendance/records/{record}', '/attendance/records/{record}/changes'] as $path) {
+            $this->assertContains('parent', $source['paths'][$path]['get']['x-portal-roles']);
+        }
+        $this->assertNotContains('parent', $source['paths']['/attendance/records/{record}']['patch']['x-portal-roles']);
+        $this->assertNotContains('parent', $source['paths']['/attendance/sessions/{session}/roster']['get']['x-portal-roles']);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -59,7 +69,7 @@ class AttendanceOpenApiTest extends TestCase
         sort($actual);
         sort($expected);
         $this->assertSame($expected, $actual);
-        $this->assertCount(24, $actual);
+        $this->assertCount(25, $actual);
         $sharedAttendance = [];
         foreach ($shared['paths'] as $path => $operations) {
             if (str_starts_with($path, '/api/attendance/')) {
