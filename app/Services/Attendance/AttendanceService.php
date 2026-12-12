@@ -217,8 +217,6 @@ class AttendanceService
                     ],
                     'outcome' => null, 'verification_status' => 'pending',
                 ])->save();
-                app(AttendanceHistory::class)->record($window, $record, $actor,
-                    'attendance.roster_record_created', null, app(AttendanceHistory::class)->snapshot($record));
             }
             // Deliberate allowlist: credential and student personal data never enter the event.
             $change = new AttendanceRecordChange;

@@ -33,7 +33,7 @@ class AttendanceConsumptionTest extends AttendanceTestCase
             'attendchain.integration.http_retry_times' => 1,
             'attendchain.integration.internal_api_token' => 'isolated-m2-http-token',
             'attendance.audit_api_url' => 'http://127.0.0.1:18046/api/audit-logs',
-            'attendance.audit_delivery_enabled' => false, 'audit_user.auto_audit.enabled' => false]);
+            'attendance.audit_delivery_enabled' => true, 'audit_user.auto_audit.enabled' => false]);
     }
 
     private function policy(float $minimum = 91, ?int $term = null): array
@@ -117,7 +117,6 @@ class AttendanceConsumptionTest extends AttendanceTestCase
     private function event(): AttendanceRecordChange
     {
         $this->open();
-        config(['attendance.audit_delivery_enabled' => true]);
 
         return AttendanceRecordChange::where('event_type', 'attendance.opened')->firstOrFail();
     }
@@ -126,39 +125,28 @@ class AttendanceConsumptionTest extends AttendanceTestCase
     {
         return ['status' => 201, 'timestamp' => '2026-12-06T02:00:00Z', 'data' => ['id' => 73,
             'request_id' => $e->event_id, 'module' => 'module2', 'event_type' => $e->event_type,
-            'user_id' => $e->actor_user_id, 'action_payload' => app(AttendanceAuditHttpClient::class)->payload($e),
-            'payload_hash' => str_repeat('a', 64), 'blockchain_provider' => 'mock',
-            'verification_status' => 'verified', 'blockchain_tx_hash' => 'mock-tx-73']];
+            'user_id' => $e->actor_user_id, 'action_payload' => ['event_id' => $e->event_id, 'operation_id' => $e->operation_id],
+            'verification_status' => 'unanchored', 'blockchain_tx_hash' => null]];
     }
 
     public function test_audit_acknowledgement_is_validated_and_delivered_event_is_not_resubmitted(): void
     {
         $e = $this->event();
-        config(['attendance.audit_management_token' => 'isolated-management-token']);
         $original = $e->getRawOriginal('after_values');
         Http::fake(function ($r) use ($e) {
             $this->assertSame(0, DB::transactionLevel());
-            if (str_ends_with($r->url(), '/verify')) {
-                return Http::response(['status' => 200, 'timestamp' => '2026-12-06T02:00:00Z', 'data' => [
-                    'is_valid' => true, 'audit_log' => $this->acknowledgement($e)['data'],
-                    'verification' => ['id' => 12, 'log_id' => 73, 'request_id' => $e->event_id.'-verify',
-                        'computed_hash' => str_repeat('a', 64), 'blockchain_hash' => 'mock-tx-73',
-                        'is_valid' => true, 'previous_hash_valid' => true, 'blockchain_match' => true,
-                        'provider' => 'mock', 'verified_at' => '2026-12-06T02:00:00Z'],
-                ]]);
-            }
             $this->assertSame($e->event_id, $r['request_id']);
-            $this->assertTrue($r['anchor_on_blockchain']);
+            $this->assertFalse($r['anchor_on_blockchain']);
             $this->assertFalse($r['generate_ai_summary']);
-            $this->assertSame(app(AttendanceAuditHttpClient::class)->payload($e), $r['payload']);
+            $this->assertSame(['event_id', 'operation_id', 'event_timestamp'], array_keys($r['payload']));
 
             return Http::response($this->acknowledgement($e), 201);
         });
-        $this->assertSame('verified', app(AttendanceAuditDeliveryService::class)->deliver($e));
+        $this->assertSame('delivered', app(AttendanceAuditDeliveryService::class)->deliver($e));
         $this->assertSame(73, $e->fresh()->audit_log_id);
         $this->assertSame($original, $e->fresh()->getRawOriginal('after_values'));
         $this->assertSame('deferred', app(AttendanceAuditDeliveryService::class)->deliver($e->fresh()));
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
     }
 
     #[DataProvider('failures')]
@@ -186,8 +174,8 @@ class AttendanceConsumptionTest extends AttendanceTestCase
             $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($e->fresh()));
             CarbonImmutable::setTestNow(CarbonImmutable::now('UTC')->addMinutes(6));
         }
-        $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($e->fresh()));
-        Http::assertSentCount(4);
+        $this->assertSame('deferred', app(AttendanceAuditDeliveryService::class)->deliver($e->fresh()));
+        Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r['request_id'] === $e->event_id);
         $this->assertNull($e->fresh()->audit_log_id);
     }
@@ -197,6 +185,7 @@ class AttendanceConsumptionTest extends AttendanceTestCase
         $e = $this->event();
         Http::fake();
         config(['audit_user.auto_audit.enabled' => true]);
+        $this->assertSame('coordination_required', app(AttendanceAuditDeliveryService::class)->deliver($e));
         $this->assertSame(0, $e->fresh()->attempts);
         config(['audit_user.auto_audit.enabled' => false]);
         DB::beginTransaction();
@@ -215,7 +204,7 @@ class AttendanceConsumptionTest extends AttendanceTestCase
         $demo = app(AttendanceHistory::class)->record($e->window, null, $this->tutor, 'attendance.demo.verified', null, ['demo' => ['synthetic' => true]]);
         $this->assertSame('synthetic_disabled', app(AttendanceAuditHttpClient::class)->send($demo)['result']);
         $system = app(AttendanceHistory::class)->record($e->window, null, null, 'attendance.closed', null, []);
-        $this->assertSame('unavailable', app(AttendanceAuditHttpClient::class)->send($system)['result']);
+        $this->assertSame('actor_unavailable', app(AttendanceAuditHttpClient::class)->send($system)['result']);
         Http::assertNothingSent();
     }
 }

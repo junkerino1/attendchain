@@ -11,14 +11,12 @@ return [
     'correction_days' => 10,
     // Opening still fails closed until M1 timestamp semantics are explicitly configured.
     'opening_enabled' => true,
-    // Real attendance history is the durable outbox; failures never undo committed attendance.
-    'audit_delivery_enabled' => (bool) env('M2_AUDIT_DELIVERY_ENABLED', true),
+    // Requires M6 owner approval for identity, privacy and retry semantics before enabling.
+    'audit_delivery_enabled' => false,
     'leave_http_enabled' => (bool) env('M2_LEAVE_HTTP_ENABLED', true),
     'policy_http_enabled' => (bool) env('M2_POLICY_HTTP_ENABLED', true),
     // M6 REST service URL; distinct from the blockchain node URL.
     'audit_api_url' => env('M2_AUDIT_API_URL'),
-    // Existing M6 lookup/anchor/verify routes require an authorised Faculty Admin credential.
-    'audit_management_token' => env('M2_AUDIT_MANAGEMENT_TOKEN'),
     // Dedicated HS256 signing secret for 30-second Attendance QR JWTs (must be separate from API_JWT_SECRET and APP_KEY).
     'qr_jwt_secret' => env('ATTENDANCE_QR_JWT_SECRET'),
     'qr_rotation_seconds' => (int) env('ATTENDANCE_QR_ROTATION_SECONDS', 30),

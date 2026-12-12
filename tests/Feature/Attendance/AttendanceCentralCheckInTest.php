@@ -82,8 +82,6 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $this->central('pin', '012345', 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         $this->central('qr', '012345', 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         $this->assertSame(0, AttendanceRecord::whereNotNull('outcome')->count());
-        // Rebuild this isolated fixture roster, including its newly recorded creation history.
-        DB::table('attendance_record_changes')->where('attendance_window_id', $other->id)->whereNotNull('attendance_record_id')->delete();
         DB::table('attendance_records')->where('attendance_window_id', $other->id)->delete();
         $outsider = $this->user('student');
         $sid = $this->row('students', ['user_id' => $outsider->id, 'cohort_id' => $this->student->student->cohort_id, 'student_number' => 'M2DIFFERENT']);
@@ -187,7 +185,6 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
         $this->actingAs($this->tutor)->postJson('/api/attendance/check-ins', ['method' => 'qr', 'credential' => 'illustrative.jwt.token'], $this->mobileHeaders())->assertForbidden();
         $w = $this->open();
         $c = $this->creds($this->session);
-        DB::table('attendance_record_changes')->where('attendance_window_id', $w->id)->whereNotNull('attendance_record_id')->delete();
         DB::table('attendance_records')->where('attendance_window_id', $w->id)->delete();
         $this->central('pin', $c['pin'], 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         $this->central('qr', $c['qr']['credential'], 403)->assertJsonPath('data.code', 'NOT_ELIGIBLE');
@@ -356,7 +353,6 @@ class AttendanceCentralCheckInTest extends AttendanceTestCase
     {
         $w = $this->open();
         $credential = $this->creds($this->session)['qr']['credential'];
-        DB::table('attendance_record_changes')->where('attendance_window_id', $w->id)->whereNotNull('attendance_record_id')->delete();
         DB::table('attendance_records')->where('attendance_window_id', $w->id)->delete();
         $this->central('pin', $this->creds($this->session)['pin'], 422)->assertJsonPath('data.code', 'QR_JWT_REQUIRED');
         $this->central('qr', $credential, 403)->assertJsonPath('data.code', 'NOT_ELIGIBLE');
