@@ -398,7 +398,7 @@ export interface ParentStudentOverview {
     late_count: number;
     absent_count: number;
     excused_count: number;
-    attendance_percentage: number;
+    attendance_percentage: number | null;
   }>;
   recent_sessions: Array<{
     session_id: number;

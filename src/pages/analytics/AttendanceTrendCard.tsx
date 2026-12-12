@@ -196,7 +196,7 @@ export function AttendanceTrendCard({ scope, term }: { scope: Scope; term?: { st
             </div>
           )}
           <p className="t-caption text-ink-2 mt-3">
-            Turn-up includes present, late and excused. {period === 'day' ? 'Only dates with verified records are shown.' : 'Gaps mean no verified records.'}
+            Turn-up includes present and late. Approved excused leave is excluded. {period === 'day' ? 'Only dates with verified records are shown.' : 'Gaps mean no verified records.'}
           </p>
           <details key={period} open={period === 'day'} className="mt-3 border-t border-line pt-3">
             <summary className="cursor-pointer t-callout font-medium">{period === 'day' ? 'Daily totals' : 'View period totals'}</summary>

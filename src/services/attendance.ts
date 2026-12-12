@@ -111,7 +111,7 @@ export interface Session {
   earliest_open_at: string | null; correction_deadline_at: string | null; server_time: string;
   replacement_for_session_id: number | null; window: AttendanceWindow | null;
   capabilities: Record<'open' | 'manual' | 'close' | 'finalize' | 'verify' | 'correct' | 'cancel' | 'credentials' | 'review', boolean>;
-  attendance_counts: { total: number; present: number; late: number; absent: number; excused: number; pending: number; flagged?: number } | null;
+  attendance_counts: { total: number; present: number; late: number; absent: number; excused: number; pending: number; checked_in?: number; flagged?: number } | null;
   class_location?: ClassLocation;
   own_record?: AttendanceRecord | null; eligible_students?: EligibleStudent[];
 }

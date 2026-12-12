@@ -51,8 +51,8 @@ export const ParentAttendancePage: React.FC = () => {
                           <Code className="font-medium text-ink">{course.course_code}</Code>
                           <div className="t-callout text-ink-2">{course.course_name}</div>
                         </div>
-                        <Badge variant={rateTone(course.attendance_percentage)} className="font-mono shrink-0">
-                          {course.attendance_percentage}%
+                        <Badge variant={course.attendance_percentage === null ? 'neutral' : rateTone(course.attendance_percentage)} className="font-mono shrink-0">
+                          {course.attendance_percentage === null ? 'No applicable data' : `${course.attendance_percentage}%`}
                         </Badge>
                       </div>
 
@@ -93,8 +93,8 @@ export const ParentAttendancePage: React.FC = () => {
                           </td>
 
                           <td className="text-right">
-                            <Badge variant={rateTone(course.attendance_percentage)} className="font-mono">
-                              {course.attendance_percentage}%
+                            <Badge variant={course.attendance_percentage === null ? 'neutral' : rateTone(course.attendance_percentage)} className="font-mono">
+                              {course.attendance_percentage === null ? 'No applicable data' : `${course.attendance_percentage}%`}
                             </Badge>
                           </td>
                         </tr>

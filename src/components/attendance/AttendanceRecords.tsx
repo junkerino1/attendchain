@@ -27,7 +27,7 @@ export function AttendanceRecords({ student = false, evidence = false, tutorId }
     <RecordFilters filters={filters} onChange={setFilters} />{!student && <FlagFilter flagged={filters.flagged === 1} onChange={value => setFilters(f => ({ ...f, flagged: value ? 1 : undefined, page: 1 }))} />}
     {result.loading && !result.data && <Notice>Loading attendance records…</Notice>}{result.error && <Notice error>{result.error}</Notice>}
     <div className="mt-4 space-y-3">{result.data?.records.map(r => <article key={r.id} className="border border-line rounded-lg p-4 space-y-2">
-      <div className="flex flex-wrap justify-between gap-2"><strong className="font-mono">{r.course_code} · {r.class_code}</strong><div className="flex gap-2"><Status value={r.outcome} /><Status value={r.verification_status} /></div></div>
+      <div className="flex flex-wrap justify-between gap-2"><strong className="font-mono">{r.course_code} · {r.class_code}</strong><div className="flex gap-2"><Status value={r.outcome} /><Status value={r.outcome === 'excused' ? 'not_required' : r.verification_status} /></div></div>
       <p className="text-sm">{r.course_name}{!student && ` · ${r.student_name} (${r.student_number})`}</p>
       <p className="text-sm text-ink-2">Scheduled: {time(r.starts_at)} — {time(r.ends_at)} · Check-in: {time(r.checked_in_at)} · Method: {r.recording_method ?? 'Not recorded'}</p>
       <p className="text-sm text-ink-2">Record #{r.id} · Session #{r.class_session_id} · Version {r.version} · {r.official_reportable ? 'Official reportable evidence' : 'Not included in official totals'}</p>

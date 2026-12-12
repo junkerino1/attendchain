@@ -566,8 +566,8 @@ const mapOverviewToAnalyticsSummary = (
     if (!departmentBuckets[deptKey]) {
       departmentBuckets[deptKey] = { attended: 0, total: 0, rates: [] };
     }
-    const sessions = Number(row.total_student_sessions || 0);
-    const attended = Number(row.present_count || 0) + Number(row.late_count || 0) + Number(row.excused_count || 0);
+    const sessions = Number(row.present_count || 0) + Number(row.late_count || 0) + Number(row.absent_count || 0);
+    const attended = Number(row.present_count || 0) + Number(row.late_count || 0);
     departmentBuckets[deptKey].attended += attended;
     departmentBuckets[deptKey].total += sessions;
     departmentBuckets[deptKey].rates.push(Number(row.turn_up_rate || 0));

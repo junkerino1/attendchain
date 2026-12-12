@@ -10,7 +10,7 @@ import { useAttendanceQuery } from '../../hooks/useAttendanceQuery';
 export const label = (value?: string | null) => value ? value.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()) : 'Not Recorded';
 export const time = (value?: string | null) => value ? new Intl.DateTimeFormat('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
 export const rate = (value: number | null | undefined) => value == null ? 'No official data' : `${value}%`;
-export const Status = ({ value }: { value?: string | null }) => <Badge variant={value === 'absent' ? 'danger' : value === 'late' || value === 'pending' ? 'warning' : value === 'present' || value === 'verified' || value === 'excused' ? 'success' : 'neutral'}>{label(value)}</Badge>;
+export const Status = ({ value }: { value?: string | null }) => <Badge variant={value === 'absent' ? 'danger' : value === 'late' || value === 'pending' ? 'warning' : value === 'present' || value === 'verified' ? 'success' : 'neutral'}>{label(value)}</Badge>;
 export const Notice = ({ children, error = false }: { children: React.ReactNode; error?: boolean }) => <p role={error ? 'alert' : 'status'} className={`p-3 rounded-lg border text-sm ${error ? 'border-attention text-attention' : 'border-line text-ink-2'}`}>{children}</p>;
 export const Pager = ({ pagination, onPage, busy = false }: { pagination?: Pagination; onPage: (page: number) => void; busy?: boolean }) => !pagination ? null : <nav aria-label="Attendance pagination" className="flex flex-wrap items-center justify-between gap-3 py-4">
   <span className="text-sm text-ink-2">{pagination.total} results · Page {pagination.current_page} of {Math.max(1, pagination.last_page)}</span>

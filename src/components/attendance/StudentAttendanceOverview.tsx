@@ -20,6 +20,7 @@ export function StudentAttendanceOverview({ data, onSubject }: { data: StudentOv
       <h2 id="subjects-heading" className="t-title">Attendance by Subject</h2>
       <p className="text-sm text-ink-2">Overall attendance for {semester ? `semester ${formatTermCode(semester.code)}` : 'the selected semester'}.</p>
     </div>
+    <p className="text-sm text-ink-2">Approved excused leave is excluded from attendance percentages.</p>
     <div className="grid md:grid-cols-2 gap-4">{data.subjects.map(subject => <Card key={subject.course_id}>
       <div className="flex gap-4 items-center">
         <AttendancePercentage small value={subject.attendance_percentage} meets={subject.meets_requirement} />

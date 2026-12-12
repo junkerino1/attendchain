@@ -59,7 +59,7 @@ export function buildAttendanceTrend(records: TrendRecord[], range: TrendRange, 
     const outcome = record.attendance_status ?? record.outcome;
     if (record.official_reportable !== true || record.verification_status !== 'verified'
         || record.demonstration || !isTrendDate(day) || day < range.from || day > range.to
-        || !outcome || outcome === 'unresolved') continue;
+        || !outcome || !['present', 'late', 'absent'].includes(outcome)) continue;
 
     const bucket = buckets.get(dateKey(bucketStart(date(day), period)));
     if (!bucket) continue;

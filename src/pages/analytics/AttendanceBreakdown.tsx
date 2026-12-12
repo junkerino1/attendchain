@@ -30,15 +30,15 @@ function groupRows(rows: ClassTurnUpRow[], byCourse: boolean): Row[] {
     };
     row.classes += 1;
     row.students += item.enrolled_students;
-    row.total += item.total_student_sessions;
+    row.total += item.present_count + item.late_count + item.absent_count;
     row.present += item.present_count;
     row.late += item.late_count;
     row.absent += item.absent_count;
     row.excused += item.excused_count ?? 0;
-    row.rate = trendPercentage(row.present + row.late + row.excused, row.total) ?? 0;
+    row.rate = trendPercentage(row.present + row.late, row.total) ?? 0;
     groups.set(id, row);
   }
-  return [...groups.values()];
+  return [...groups.values()].filter(row => row.total > 0);
 }
 
 export function AttendanceBreakdown({ byCourse = false, tutor = false }: { byCourse?: boolean; tutor?: boolean }) {
@@ -179,7 +179,7 @@ function ClassStudents({ row, tutor }: { row: Row; tutor: boolean }) {
     previous.absent_count += entry.absent_count;
     previous.excused_count += entry.excused_count;
   }
-  const rate = (entry: SummaryRow) => trendPercentage(entry.present_count + entry.late_count + entry.excused_count, entry.total_sessions);
+  const rate = (entry: SummaryRow) => trendPercentage(entry.present_count + entry.late_count, entry.present_count + entry.late_count + entry.absent_count);
   const matches = [...students.values()]
     .filter((entry) => `${entry.student_name} ${entry.student_number}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => (rate(a) ?? 0) - (rate(b) ?? 0) || a.student_name.localeCompare(b.student_name));

@@ -74,10 +74,10 @@ export function summarizeClassAttendance(
     else if (status === 'absent') absent += 1;
     else continue;
 
-    if (record.verification_status === 'pending') pending += 1;
+    if (status !== 'excused' && record.verification_status === 'pending') pending += 1;
   }
 
-  const attended = present + late + excused;
+  const attended = present + late;
   const total = attended + absent;
 
   return {
