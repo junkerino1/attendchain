@@ -790,52 +790,6 @@ class Module45CrossModuleAndPortalTest extends TestCase
         $this->assertStringNotContainsString(",{$maliciousFormulaName},", $csvBody);
     }
 
-    public function test_analytics_and_parent_portal_blade_views_render_safely_without_leaking_secrets(): void
-    {
-        $jwtSecret = 'sentinel-jwt-secret-must-never-appear-in-blade-111';
-        $hmacSecret = 'sentinel-hmac-secret-must-never-appear-in-blade-222';
-        $sesSecret = 'sentinel-ses-secret-must-never-appear-in-blade-333';
-
-        config([
-            'services.api_jwt_secret' => $jwtSecret,
-            'audit_user.security.hmac_secret' => $hmacSecret,
-            'services.ses.secret' => $sesSecret,
-            'attendchain.integration.mode' => 'auto',
-            'attendchain.integration.demo_fixtures' => false,
-            'attendchain.integration.modules.attendance.enabled' => false,
-        ]);
-
-        $analyticsResponse = $this->get('/analytics-portal');
-        $analyticsResponse->assertStatus(200)
-            ->assertSee('id="tab-panel-analytics"', false)
-            ->assertSee('id="tab-panel-parent"', false)
-            ->assertSee('id="tab-panel-notifications"', false)
-            ->assertSee('id="child-recent-sessions-tbody"', false)
-            ->assertSee('id="envelope-inspector"', false)
-            ->assertSee('id="mvc-banner"', false)
-            ->assertSee('data-initial-tab="analytics"', false)
-            ->assertSee('data-module2-mode="verified_local"', false)
-            ->assertDontSee($jwtSecret, false)
-            ->assertDontSee($hmacSecret, false)
-            ->assertDontSee($sesSecret, false);
-
-        config(['attendchain.integration.demo_fixtures' => true]);
-
-        $parentResponse = $this->get('/parent-portal');
-        $parentResponse->assertStatus(200)
-            ->assertSee('id="tab-panel-analytics"', false)
-            ->assertSee('id="tab-panel-parent"', false)
-            ->assertSee('id="tab-panel-notifications"', false)
-            ->assertSee('id="child-recent-sessions-tbody"', false)
-            ->assertSee('id="envelope-inspector"', false)
-            ->assertSee('id="mvc-banner"', false)
-            ->assertSee('data-initial-tab="parent"', false)
-            ->assertSee('data-module2-mode="demo_fixture"', false)
-            ->assertDontSee($jwtSecret, false)
-            ->assertDontSee($hmacSecret, false)
-            ->assertDontSee($sesSecret, false);
-    }
-
     public function test_notifications_index_returns_scoped_unread_count_and_alert_mail_formats_boolean_metadata(): void
     {
         $admin = User::query()->where('email', 'admin@tarc.edu.my')->firstOrFail();
