@@ -123,10 +123,10 @@ class AttendanceRecordApiController extends Controller
             $this->lifecycle->verify($request->user(), $record->classSession, $record->id))->resolve($request)]);
     }
 
-    public function verifySession(Request $request, ClassSession $session): JsonResponse
+    public function verifySession(AttendanceActionRequest $request, ClassSession $session): JsonResponse
     {
         return response()->json(['records' => AttendanceRecordResource::collection(
-            $this->lifecycle->verify($request->user(), $session))->resolve($request)]);
+            $this->lifecycle->verify($request->user(), $session, null, $request->validated('records')))->resolve($request)]);
     }
 
     public function changes(AttendanceReportRequest $request, AttendanceRecord $record): JsonResponse
