@@ -1,3 +1,4 @@
+import { WeeklyAttendanceChart, weeklyAttendanceSeries } from '../../src/components/attendance/WeeklyAttendanceChart';
 import { StudentAttendanceOverview } from '../../src/components/attendance/StudentAttendanceOverview';
 import { StudentAttendancePage } from '../../src/pages/student/StudentAttendancePage';
 import React from 'react';
@@ -80,7 +81,7 @@ vi.mock('../../src/components/layout/AppLayout', () => ({ AppLayout: ({ children
 vi.mock('../../src/components/layout/Page', () => ({ Page: ({ children }: React.PropsWithChildren) => <div>{children}</div> }));
 vi.mock('../../src/components/common/Badge', () => ({ Badge: ({ children }: React.PropsWithChildren) => <span>{children}</span> }));
 vi.mock('../../src/components/attendance/AttendancePercentage', () => ({ AttendancePercentage: ({ value }: { value: number | null }) => <span>{value}%</span> }));
-it('shows each subject semester total without a combined total or weekly chart', () => {
+it('keeps subject semester totals while also displaying the weekly attendance trend', () => {
   const onSubject = vi.fn();
   const semesterData: StudentOverview = { ...overview,
     overall: { ...metrics, attendance_percentage: 1 },
@@ -91,7 +92,7 @@ it('shows each subject semester total without a combined total or weekly chart',
   expect(screen.getByText('Overall attendance for semester 202610.')).toBeTruthy();
   expect(screen.getByText('77%')).toBeTruthy();
   expect(screen.queryByText('1%')).toBeNull();
-  expect(screen.queryByText('Weekly Attendance')).toBeNull();
+  expect(screen.getByRole('region', { name: 'Weekly attendance trend' })).toBeTruthy();
   expect(screen.queryByLabelText('History week')).toBeNull();
   expect(screen.getByText('Requirement 80% - 9 applicable sessions this semester')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'View Details for BMCS1001' }));
@@ -103,4 +104,33 @@ it('shows a compact semester code without a week label in the My Attendance term
   render(<MemoryRouter><StudentAttendancePage /></MemoryRouter>);
   expect(await screen.findByRole('option', { name: '202610' })).toBeTruthy();
   expect(screen.queryByRole('option', { name: /Week/ })).toBeNull();
+});
+
+it('orders academic weeks and distinguishes real zero attendance, missing data, and future weeks', () => {
+  const data: StudentOverview = { ...overview, weekly: [
+    { ...metrics, week: 3, from: '2026-12-15', to: '2026-12-21', total_sessions: 2, attendance_percentage: 100 },
+    { ...metrics, week: 1, from: '2026-12-01', to: '2026-12-07', total_sessions: 2, attendance_percentage: 0 },
+    { ...metrics, week: 2, from: '2026-12-08', to: '2026-12-14' },
+  ] };
+  const weeks = weeklyAttendanceSeries(data);
+  expect(weeks.map(week => [week.week, week.percentage, week.status])).toEqual([
+    [1, 0, 'Reportable'], [2, null, 'No verified data'], [3, null, 'Upcoming'],
+  ]);
+  expect(data.weekly[0].week).toBe(3);
+});
+
+it('renders the requirement line, current week, and accessible weekly values', () => {
+  render(<WeeklyAttendanceChart data={overview} />);
+  expect(screen.getByRole('img', { name: /Requirement 80%/ })).toBeTruthy();
+  expect(screen.getByText('Now')).toBeTruthy();
+  expect(screen.getByRole('table', { name: 'Weekly attendance values for the selected semester' })).toBeTruthy();
+  expect(screen.getByRole('rowheader', { name: 'Week 2 (current)' })).toBeTruthy();
+  expect(screen.getByText('Upcoming')).toBeTruthy();
+  expect(screen.getByText(/Dashed line: 80% requirement/)).toBeTruthy();
+});
+
+it('shows a useful empty state when the semester has no academic weeks', () => {
+  render(<WeeklyAttendanceChart data={{ ...overview, weekly: [] }} />);
+  expect(screen.getByText('No academic weeks are available for this semester.')).toBeTruthy();
+  expect(screen.queryByRole('img')).toBeNull();
 });

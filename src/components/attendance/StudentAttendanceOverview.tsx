@@ -1,3 +1,4 @@
+import { WeeklyAttendanceChart } from './WeeklyAttendanceChart';
 /** Semester-wide official attendance grouped by subject. */
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
@@ -14,7 +15,7 @@ export function Breakdown({ metrics }: { metrics: AttendanceMetrics }) {
 
 export function StudentAttendanceOverview({ data, onSubject }: { data: StudentOverview; onSubject: (id: number) => void }) {
   const semester = data.terms.find(term => term.id === data.selected_term_id);
-  return <section id="attendance-subjects" aria-labelledby="subjects-heading" className="space-y-4">
+  return <><section id="attendance-subjects" aria-labelledby="subjects-heading" className="space-y-4">
     <div className="space-y-1">
       <h2 id="subjects-heading" className="t-title">Attendance by Subject</h2>
       <p className="text-sm text-ink-2">Overall attendance for {semester ? `semester ${formatTermCode(semester.code)}` : 'the selected semester'}.</p>
@@ -35,6 +36,5 @@ export function StudentAttendanceOverview({ data, onSubject }: { data: StudentOv
       </div>
     </Card>)}</div>
     {!data.subjects.length && <Notice>No subjects are available for this semester.</Notice>}
-    <p className="text-sm text-ink-2">Semester totals use finalised, fully verified eligible sessions. {data.pending_sessions > 0 ? `${data.pending_sessions} recorded sessions are not yet reportable.` : 'Pending and unrecorded sessions do not lower the official percentage.'}</p>
-  </section>;
+  </section><WeeklyAttendanceChart data={data} /></>;
 }
