@@ -160,40 +160,53 @@ class AttendanceReportingService
         if ($filters['official_only'] ?? false) {
             $records = $records->filter(fn ($record) => AttendanceSampleDataService::provenance($record->academic_snapshot) === null && $this->reportable($record));
         }
+        $resolveOfferingId = static fn (AttendanceRecord $r): ?int => isset($r->academic_snapshot['course_offering_id'])
+            ? (int) $r->academic_snapshot['course_offering_id']
+            : ($r->classSession?->timetableSlot?->class?->course_offering_id !== null
+                ? (int) $r->classSession->timetableSlot->class->course_offering_id
+                : null);
+        $resolveClassId = static fn (AttendanceRecord $r): ?int => isset($r->academic_snapshot['class_id'])
+            ? (int) $r->academic_snapshot['class_id']
+            : ($r->classSession?->timetableSlot?->class_id !== null
+                ? (int) $r->classSession->timetableSlot->class_id
+                : null);
         $offerings = CourseOffering::with(['course', 'academicTerm'])
-            ->whereIn('id', $records->map(fn ($r) => $r->academic_snapshot['course_offering_id'])->unique())->get()->keyBy('id');
+            ->whereIn('id', $records->map($resolveOfferingId)->filter()->unique()->values())->get()->keyBy('id');
         $sessions = $this->visibleSessions($actor, $internal, $filters)->with('timetableSlot')->get();
         $windowIds = AttendanceWindow::whereIn('class_session_id', $sessions->modelKeys())->pluck('class_session_id')->all();
         $unrecordedSessions = $sessions->reject(fn ($session) => in_array($session->id, $windowIds, true));
-        $rows = $records->groupBy(fn ($r) => $r->student_id.':'.$r->academic_snapshot['class_id'].':'.$r->academic_group_id)
-            ->map(function ($items) use ($offerings, $sessions, $unrecordedSessions, $filters) {
+        $rows = $records->groupBy(fn ($r) => $r->student_id.':'.($resolveClassId($r) ?? 0).':'.$r->academic_group_id)
+            ->map(function ($items) use ($offerings, $sessions, $unrecordedSessions, $filters, $resolveOfferingId, $resolveClassId) {
                 $first = $items->first();
-                $snapshot = $first->academic_snapshot;
-                $offering = $offerings->get($snapshot['course_offering_id']);
+                $snapshot = is_array($first->academic_snapshot) ? $first->academic_snapshot : [];
+                $offeringId = $resolveOfferingId($first);
+                $classId = $resolveClassId($first);
                 $group = $first->academicGroup;
-                $programme = $group->cohort->programme;
-                $class = $first->classSession->timetableSlot->class;
+                $programme = $group?->cohort?->programme;
+                $class = $first->classSession?->timetableSlot?->class;
+                $offering = ($offeringId !== null ? $offerings->get($offeringId) : null) ?? $class?->courseOffering;
                 $eligible = $items->filter(fn ($r) => $this->reportable($r));
                 $counts = array_fill_keys(['present', 'late', 'absent', 'excused'], 0);
                 foreach ($eligible as $record) {
                     $counts[$record->outcome->value]++;
                 }
                 $total = $eligible->count();
+                $groupNumber = $snapshot['group_number'] ?? $group?->group_number;
 
                 return [
                     'student_id' => (int) $first->student_id, 'student_user_id' => $first->student->user_id,
                     'student_number' => $first->student->student_number, 'student_name' => $first->student->name,
-                    'student_email' => $first->student->user?->email, 'academic_term_id' => $snapshot['academic_term_id'],
-                    'academic_term_code' => $offering->academicTerm->code, 'faculty_id' => $snapshot['faculty_id'],
-                    'faculty_code' => $programme->faculty->code, 'programme_code' => $programme->code,
+                    'student_email' => $first->student->user?->email, 'academic_term_id' => $snapshot['academic_term_id'] ?? $offering?->academic_term_id ?? $group?->academic_term_id,
+                    'academic_term_code' => $offering?->academicTerm?->code, 'faculty_id' => $snapshot['faculty_id'] ?? $first->faculty_id ?? $programme?->faculty_id,
+                    'faculty_code' => $programme?->faculty?->code, 'programme_code' => $programme?->code,
                     'academic_group_id' => $first->academic_group_id,
-                    'academic_group_label' => $group->cohort->intake_code.'-G'.$snapshot['group_number'],
-                    'course_offering_id' => $offering->id, 'offering_code' => $offering->offering_code,
-                    'course_id' => $offering->course_id, 'course_code' => $offering->course->code, 'course_name' => $offering->course->name,
-                    'class_id' => $snapshot['class_id'], 'class_code' => $class->class_code, 'class_type' => $class->class_type,
+                    'academic_group_label' => ($group?->cohort?->intake_code ?? '').'-G'.($groupNumber ?? ''),
+                    'course_offering_id' => $offering?->id ?? $offeringId, 'offering_code' => $offering?->offering_code,
+                    'course_id' => $offering?->course_id, 'course_code' => $offering?->course?->code, 'course_name' => $offering?->course?->name,
+                    'class_id' => $classId, 'class_code' => $class?->class_code, 'class_type' => $class?->class_type,
                     'teacher_name' => $first->window->assignedTutor?->name ?? 'Unassigned',
-                    'total_scheduled_sessions' => $sessions->filter(fn ($s) => (int) $s->timetableSlot->class_id === (int) $snapshot['class_id'])->count(),
-                    'unrecorded_sessions' => $unrecordedSessions->filter(fn ($s) => (int) $s->timetableSlot->class_id === (int) $snapshot['class_id'])->count(),
+                    'total_scheduled_sessions' => $classId !== null ? $sessions->filter(fn ($s) => (int) $s->timetableSlot->class_id === $classId)->count() : 0,
+                    'unrecorded_sessions' => $classId !== null ? $unrecordedSessions->filter(fn ($s) => (int) $s->timetableSlot->class_id === $classId)->count() : 0,
                     'completed_sessions' => $items->filter(fn ($r) => CarbonImmutable::now('UTC')->gte($r->window->scheduled_ends_at) && $r->classSession->status !== 'cancelled')->count(),
                     'demonstration_records' => $items->filter(fn ($r) => AttendanceSampleDataService::provenance($r->academic_snapshot) !== null)->count(),
                     'total_sessions' => $total, 'present_count' => $counts['present'], 'late_count' => $counts['late'],

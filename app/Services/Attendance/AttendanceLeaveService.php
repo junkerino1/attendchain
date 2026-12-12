@@ -18,13 +18,15 @@ class AttendanceLeaveService
     /** Standard committed reads; never use READ UNCOMMITTED or an M3 request-body approval flag. */
     public function applicable(AttendanceRecord $record, ?array $approvedIds = null): ?LeaveRequest
     {
-        $snapshot = $record->academic_snapshot;
+        $snapshot = is_array($record->academic_snapshot) ? $record->academic_snapshot : [];
+        $termId = $snapshot['academic_term_id'] ?? $record->academicGroup?->academic_term_id;
+        $offeringId = $snapshot['course_offering_id'] ?? $record->classSession?->timetableSlot?->class?->course_offering_id;
         $date = substr((string) $record->classSession->getRawOriginal('session_date'), 0, 10);
 
         return LeaveRequest::query()->when($approvedIds !== null, fn ($q) => $q->whereIn('id', $approvedIds))->where('student_id', $record->student_id)->where('status', 'approved')
             ->whereDate('start_date', '<=', $date)->whereDate('end_date', '>=', $date)
-            ->where(fn ($q) => $q->whereNull('academic_term_id')->orWhere('academic_term_id', $snapshot['academic_term_id']))
-            ->where(fn ($q) => $q->whereNull('course_offering_id')->orWhere('course_offering_id', $snapshot['course_offering_id']))
+            ->where(fn ($q) => $q->whereNull('academic_term_id')->orWhere('academic_term_id', $termId))
+            ->where(fn ($q) => $q->whereNull('course_offering_id')->orWhere('course_offering_id', $offeringId))
             ->where(fn ($q) => $q->whereNull('class_session_id')->orWhere('class_session_id', $record->class_session_id))
             ->orderBy('id')->first();
     }
