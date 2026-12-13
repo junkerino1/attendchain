@@ -22,5 +22,7 @@ yarn-error.log
 /.vscode
 /.zed
 /services/blockchain-node/data/
+/services/blockchain-node/ledger.json
 /storage/app/private/blockchain_ledger.json
 *.bak-local
+.DS_Store
