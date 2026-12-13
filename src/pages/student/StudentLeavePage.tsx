@@ -26,16 +26,25 @@ export const StudentLeavePage: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [quotaData, allLeaves] = await Promise.all([
-        api.getLeaveQuotas(),
+      const [options, allLeaves] = await Promise.all([
+        api.getLeaveOptions(),
         api.getLeaves(),
       ]);
+      const dateParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date());
+      const datePart = (type: 'year' | 'month' | 'day') => dateParts.find((part) => part.type === type)?.value ?? '';
+      const today = `${datePart('year')}-${datePart('month')}-${datePart('day')}`;
+      const termsByStart = [...(Array.isArray(options.academic_terms) ? options.academic_terms : [])]
+        .sort((a, b) => b.start_date.localeCompare(a.start_date));
+      const currentTerm = termsByStart.find((term) => term.start_date.slice(0, 10) <= today && term.end_date.slice(0, 10) >= today);
+      const displayTerm = currentTerm ?? termsByStart.find((term) => term.start_date.slice(0, 10) <= today) ?? termsByStart.at(-1);
+      const quotaData = await api.getLeaveQuotas(displayTerm?.id);
       const studentLedgers = quotaData.ledgers.filter((q) => q.scope === 'student_ledger');
       const studentLedger =
-        studentLedgers.find((q) => q.academic_term_id !== null && (q.used_days > 0 || q.pending_days > 0)) ??
+        studentLedgers.find((q) => q.academic_term_id === displayTerm?.id) ??
         studentLedgers.find((q) => q.academic_term_id !== null) ??
         studentLedgers[0] ??
-        quotaData.ledgers[0] ??
         null;
       setQuota(studentLedger);
 
