@@ -28,14 +28,15 @@ return [
     ],
 
     'ai' => [
-        'driver' => env('ATTENDCHAIN_AI_DRIVER', 'rule_based'),
+        // Default to 'gemini' (gracefully falls back to rule-based narrator if GEMINI_API_KEY is empty or unreachable).
+        'driver' => env('ATTENDCHAIN_AI_DRIVER', 'gemini'),
         'gemini_api_key' => env('GEMINI_API_KEY', ''),
         'gemini_model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
         'gemini_fast_model' => env('GEMINI_FAST_MODEL', env('GEMINI_MODEL', 'gemini-3.5-flash-lite')),
         'gemini_fast_thinking_level' => env('GEMINI_FAST_THINKING_LEVEL', 'MINIMAL'),
         'gemini_deep_model' => env('GEMINI_DEEP_MODEL', 'gemma-4-31b-it'),
         'gemini_deep_thinking_level' => env('GEMINI_DEEP_THINKING_LEVEL', 'HIGH'),
-        'gemini_enable_google_search' => (bool) env('GEMINI_ENABLE_GOOGLE_SEARCH', false),
+        'gemini_enable_google_search' => (bool) env('GEMINI_ENABLE_GOOGLE_SEARCH', true),
         'gemini_base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com'),
         'allowed_hosts' => array_values(array_filter(array_map(
             'trim',

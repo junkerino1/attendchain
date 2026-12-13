@@ -38,7 +38,6 @@ class GoogleLoginController extends Controller
             // Stable Google identity wins; pre-provisioned emails or actively invited parents can link on first login.
             $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
                 ?? User::whereRaw('LOWER(email) = ?', [$email])->lockForUpdate()->first();
-
             if ($user === null && Schema::hasTable('parent_link_invitations')) {
                 $hasActiveParentInvite = ParentLinkInvitation::query()
                     ->activePending()
@@ -72,7 +71,7 @@ class GoogleLoginController extends Controller
             $allowed = match ($user->role) {
                 UserRole::Student => $domain === 'student.tarc.edu.my' && $hosted === config('services.google.student_hosted_domain'),
                 UserRole::Tutor, UserRole::Admin => $domain === 'tarc.edu.my' && $hosted === config('services.google.staff_hosted_domain'),
-                // Any pre-provisioned or actively invited parent email verified by Google is allowed.
+                // Any pre-provisioned or actively invited parent email verified by Google is allowed, regardless of domain.
                 UserRole::Parent => true,
                 default => false,
             };

@@ -1,6 +1,6 @@
 # Run AttendChain with the React portal
 
-`attendchain-v1` owns routes, authentication, validation and storage. `IP-frontend` is the React application. The portal loads available operational actions from the backend's OpenAPI specification while keeping API endpoints, Swagger links, and system internals hidden from end users. Each action uses the current user's bearer token, and Laravel applies role and record-level authorization on every request.
+AttendChain owns both the Laravel backend and the existing React portal on its `Frontend` branch/worktree. Use that existing frontend checkout. Each action uses the current user's bearer token, and Laravel applies role and record-level authorization on every request.
 
 ## Start the backend
 
@@ -33,12 +33,14 @@ php artisan db:seed --class=AttendChainModule4And5Seeder
 php artisan db:seed --class=AttendChainModule3Seeder
 php artisan db:seed --class=AttendChainModule6And7Seeder
 php artisan db:seed --class=Session202701Seeder
-php artisan serve --host=127.0.0.1 --port=8000
+php artisan attendance:serve --host=127.0.0.1 --port=8000
 ```
+
+For subsequent starts on this existing installation, run only `php artisan attendance:serve` from the backend checkout. This starts the application and its configured local Module 3/4 provider listeners together. Normal attendance closure checks approved leave through Module 3; starting only `php artisan serve` leaves those providers unstarted. Keep the existing database and secrets; migrations and seeders are installation steps, not startup commands.
 
 ## Start the portal
 
-Use Node 22 or later. From `IP-frontend`, in another terminal:
+Use Node 22 or later. From the existing AttendChain `Frontend` branch/worktree containing `package.json`, in another terminal:
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
@@ -76,7 +78,7 @@ For Google sign-in, configure the same OAuth web client ID in Laravel's `GOOGLE_
 
 The backend has separate APIs for dated timetable session changes (`/class/replacement/*`) and the leave-management replacement workflow (`/replacements/*`). Use IDs returned by the same workflow.
 
-Student QR check-in, attendance receipts and manual roster marking have no corresponding routes in this backend. Their live screens report availability. Attendance reports can return an empty or unavailable state until an attendance source supplies records.
+Student QR check-in, personal attendance, tutor session opening, manual marking, corrections, and closure use the backend's `/api/attendance/*` routes. Parent record reads are restricted to linked children; faculty administrators have faculty-scoped read access. A closure that cannot retrieve approved leave returns `503` with `APPROVED_LEAVE_UNAVAILABLE` and preserves unresolved records for retry.
 
 ## Swagger and response handling
 

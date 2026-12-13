@@ -21,6 +21,18 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class AttendanceLeaveConsumptionTest extends AttendanceTestCase
 {
+    public function test_closure_provider_failure_returns_a_clear_error_and_preserves_unresolved_attendance(): void
+    {
+        $window = $this->open();
+        CarbonImmutable::setTestNow('2026-12-06 04:00:00 UTC');
+        Http::fake(fn () => throw new ConnectionException('Private provider detail must not appear.'));
+        $this->actingAs($this->tutor)->postJson($this->api('/'.$this->session->id.'/close'), ['reason' => 'Close completed attendance fixture.'])
+            ->assertStatus(503)->assertJsonPath('data.code', 'APPROVED_LEAVE_UNAVAILABLE')
+            ->assertJsonPath('message', 'Approved leave information is temporarily unavailable. Please try again later.');
+        $this->assertNull($window->fresh()->finalized_at);
+        $this->assertNull($window->records()->sole()->outcome);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -93,7 +105,8 @@ class AttendanceLeaveConsumptionTest extends AttendanceTestCase
         });
         $this->assertSame(1, app(AttendanceLeaveService::class)->reconcile());
         $this->assertSame('excused', $record->fresh()->outcome->value);
-        $this->assertSame('pending', $record->fresh()->verification_status->value);
+        $this->assertSame('verified', $record->fresh()->verification_status->value);
+        $this->assertNull($record->fresh()->verified_by_user_id);
         $this->assertSame($leave->id, $record->fresh()->leave_request_id);
         $event = AttendanceRecordChange::where('event_type', 'attendance.leave_reconciled')->sole();
         $this->assertSame('verified', $event->before_values['verification_status']);
@@ -224,7 +237,7 @@ class AttendanceLeaveConsumptionTest extends AttendanceTestCase
         $record = $window->records()->sole();
         $this->assertSame('excused', $record->outcome->value);
         $this->assertSame($leave->id, $record->leave_request_id);
-        $this->assertSame('pending', $record->verification_status->value);
+        $this->assertSame('verified', $record->verification_status->value);
         $life->close($this->tutor, $this->session, 'Repeated attendance closure.');
         Http::assertSentCount(1);
     }

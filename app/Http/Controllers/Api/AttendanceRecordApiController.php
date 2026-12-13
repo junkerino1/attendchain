@@ -123,10 +123,10 @@ class AttendanceRecordApiController extends Controller
             $this->lifecycle->verify($request->user(), $record->classSession, $record->id))->resolve($request)]);
     }
 
-    public function verifySession(Request $request, ClassSession $session): JsonResponse
+    public function verifySession(AttendanceActionRequest $request, ClassSession $session): JsonResponse
     {
         return response()->json(['records' => AttendanceRecordResource::collection(
-            $this->lifecycle->verify($request->user(), $session))->resolve($request)]);
+            $this->lifecycle->verify($request->user(), $session, null, $request->validated('records')))->resolve($request)]);
     }
 
     public function changes(AttendanceReportRequest $request, AttendanceRecord $record): JsonResponse
@@ -145,6 +145,7 @@ class AttendanceRecordApiController extends Controller
             'after_values' => $strip(is_array($event->after_values) ? $event->after_values : null),
             'reason' => $event->reason,
             'occurred_at' => $event->occurred_at->toIso8601String(), 'audit_delivery_status' => $event->audit_delivery_status,
+            'blockchain_audit' => $event->auditSummary(),
         ]), 'pagination' => ['total' => $page->total(), 'current_page' => $page->currentPage(), 'last_page' => $page->lastPage()]]);
     }
 
@@ -188,6 +189,7 @@ class AttendanceRecordApiController extends Controller
             'before_values' => $event->before_values, 'after_values' => $event->after_values,
             'reason' => $event->reason, 'occurred_at' => $event->occurred_at->toIso8601String(),
             'audit_delivery_status' => $event->audit_delivery_status,
+            'blockchain_audit' => $event->auditSummary(),
         ]), 'pagination' => ['total' => $page->total(), 'current_page' => $page->currentPage(), 'last_page' => $page->lastPage()]]);
     }
 

@@ -136,7 +136,7 @@ class AttendanceDefaultHttpWorkflowTest extends AttendanceTestCase
         $record = $window->records()->sole();
         $this->assertSame('excused', $record->outcome->value);
         $this->assertSame($approved->id, $record->leave_request_id);
-        $this->assertSame('pending', $record->verification_status->value);
+        $this->assertSame('verified', $record->verification_status->value);
         $this->assertSame('leave', $record->recording_method);
         $events = AttendanceRecordChange::count();
         $repeat = Http::acceptJson()->withToken($tutorToken)->timeout(20)->post($closeUrl, ['reason' => 'Repeated attendance completion.']);
@@ -151,6 +151,6 @@ class AttendanceDefaultHttpWorkflowTest extends AttendanceTestCase
         $this->assertStringContainsString('/approved', $diagnostics);
         $this->assertSame(0, DB::table('logs')->count());
         $this->assertSame($before['quotas'], DB::table('leave_quotas')->count());
-        fwrite(STDOUT, "\nOne-command default startup HTTP verified: M4 overview 200 (50% attendance; thresholds 40/60 change compliance); tutor closure 200 -> M3 HTTP approved leave -> Excused/Pending; repeat 200 without duplicate events; M6 untouched.\n");
+        fwrite(STDOUT, "\nOne-command default startup HTTP verified: M4 overview 200 (50% attendance; thresholds 40/60 change compliance); tutor closure 200 -> M3 HTTP approved leave -> Excused automatically confirmed; repeat 200 without duplicate events; M6 untouched.\n");
     }
 }

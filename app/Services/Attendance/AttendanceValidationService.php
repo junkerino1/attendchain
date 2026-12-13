@@ -233,11 +233,17 @@ class AttendanceValidationService
                 || $existingReasons !== $newReasons
                 || ! $this->equalNullableArrays($existingDetails, $newDetails)
             ) {
+                // Flag recomputation can change another student's record without an outcome change.
+                // Record only flag state/reasons, never raw IP, location or peer personal details.
+                $before = ['is_flagged' => $existingFlagged, 'flag_reasons' => $existingReasons];
                 $record->forceFill([
                     'is_flagged' => $newFlagged,
                     'flag_reasons' => $newReasons,
                     'flag_details' => $newDetails,
                 ])->save();
+                app(AttendanceHistory::class)->record($window, $record, null, 'attendance.flags_updated',
+                    $before, ['is_flagged' => $newFlagged, 'flag_reasons' => $newReasons],
+                    'Attendance review flags recomputed.');
             }
         }
     }

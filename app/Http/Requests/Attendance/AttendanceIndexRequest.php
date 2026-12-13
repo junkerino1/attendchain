@@ -30,8 +30,10 @@ class AttendanceIndexRequest extends FormRequest
             'date_to' => ['sometimes', 'date_format:Y-m-d', ...($this->filled('date_from') ? ['after_or_equal:date_from'] : [])],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'between:1,100'],
-            'actor_user_id' => ['prohibited'], 'student_id' => ['prohibited'],
-            'tutor_id' => ['prohibited'], 'faculty_id' => ['prohibited'],
+            'actor_user_id' => ['prohibited'],
+            'student_id' => [Rule::prohibitedIf($this->user()?->getRawOriginal('role') !== 'admin'), 'sometimes', 'integer', 'min:1'],
+            'tutor_id' => [Rule::prohibitedIf($this->user()?->getRawOriginal('role') !== 'admin'), 'sometimes', 'integer', 'min:1'],
+            'faculty_id' => ['prohibited'],
         ];
     }
 }

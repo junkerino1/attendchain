@@ -52,6 +52,7 @@ class AttendanceReportRequest extends FormRequest
             'outcome' => ['nullable', Rule::in(['present', 'late', 'absent', 'excused', 'unresolved'])],
             'verification_status' => ['nullable', Rule::in(['pending', 'verified'])],
             'flagged' => ['nullable', 'boolean'],
+            'checked_in' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'between:1,100'],
             'limit' => ['nullable', 'integer', 'between:1,500'], 'threshold' => ['nullable', 'numeric', 'between:0,100'],
             'actor_user_id' => 'prohibited', 'role' => 'prohibited',

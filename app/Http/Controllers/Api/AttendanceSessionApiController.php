@@ -136,12 +136,11 @@ class AttendanceSessionApiController extends Controller
         $isStaff = in_array($request->user()->getRawOriginal('role'), ['tutor', 'admin'], true);
         $manage = $tutor && ($window !== null ? Gate::forUser($request->user())->allows('manage', [AttendanceWindow::class, $session, $window])
             : Gate::forUser($request->user())->allows('open', [AttendanceWindow::class, $session]));
-        $counts = $window?->records()->select('outcome', 'verification_status', 'is_flagged')->get();
+        $counts = $window?->records()->select('outcome', 'verification_status', 'is_flagged', 'checked_in_at')->get();
         $deadline = $window?->correction_deadline_at ?? ($schedule['correction_deadline_at'] ?? null);
         $inPeriod = $deadline !== null && $now->lte($deadline);
         $ended = $schedule !== null && $now->gte($schedule['ends_at']);
         $term = $session->timetableSlot->timetable->academicTerm;
-        $resolved = $counts !== null && $counts->isNotEmpty() && $counts->every(fn ($r) => $r->outcome !== null);
 
         $data = [
             'server_time' => $now->toIso8601String(), 'course_name' => $class->courseOffering->course->name,
@@ -160,6 +159,7 @@ class AttendanceSessionApiController extends Controller
                 ? ['total' => $counts->count(), 'present' => $counts->where('outcome', AttendanceOutcome::Present)->count(),
                     'late' => $counts->where('outcome', AttendanceOutcome::Late)->count(), 'absent' => $counts->where('outcome', AttendanceOutcome::Absent)->count(),
                     'excused' => $counts->where('outcome', AttendanceOutcome::Excused)->count(),
+                    'checked_in' => $counts->whereNotNull('checked_in_at')->count(),
                     'pending' => $counts->filter(fn ($r) => $r->verification_status->value === 'pending')->count(),
                     'flagged' => $counts->where('is_flagged', true)->count()] : null,
             'capabilities' => [
@@ -167,7 +167,9 @@ class AttendanceSessionApiController extends Controller
                 'manual' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'close' => $valid && $manage && $inPeriod && $window?->first_opened_at !== null && in_array($state, ['open', 'expired'], true),
                 'finalize' => $valid && $manage && $inPeriod && $ended && $window !== null && $window->first_opened_at === null && $window->finalized_at === null,
-                'verify' => $valid && $manage && $ended && $window?->finalized_at !== null && $window->suspended_at === null && $resolved,
+                'verify' => $valid && $manage && $window !== null && $window->suspended_at === null
+                    && ($window->first_opened_at !== null || $window->finalized_at !== null)
+                    && $schedule !== null && $now->gte($schedule['earliest_open_at']) && in_array($state, ['open', 'expired', 'closed'], true),
                 'correct' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'cancel' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'credentials' => $valid && $manage && $state === 'open',

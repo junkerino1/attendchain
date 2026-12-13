@@ -162,6 +162,8 @@ class AttendanceLifecycleService
                 'recorded_at' => $now,
                 'recorded_by_user_id' => $actor->id,
                 'verification_status' => 'pending',
+                'verified_at' => null,
+                'verified_by_user_id' => null,
                 'version' => $record->version + 1,
             ]);
             $current->loadMissing(['venue', 'timetableSlot.venue']);
@@ -231,7 +233,9 @@ class AttendanceLifecycleService
                 $leave = $approved === null ? $this->leaves->applicable($record) : $this->leaves->fromSnapshot($record, $approved);
                 $record->forceFill(['outcome' => $leave ? 'excused' : 'absent', 'recording_method' => $leave ? 'leave' : 'automatic',
                     'leave_request_id' => $leave?->id, 'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor?->id,
-                    'verification_status' => 'pending', 'version' => $record->version + 1])->save();
+                    'verification_status' => $leave ? 'verified' : 'pending',
+                    'verified_at' => $leave ? CarbonImmutable::now('UTC') : null,
+                    'verified_by_user_id' => null, 'version' => $record->version + 1])->save();
                 $this->history->record($window, $record, $actor, $leave ? 'attendance.excused' : 'attendance.absence_recorded',
                     $before, $this->history->snapshot($record), $reason, $operation);
             }
@@ -280,8 +284,9 @@ class AttendanceLifecycleService
         $before = $this->history->snapshot($record);
         $record->forceFill(['outcome' => $outcome, 'recording_method' => $record->recording_method ?? 'manual',
             'recorded_at' => CarbonImmutable::now('UTC'), 'recorded_by_user_id' => $actor->id,
-            'leave_request_id' => $leave?->id, 'verification_status' => 'pending',
-            'verified_by_user_id' => null, 'verified_at' => null, 'version' => $record->version + 1])->save();
+            'leave_request_id' => $leave?->id, 'verification_status' => 'verified',
+            'verified_by_user_id' => $actor->id, 'verified_at' => CarbonImmutable::now('UTC'),
+            'version' => $record->version + 1])->save();
         // checked_in_at and original QR/PIN method survive corrections; old verification remains in before_values.
         $this->history->record($window, $record, $actor, $event, $before, $this->history->snapshot($record), $reason);
 
@@ -320,9 +325,9 @@ class AttendanceLifecycleService
                 'recorded_at' => $now,
                 'recorded_by_user_id' => $actor->id,
                 'leave_request_id' => null,
-                'verification_status' => 'pending',
-                'verified_by_user_id' => null,
-                'verified_at' => null,
+                'verification_status' => 'verified',
+                'verified_by_user_id' => $actor->id,
+                'verified_at' => $now,
                 'version' => $currentRecord->version + 1,
             ]);
             $this->validation()->clearCheckInTelemetry($currentRecord);
@@ -334,14 +339,31 @@ class AttendanceLifecycleService
         });
     }
 
-    public function verify(User $actor, ClassSession $session, ?int $recordId = null): array
+    public function verify(User $actor, ClassSession $session, ?int $recordId = null, ?array $selection = null): array
     {
-        return $this->locked($session, function ($current, $window) use ($actor, $recordId) {
+        return $this->locked($session, function ($current, $window) use ($actor, $recordId, $selection) {
             $this->assertTutor($actor, $current, $window);
             $this->eligibility->assertAcademicSession($current);
-            abort_unless($window->suspended_at === null && $window->finalized_at !== null && CarbonImmutable::now('UTC')->gte($window->scheduled_ends_at), 409,
-                'Verification requires an ended, explicitly finalised roster.');
-            $records = $window->records()->when($recordId !== null, fn ($q) => $q->whereKey($recordId))->orderBy('id')->lockForUpdate()->get();
+            if ($recordId !== null || $selection !== null) {
+                abort_unless($window->suspended_at === null
+                    && ($window->first_opened_at !== null || $window->finalized_at !== null)
+                    && CarbonImmutable::now('UTC')->gte($window->scheduled_starts_at->subMinutes(15))
+                    && in_array($this->attendance->availability($current, $window), ['open', 'expired', 'closed'], true), 409,
+                    'Selected verification requires an active or finalised attendance session.');
+            } else {
+                abort_unless($window->suspended_at === null && $window->finalized_at !== null && CarbonImmutable::now('UTC')->gte($window->scheduled_ends_at), 409,
+                    'Verification requires an ended, explicitly finalised roster.');
+            }
+            abort_if($selection !== null && $selection === [], 422, 'Select at least one attendance record.');
+            $records = $window->records()->when($recordId !== null, fn ($q) => $q->whereKey($recordId))
+                ->when($selection !== null, fn ($q) => $q->whereIn('id', array_column($selection, 'id')))->orderBy('id')->lockForUpdate()->get();
+            if ($selection !== null) {
+                abort_unless($records->count() === count($selection), 422, 'Selected attendance records must belong to this session.');
+                $versions = collect($selection)->keyBy('id');
+                foreach ($records as $record) {
+                    abort_unless($record->version === (int) $versions[$record->id]['version'], 409, 'A selected record changed; reload the roster before verifying.');
+                }
+            }
             abort_if($records->isEmpty() || $records->contains(fn ($record) => $record->outcome === null), 409, 'Unresolved attendance cannot be verified.');
             $operation = (string) Str::uuid();
             foreach ($records as $record) {
