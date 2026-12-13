@@ -92,7 +92,7 @@ Open [Swagger UI](http://127.0.0.1:8000/swagger) or [the OpenAPI JSON](http://12
 
 ## Verify a change
 
-In the frontend run `npm run build`. In the backend run `php artisan test --filter SwaggerDocumentationTest` to compare the registered HTTP methods and paths against the specification and resolve schema references. Laravel's optional tutor faculty segment appears as two concrete OpenAPI paths.
+In the frontend run `npm run build`. In the backend verify `/swagger/swagger.json` returns a valid OpenAPI 3.0 spec matching the registered routes and check `php artisan route:list --path=api`. Laravel's optional tutor faculty segment appears as two concrete OpenAPI paths.
 
 For a browser check, sign in as a student, create an invitation, and redeem it in a separate parent session. Open the parent's overview, then revoke the relationship as the student. As an administrator, open **Activity log**, run **Verify integrity**, and inspect an individual record. Use a disposable database for write tests.
 
