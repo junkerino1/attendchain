@@ -23,3 +23,4 @@ yarn-error.log
 /.zed
 /services/blockchain-node/data/
 /storage/app/private/blockchain_ledger.json
+*.bak-local
