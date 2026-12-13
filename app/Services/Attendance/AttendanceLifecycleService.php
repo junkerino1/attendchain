@@ -339,14 +339,31 @@ class AttendanceLifecycleService
         });
     }
 
-    public function verify(User $actor, ClassSession $session, ?int $recordId = null): array
+    public function verify(User $actor, ClassSession $session, ?int $recordId = null, ?array $selection = null): array
     {
-        return $this->locked($session, function ($current, $window) use ($actor, $recordId) {
+        return $this->locked($session, function ($current, $window) use ($actor, $recordId, $selection) {
             $this->assertTutor($actor, $current, $window);
             $this->eligibility->assertAcademicSession($current);
-            abort_unless($window->suspended_at === null && $window->finalized_at !== null && CarbonImmutable::now('UTC')->gte($window->scheduled_ends_at), 409,
-                'Verification requires an ended, explicitly finalised roster.');
-            $records = $window->records()->when($recordId !== null, fn ($q) => $q->whereKey($recordId))->orderBy('id')->lockForUpdate()->get();
+            if ($recordId !== null || $selection !== null) {
+                abort_unless($window->suspended_at === null
+                    && ($window->first_opened_at !== null || $window->finalized_at !== null)
+                    && CarbonImmutable::now('UTC')->gte($window->scheduled_starts_at->subMinutes(15))
+                    && in_array($this->attendance->availability($current, $window), ['open', 'expired', 'closed'], true), 409,
+                    'Selected verification requires an active or finalised attendance session.');
+            } else {
+                abort_unless($window->suspended_at === null && $window->finalized_at !== null && CarbonImmutable::now('UTC')->gte($window->scheduled_ends_at), 409,
+                    'Verification requires an ended, explicitly finalised roster.');
+            }
+            abort_if($selection !== null && $selection === [], 422, 'Select at least one attendance record.');
+            $records = $window->records()->when($recordId !== null, fn ($q) => $q->whereKey($recordId))
+                ->when($selection !== null, fn ($q) => $q->whereIn('id', array_column($selection, 'id')))->orderBy('id')->lockForUpdate()->get();
+            if ($selection !== null) {
+                abort_unless($records->count() === count($selection), 422, 'Selected attendance records must belong to this session.');
+                $versions = collect($selection)->keyBy('id');
+                foreach ($records as $record) {
+                    abort_unless($record->version === (int) $versions[$record->id]['version'], 409, 'A selected record changed; reload the roster before verifying.');
+                }
+            }
             abort_if($records->isEmpty() || $records->contains(fn ($record) => $record->outcome === null), 409, 'Unresolved attendance cannot be verified.');
             $operation = (string) Str::uuid();
             foreach ($records as $record) {

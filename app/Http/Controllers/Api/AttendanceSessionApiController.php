@@ -141,7 +141,6 @@ class AttendanceSessionApiController extends Controller
         $inPeriod = $deadline !== null && $now->lte($deadline);
         $ended = $schedule !== null && $now->gte($schedule['ends_at']);
         $term = $session->timetableSlot->timetable->academicTerm;
-        $resolved = $counts !== null && $counts->isNotEmpty() && $counts->every(fn ($r) => $r->outcome !== null);
 
         $data = [
             'server_time' => $now->toIso8601String(), 'course_name' => $class->courseOffering->course->name,
@@ -168,7 +167,9 @@ class AttendanceSessionApiController extends Controller
                 'manual' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'close' => $valid && $manage && $inPeriod && $window?->first_opened_at !== null && in_array($state, ['open', 'expired'], true),
                 'finalize' => $valid && $manage && $inPeriod && $ended && $window !== null && $window->first_opened_at === null && $window->finalized_at === null,
-                'verify' => $valid && $manage && $ended && $window?->finalized_at !== null && $window->suspended_at === null && $resolved,
+                'verify' => $valid && $manage && $window !== null && $window->suspended_at === null
+                    && ($window->first_opened_at !== null || $window->finalized_at !== null)
+                    && $schedule !== null && $now->gte($schedule['earliest_open_at']) && in_array($state, ['open', 'expired', 'closed'], true),
                 'correct' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'cancel' => $valid && $manage && $inPeriod && $schedule !== null && $now->gte($schedule['starts_at']),
                 'credentials' => $valid && $manage && $state === 'open',
