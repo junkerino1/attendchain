@@ -54,6 +54,7 @@ return [
         'replay_window_seconds' => (int) env('ATTENDCHAIN_AUDIT_REPLAY_WINDOW', 300),
         'parent_invite_ttl_minutes' => (int) env('ATTENDCHAIN_PARENT_INVITE_TTL_MINUTES', 60),
         'strict_ifa_tracking' => (bool) env('ATTENDCHAIN_STRICT_IFA_TRACKING', false),
+        'cloudflare_trusted_proxies' => env('ATTENDCHAIN_CLOUDFLARE_TRUSTED_PROXIES', ''),
     ],
 
     'media' => [
