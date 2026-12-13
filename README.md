@@ -104,4 +104,3 @@ php artisan serve --host=127.0.0.1 --port=8000
 ## Documentation Guides
 
 - [Portal Integration Guide](docs/portal-integration.md) — Frontend/backend wiring, seeded test accounts, CORS, and deployment notes
-

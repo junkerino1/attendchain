@@ -38,6 +38,7 @@ class GoogleLoginController extends Controller
             // Stable Google identity wins; pre-provisioned emails or actively invited parents can link on first login.
             $user = User::where('google_sub', $claims->sub)->lockForUpdate()->first()
                 ?? User::whereRaw('LOWER(email) = ?', [$email])->lockForUpdate()->first();
+
             if ($user === null && Schema::hasTable('parent_link_invitations')) {
                 $hasActiveParentInvite = ParentLinkInvitation::query()
                     ->activePending()
