@@ -309,7 +309,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame('2026-12-16 04:00:00', $record->window->correction_deadline_at->format('Y-m-d H:i:s'));
     }
 
-    public function test_correction_preserves_check_in_evidence_resets_verification_and_rejects_stale_version(): void
+    public function test_correction_preserves_check_in_evidence_auto_verifies_and_rejects_stale_version(): void
     {
         $this->open();
         $this->checkIn('qr', $this->credentials()['qr']['credential']);
@@ -319,7 +319,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $record->refresh();
         $version = $record->version;
         $this->patchJson('/api/attendance/records/'.$record->id, ['outcome' => 'late', 'reason' => 'Tutor reviewed the arrival evidence.', 'version' => $version])->assertOk()
-            ->assertJsonPath('data.verification_status', 'pending')->assertJsonPath('data.recording_method', 'qr');
+            ->assertJsonPath('data.verification_status', 'verified')->assertJsonPath('data.recording_method', 'qr');
         $this->assertNotNull($record->fresh()->checked_in_at);
         $change = AttendanceRecordChange::where('event_type', 'attendance.corrected')->first();
         $this->assertSame('verified', $change->before_values['verification_status']);
@@ -342,7 +342,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame($outcome, AttendanceRecord::first()->outcome->value);
     }
 
-    public function test_leave_reconciliation_resets_verified_absence_idempotently_without_new_windows(): void
+    public function test_leave_reconciliation_automatically_confirms_excused_without_new_windows(): void
     {
         $this->open();
         $this->endAndClose();
@@ -352,7 +352,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame(1, app(AttendanceLeaveService::class)->reconcile($leave->id));
         $record = AttendanceRecord::first();
         $this->assertSame('excused', $record->outcome->value);
-        $this->assertSame('pending', $record->verification_status->value);
+        $this->assertSame('verified', $record->verification_status->value);
+        $this->assertNull($record->verified_by_user_id);
         $this->assertSame($leave->id, $record->leave_request_id);
         $count = AttendanceRecordChange::count();
         $this->assertSame(0, app(AttendanceLeaveService::class)->reconcile());
@@ -542,7 +543,7 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $this->assertSame($leave->id, AttendanceRecord::first()->leave_request_id);
     }
 
-    public function test_current_verification_is_removed_from_reporting_after_correction(): void
+    public function test_tutor_correction_remains_verified_and_updates_reporting_immediately(): void
     {
         $this->open();
         $this->endAndClose();
@@ -551,7 +552,8 @@ class AttendanceLifecycleTest extends AttendanceTestCase
         $record = AttendanceRecord::first();
         $this->patchJson('/api/attendance/records/'.$record->id,
             ['outcome' => 'present', 'reason' => 'Tutor corrects missing technical attendance.', 'version' => $record->version])->assertOk();
-        $this->getJson('/api/attendance/analytics-summary')->assertOk()->assertJsonPath('data.records.0.total_sessions', 0);
+        $this->getJson('/api/attendance/analytics-summary')->assertOk()->assertJsonPath('data.records.0.total_sessions', 1)
+            ->assertJsonPath('data.records.0.attendance_percentage', 100);
     }
 
     public function test_failed_m6_delivery_preserves_attendance_and_sanitised_retry_metadata(): void

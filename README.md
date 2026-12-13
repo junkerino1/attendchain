@@ -1,70 +1,106 @@
-# AttendChain API
+# AttendChain
 
-Run the Laravel backend and React portal together using the [portal integration guide](docs/portal-integration.md). The running server serves [Swagger UI](http://127.0.0.1:8000/swagger) and [OpenAPI JSON](http://127.0.0.1:8000/swagger/swagger.json).
+**AttendChain** is a smart attendance tracking and academic scheduling platform developed for Tunku Abdul Rahman University of Management and Technology (TAR UMT) under **BMIT3173 Integrative Programming**. It unifies course and timetable management, proxy-resistant attendance recording, leave and class-replacement workflows, academic analytics, parent monitoring and notifications, blockchain-linked audit logging with AI summaries, and user/account management behind a Laravel 12 REST API and React portal.
 
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+**Live Portal:** [https://attendchain.samsam123.name.my](https://attendchain.samsam123.name.my)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+---
 
-## About Laravel
+## Group Members & Assigned Modules
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+| Module | Assigned Module | Group Member | Student ID |
+| :--- | :--- | :--- | :--- |
+| **Module 1** | Course & Timetable Management | Ooi Jun Kang | `2509855` |
+| **Module 2** | Attendance Recording & Verification | Lim Shereen | `2509846` |
+| **Module 3** | Leave Application & Quota Management | Chen Zhi Yi | `2509817` |
+| **Module 4** | Academic Analytics | Chaw Chun Jia | `2509815` |
+| **Module 5** | Parent Portal & Notification Management | Chaw Chun Jia | `2509815` |
+| **Module 6** | Blockchain Audit, Logging & AI Management | Leong Kai Sheng | `2509840` |
+| **Module 7** | User Module | Leong Kai Sheng | `2509840` |
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+---
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Tech Stack & Architecture
 
-## Learning Laravel
+- **Backend:** PHP 8.2+, Laravel 12 (`laravel/framework ^12.0`), Firebase PHP-JWT (`firebase/php-jwt`), AWS S3 storage (`aws/aws-sdk-php`, `league/flysystem-aws-s3-v3`)
+- **Database:** MySQL 8 (shared deployment) / SQLite (local development & testing)
+- **Frontend:** Decoupled React + TypeScript + Vite portal communicating with Laravel via authenticated JSON REST APIs (`ApiEnvelope` response standard)
+- **API Docs:** Built-in Swagger UI & OpenAPI JSON specification
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+---
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+## Module Summaries
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+### Module 1 — Course & Timetable Management (`Ooi Jun Kang`)
+- Manages faculties, programmes, academic levels, courses, academic terms, venues (capacity, access rules, GPS geofence coordinates, and closures), tutor course eligibility, and weekly tutor availability/preferences.
+- Balances students into academic groups (`StudentGroup`), assigns eligible lecturers and tutors to classes (`TeachingClass`), and runs automated backtracking timetable generation (`Monday–Saturday`, `08:00–20:00`) backed by a **Chain of Responsibility** constraint pipeline (`ClassValidation`, `TutorValidation`, `VenueValidation`, `GroupScheduleValidation`, `LectureLimitValidation`, `MandatoryBreakValidation`, `DailyHoursValidation`).
+- Supports draft slot locking/unlocking, draft cleanup, timetable activation into dated `ClassSession` occurrences, role-scoped weekly/calendar views, and exposes read-only replacement venue/time availability (`GET /api/venues/available`) while consuming Module 2 attendance records.
 
-## Laravel Sponsors
+### Module 2 — Attendance Recording & Verification (`Lim Shereen`)
+- Manages attendance window lifecycles (`not_opened` → `open` → `closed` / `finalized`), `malaysia_wall_clock` time resolution, and frozen eligible rosters (`routes/attendance.php`).
+- Enforces rotating 30-second HS256 JWT QR check-ins, mobile-only device checks, and silent anti-proxy telemetry flagging (`duplicate_ip`, `outside_geofence`, `location_missing`) visible only to staff.
+- Supports tutor manual marking, versioned corrections, check-in cancellation (with peer `duplicate_ip` recomputation), single/bulk verification (`pending` → `verified`), automatic end-of-window absences, leave reconciliation (`excused`), official reportable summary rules, and full change history (`attendance_record_changes`).
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+### Module 3 — Leave Application & Quota Management (`Chen Zhi Yi`)
+- Handles student leave applications, quota policy enforcement, and server-stored supporting document uploads/retrieval.
+- Manages tutor class-replacement requests, faculty-admin review/approval workflows with transactional locking, replacement session provisioning, and post-commit attendance leave synchronization.
 
-### Premium Partners
+### Module 4 — Academic Analytics (`Chaw Chun Jia`)
+- Delivers admin, tutor-scoped, and personal student attendance reporting across classes, students, and tutors using verified official attendance metrics (`present + late + excused` turn-up calculation and threshold-based low-attendance risk evaluation).
+- Tracks leave and replacement trends and supports CSV report exports.
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[WebReinvent](https://webreinvent.com/)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Jump24](https://jump24.co.uk)**
-- **[Redberry](https://redberry.international/laravel/)**
-- **[Active Logic](https://activelogic.com)**
-- **[byte5](https://byte5.de)**
-- **[OP.GG](https://op.gg)**
+### Module 5 — Parent Portal & Notification Management (`Chaw Chun Jia`)
+- Enables linked parents to monitor their child's attendance records, official summary, active weekly timetable, leave requests, and alerts.
+- Dispatches automated notifications for low attendance (with cooldown), Google sign-in alerts, group enrolment, and leave/replacement status changes.
 
-## Contributing
+### Module 6 — Blockchain Audit, Logging & AI Management (`Leong Kai Sheng`)
+- Records tamper-evident audit trails with event IDs, actor metadata, before/after state snapshots, hash chaining, and local ledger verification.
+- Protects audit log listing, detail inspection, CSV/JSON export, and integrity verification endpoints behind faculty-admin permissions, and provides on-demand AI log summarization (Gemini with rule-based fallback).
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### Module 7 — User Module (`Leong Kai Sheng`)
+- Manages four-role account provisioning (`admin`, `tutor`, `student`, `parent`), account status control, profile management, Google OAuth sign-in, JWT/opaque bearer token resolution, and expiring single-use parent-link invitation codes with revocation support.
 
-## Code of Conduct
+---
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Local Setup & Running
 
-## Security Vulnerabilities
+### 1. Prerequisites
+- **PHP** 8.2+ and **Composer**
+- **MySQL 8** (or SQLite for local testing)
+- **Node.js** 22+ (for the separate React portal)
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+### 2. Backend Installation
+```powershell
+composer install
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+php artisan key:generate
+```
 
-## License
+Generate separate signing secrets in `.env` (`API_JWT_SECRET`, `ATTENDANCE_QR_JWT_SECRET`, and `ATTENDCHAIN_INTERNAL_API_TOKEN`):
+```powershell
+php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Set `APP_URL=http://127.0.0.1:8000` (must match across QR issuance/validation), configure your database connection (`DB_CONNECTION=mysql` or `sqlite`), then run migrations and seeders:
+```powershell
+php artisan migrate
+php artisan db:seed --class=AttendChainModule4And5Seeder
+php artisan db:seed --class=AttendChainModule3Seeder
+php artisan db:seed --class=AttendChainModule6And7Seeder
+php artisan db:seed --class=Session202701Seeder
+php artisan serve --host=127.0.0.1 --port=8000
+```
+
+### 3. API Documentation & Tests
+- **Swagger UI (local):** `http://127.0.0.1:8000/swagger`
+- **OpenAPI JSON (local):** `http://127.0.0.1:8000/swagger/swagger.json`
+- **Run test suite:**
+  ```powershell
+  php artisan test
+  ```
+
+---
+
+## Documentation Guides
+
+- [Portal Integration Guide](docs/portal-integration.md) — Frontend/backend wiring, seeded test accounts, CORS, and deployment notes

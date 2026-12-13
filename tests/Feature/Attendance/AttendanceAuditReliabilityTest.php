@@ -155,7 +155,7 @@ class AttendanceAuditReliabilityTest extends AttendanceTestCase
         $life = app(AttendanceLifecycleService::class);
         $second = in_array($operation, ['manual_finalise', 'duplicate_ip']) ? $this->secondStudent() : null;
         $window = $operation === 'manual_finalise' ? null : $this->open();
-        if (in_array($operation, ['correction', 'cancel', 'verify', 'bulk_verify', 'manual_finalise'])) {
+        if (in_array($operation, ['correction', 'cancel', 'manual_finalise'])) {
             $life->manual($this->tutor, $this->session, $this->student->student->id, 'present', 'Isolated initial attendance.');
             $window = AttendanceWindow::where('class_session_id', $this->session->id)->firstOrFail();
         }

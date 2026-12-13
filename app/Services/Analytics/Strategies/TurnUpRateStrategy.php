@@ -37,19 +37,20 @@ class TurnUpRateStrategy implements AnalyticsReportStrategy
     {
         $enrollmentRows = $this->structureGateway->getEnrollmentRows($filter);
         $attendanceData = $this->attendanceGateway->getAttendanceSummaries($filter, $enrollmentRows);
-        $records = collect($attendanceData['records']);
+        $records = collect($attendanceData['records'])->filter(fn ($row) =>
+            (int) ($row['present_count'] ?? 0) + (int) ($row['late_count'] ?? 0) + (int) ($row['absent_count'] ?? 0) > 0);
 
         $grouped = $records
             ->groupBy('class_id')
             ->map(function (Collection $items): array {
                 $first = $items->first();
-                $totalSessions = (int) $items->sum('total_sessions');
                 $present = (int) $items->sum('present_count');
                 $late = (int) $items->sum('late_count');
                 $absent = (int) $items->sum('absent_count');
                 $excused = (int) $items->sum('excused_count');
 
-                $attended = $present + $late + $excused;
+                $totalSessions = $present + $late + $absent;
+                $attended = $present + $late;
                 $turnUpRate = $totalSessions > 0 ? round(($attended / $totalSessions) * 100, 2) : 0.0;
                 $punctualityRate = $totalSessions > 0 ? round(($present / $totalSessions) * 100, 2) : 0.0;
 
@@ -82,7 +83,7 @@ class TurnUpRateStrategy implements AnalyticsReportStrategy
         $totalLateAll = (int) $grouped->sum('late_count');
         $totalAbsentAll = (int) $grouped->sum('absent_count');
         $totalExcusedAll = (int) $grouped->sum('excused_count');
-        $attendedAll = $totalPresentAll + $totalLateAll + $totalExcusedAll;
+        $attendedAll = $totalPresentAll + $totalLateAll;
 
         $summary = [
             'overall_turn_up_rate' => $totalSessionsAll > 0 ? round(($attendedAll / $totalSessionsAll) * 100, 2) : null,

@@ -69,6 +69,12 @@ class AttendanceActionRequest extends FormRequest
             $rules['outcome'] = 'prohibited';
             $rules['mark_absent'] = ['nullable', 'boolean'];
         }
+        if ($action === 'verifySession') {
+            $rules['records'] = ['sometimes', 'array', 'min:1', 'max:1000'];
+            $rules['records.*'] = ['required', 'array:id,version'];
+            $rules['records.*.id'] = ['required', 'integer', 'min:1', 'distinct'];
+            $rules['records.*.version'] = ['required', 'integer', 'min:1'];
+        }
 
         return $rules;
     }

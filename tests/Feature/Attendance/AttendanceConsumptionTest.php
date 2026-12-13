@@ -187,8 +187,10 @@ class AttendanceConsumptionTest extends AttendanceTestCase
             CarbonImmutable::setTestNow(CarbonImmutable::now('UTC')->addMinutes(6));
         }
         $this->assertSame('failed', app(AttendanceAuditDeliveryService::class)->deliver($e->fresh()));
-        Http::assertSentCount(4);
-        Http::assertSent(fn ($r) => $r['request_id'] === $e->event_id);
+        // Each conflicting POST also looks up the stable event UUID to recover a lost acknowledgement.
+        Http::assertSentCount(8);
+        Http::assertSent(fn ($r) => $r->method() === 'GET' && $r['search'] === $e->event_id);
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['request_id'] === $e->event_id);
         $this->assertNull($e->fresh()->audit_log_id);
     }
 

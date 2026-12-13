@@ -72,7 +72,7 @@ class GoogleLoginController extends Controller
             $allowed = match ($user->role) {
                 UserRole::Student => $domain === 'student.tarc.edu.my' && $hosted === config('services.google.student_hosted_domain'),
                 UserRole::Tutor, UserRole::Admin => $domain === 'tarc.edu.my' && $hosted === config('services.google.staff_hosted_domain'),
-                // Any pre-provisioned parent email verified by Google (Gmail, Yahoo, Outlook, custom domains, etc.) is allowed.
+                // Any pre-provisioned or actively invited parent email verified by Google is allowed, regardless of domain.
                 UserRole::Parent => true,
                 default => false,
             };

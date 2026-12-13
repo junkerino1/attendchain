@@ -103,6 +103,11 @@ class AttendanceReportingService
         if (isset($filters['verification_status'])) {
             $query->where('verification_status', $filters['verification_status']);
         }
+        if (isset($filters['checked_in'])) {
+            filter_var($filters['checked_in'], FILTER_VALIDATE_BOOLEAN)
+                ? $query->whereNotNull('checked_in_at')
+                : $query->whereNull('checked_in_at');
+        }
         if (array_key_exists('flagged', $filters) && $filters['flagged'] !== null) {
             if (! $internal && ! in_array($actor?->getRawOriginal('role'), ['tutor', 'admin'], true)) {
                 abort(403, 'You are not permitted to filter by attendance flags.');
@@ -300,7 +305,7 @@ class AttendanceReportingService
                         $demoCount++;
                     }
                 }
-
+                $total = $counts['present'] + $counts['late'] + $counts['absent'];
                 $groupNumber = $snapshot['group_number'] ?? $group?->group_number;
                 $attended = $counts['present'] + $counts['late'] + $counts['excused'];
                 $checkins = $counts['present'] + $counts['late'];
@@ -407,8 +412,8 @@ class AttendanceReportingService
             foreach ($items as $r) {
                 $counts[$r->outcome->value]++;
             }
-            $n = count($items);
-            $attended = $counts['present'] + $counts['late'] + $counts['excused'];
+            $n = $counts['present'] + $counts['late'] + $counts['absent'];
+            $attended = $counts['present'] + $counts['late'];
             $checkins = $counts['present'] + $counts['late'];
 
             return $counts + ['total_sessions' => $n, 'attendance_percentage' => $n ? round($attended / $n * 100, 2) : null,
@@ -431,10 +436,10 @@ class AttendanceReportingService
         $subjectRows = $subjects->map(fn ($c) => $c + $metrics($eligible->filter(fn ($r) => $r->classSession->timetableSlot->class->courseOffering->course_id === $c['course_id'])))->values();
         $weekly = [];
         if ($term) {
-            $weeks = (int) floor($term->start_date->diffInDays($term->end_date) / 7) + 1;
+            $calendar = app(\App\Services\Timetable\TimetableCalendarView::class);
+            [, , $weeks] = $calendar->week($term, 1);
             for ($week = 1; $week <= $weeks; $week++) {
-                $from = $term->start_date->copy()->addDays(($week - 1) * 7);
-                $to = $from->copy()->addDays(6)->min($term->end_date);
+                [$from, $to] = $calendar->week($term, $week);
                 $items = $eligible->filter(fn ($r) => substr($r->classSession->getRawOriginal('session_date'), 0, 10) >= $from->toDateString() && substr($r->classSession->getRawOriginal('session_date'), 0, 10) <= $to->toDateString());
                 $weekly[] = ['week' => $week, 'from' => $from->toDateString(), 'to' => $to->toDateString()] + $metrics($items);
             }

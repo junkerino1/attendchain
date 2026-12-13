@@ -6,10 +6,31 @@ namespace Tests\Feature\Attendance;
 
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceWindow;
+use App\Services\Attendance\AttendanceLifecycleService;
 use Carbon\CarbonImmutable;
 
 class AttendanceFrontendContractTest extends AttendanceTestCase
 {
+    public function test_checked_in_roster_filter_counts_actual_scans_and_keeps_manual_records_separate(): void
+    {
+        $window = $this->open();
+        $life = app(AttendanceLifecycleService::class);
+        $life->manual($this->tutor, $this->session, $this->student->student->id, 'present', 'Manual attendance fixture.');
+        $this->actingAs($this->tutor)->getJson($this->api('/'.$this->session->id))
+            ->assertOk()->assertJsonPath('data.attendance_counts.present', 1)->assertJsonPath('data.attendance_counts.checked_in', 0);
+        $this->getJson($this->api('/'.$this->session->id.'/roster?checked_in=1'))->assertOk()->assertJsonCount(0, 'data.records');
+        $this->getJson($this->api('/'.$this->session->id.'/roster'))->assertOk()->assertJsonCount(1, 'data.records');
+        // Simulate the stored timestamp produced by a self-service check-in without depending on mobile telemetry.
+        $window->records()->update(['checked_in_at' => CarbonImmutable::now('UTC')]);
+        $this->getJson($this->api('/'.$this->session->id))->assertOk()->assertJsonPath('data.attendance_counts.checked_in', 1);
+        $this->getJson($this->api('/'.$this->session->id.'/roster?checked_in=1&per_page=1'))
+            ->assertOk()->assertJsonCount(1, 'data.records')->assertJsonPath('data.pagination.total', 1);
+        $this->getJson($this->api('/'.$this->session->id.'/roster?checked_in=0'))->assertOk()->assertJsonCount(0, 'data.records');
+        $this->getJson($this->api('/'.$this->session->id.'/roster?checked_in=invalid'))->assertUnprocessable();
+        $otherTutor = $this->user('tutor');
+        $this->actingAs($otherTutor)->getJson($this->api('/'.$this->session->id.'/roster?checked_in=1'))->assertForbidden();
+    }
+
     public function test_tutor_receives_actual_schedule_metadata_and_read_only_eligible_students(): void
     {
         $this->actingAs($this->tutor)->getJson($this->api('/'.$this->session->id))->assertOk()
