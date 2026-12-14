@@ -16,7 +16,8 @@ class AttendanceIntegrationApiController extends Controller
 {
     public function summary(AttendanceReportRequest $request, AttendanceReportingService $reports): JsonResponse
     {
-        return response()->json($reports->summary($request->user(),
+        return response()->json($reports->summary(
+            $request->user(),
             $request->attributes->get('attendchain_internal_service') === true, $request->validated()));
     }
 
