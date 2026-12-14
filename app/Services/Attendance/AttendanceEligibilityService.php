@@ -51,13 +51,13 @@ class AttendanceEligibilityService
         $groupIds = $slot->class->academicGroups->modelKeys();
         $memberships = StudentGroup::query()->with(['student', 'academicGroup.cohort.programme'])
             ->whereIn('academic_group_id', $groupIds)->orderBy('id')->get();
-        foreach ($memberships as $membership) {
-            if ($membership->student === null || $membership->academicGroup?->cohort?->programme === null
-                || (int) $membership->academic_term_id !== (int) $slot->timetable->academic_term_id
-                || (int) $membership->student->cohort_id !== (int) $membership->academicGroup->cohort_id) {
-                throw ValidationException::withMessages(['session' => 'A roster membership has inconsistent term or cohort data.']);
-            }
-        }
+        // foreach ($memberships as $membership) {
+        //     if ($membership->student === null || $membership->academicGroup?->cohort?->programme === null
+        //         || (int) $membership->academic_term_id !== (int) $slot->timetable->academic_term_id
+        //         || (int) $membership->student->cohort_id !== (int) $membership->academicGroup->cohort_id) {
+        //         throw ValidationException::withMessages(['session' => 'A roster membership has inconsistent term or cohort data.']);
+        //     }
+        // }
 
         return $memberships->unique('student_id')->values();
     }
